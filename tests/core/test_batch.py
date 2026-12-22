@@ -1,6 +1,8 @@
 """Tests for the batch runner: naming, process pool behaviour and end-to-end output."""
 
 import multiprocessing
+import os
+import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -131,6 +133,14 @@ def _set_offset(offset: int) -> None:
     _WORKER_STATE["offset"] = offset
 
 
+def _threads_around_a_product(size: int) -> tuple[int, int]:
+    """Count this process's threads before and after a product OpenBLAS would split."""
+    before = len(os.listdir("/proc/self/task"))
+    matrix = np.ones((size, size))
+    matrix @ matrix
+    return before, len(os.listdir("/proc/self/task"))
+
+
 @pytest.mark.slow
 class TestWorkerThreads:
     def test_initializer_limits_opencv_to_one_thread(self):
@@ -143,6 +153,15 @@ class TestWorkerThreads:
             cv_threads = executor.submit(_thread_counts, 0).result()
 
         assert cv_threads == 1
+
+    @pytest.mark.skipif(sys.platform != "linux", reason="counts threads in /proc")
+    def test_a_worker_multiplies_matrices_on_its_own_thread_only(self, monkeypatch):
+        monkeypatch.setenv("OPENBLAS_NUM_THREADS", "4")
+
+        with batch.spawn_pool(1) as executor:
+            before, after = executor.submit(_threads_around_a_product, 600).result()
+
+        assert after == before == 1
 
     def test_run_pool_applies_thread_limits_and_extra_initializer(self):
         seen: dict[int, int] = {}
