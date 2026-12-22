@@ -2,7 +2,7 @@
 
 import importlib.util
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -78,3 +78,25 @@ def test_log_file_check_rejects_a_missing_file(
 ) -> None:
     with pytest.raises(smoke_frozen.SmokeFailure, match="no log file"):
         smoke_frozen.check_log_file(tmp_path / "absent.log")
+
+
+@pytest.mark.parametrize(
+    ("last_line", "exit_code", "complaint"),
+    [
+        ("Cannot open project smoke.json: broken", None, "did not open"),
+        ("Opened project: smoke.json", 1, "exited early"),
+    ],
+    ids=["load-error", "crash-after-opening"],
+)
+def test_window_check_rejects_a_failed_open_or_a_window_that_exited(
+    smoke_frozen, tmp_path, last_line, exit_code, complaint
+):
+    _write_log(
+        tmp_path / "gui-1.log",
+        _BANNER + "Opening project: smoke.json",
+        _BANNER + last_line,
+    )
+    window = SimpleNamespace(poll=lambda: exit_code)
+
+    with pytest.raises(smoke_frozen.SmokeFailure, match=complaint):
+        smoke_frozen.wait_until_opened(window, tmp_path)
