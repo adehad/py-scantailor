@@ -1,9 +1,13 @@
 """Tests for the Wiener, Savitzky-Golay and gray-range filters."""
 
+import cv2
 import numpy as np
 import pytest
 
 from scantailor.imageproc.filters import (
+    _correlate_windows,
+    _float32_filter_error,
+    _savgol_taps,
     savgol_filter_2d,
     stretch_gray_range,
     wiener_color_filter,
@@ -168,6 +172,28 @@ class TestSavgolFilter:
         image = np.full((30, 30), 99, dtype=np.uint8)
 
         assert np.array_equal(savgol_filter_2d(image, 5, 3, 3), image)
+
+    def test_a_fit_halfway_between_two_gray_levels_rounds_up(self):
+        # Each window averages one 10 and one 11, over more windows than the
+        # filter gathers at once.
+        image = np.tile(np.array([10, 11], dtype=np.uint8), (60, 40))
+
+        result = savgol_filter_2d(image, (2, 1), 0, 0)
+
+        assert np.array_equal(result, np.full_like(image, 11))
+
+    @pytest.mark.parametrize(("window", "degree"), [(5, 3), (7, 4), (11, 2), (11, 4)])
+    def test_the_error_bound_covers_the_float32_filter(self, window, degree):
+        image = _noisy((200, 200), 0, 256)
+        taps = _savgol_taps(window, degree)
+        edge = window // 2
+
+        sums = cv2.sepFilter2D(image, cv2.CV_32F, taps, taps)[edge:-edge, edge:-edge]
+        windows = np.lib.stride_tricks.sliding_window_view(image, (window, window))
+        exact = _correlate_windows(windows.reshape(-1, window, window), taps, taps)
+
+        gap = np.abs(sums.ravel().astype(np.float64) - exact).max()
+        assert 0 < gap < _float32_filter_error(taps, taps)
 
     def test_isolated_noise_pixel_is_flattened(self):
         image = np.full((30, 30), 120, dtype=np.uint8)
