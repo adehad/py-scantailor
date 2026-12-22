@@ -354,8 +354,10 @@ def _squared_distance_map(ink: NDArray[np.bool_]) -> NDArray[np.int64]:
     # The precise mask gives exact Euclidean distances; squaring them in double
     # precision keeps the float32 rounding well below the 0.5 that rint absorbs.
     distances = cv2.distanceTransform(padded, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    del padded
     squared = np.square(distances[1:-1, 1:-1], dtype=np.float64)
-    return np.rint(squared).astype(np.int64)
+    del distances
+    return np.rint(squared, out=squared).astype(np.int64)
 
 
 def _find_mid_line_seeds(
@@ -515,16 +517,24 @@ def _steps_towards(nx: float, ny: float) -> list[tuple[int, int]]:
     return [step for step, _ in facing]
 
 
-def _extract_text_lines(
+def _ridge_response(
     stretched: NDArray[np.uint8],
-    bounds: tuple[Line, Line],
+    direction: tuple[float, float],
     dbg: DebugImages | None = None,
-) -> list[NDArray[np.float64]]:
-    """Find ridges in the page and trace a line along each, from bound to bound."""
-    direction = _average_unit_vector(bounds)
+) -> NDArray[np.float32]:
+    """Second derivative of the page along the text columns.
 
-    # The ridge response is the second derivative along the text columns of the
-    # image, taken from a blurred first derivative.
+    It is taken from a blurred first derivative, and is high along the middle
+    of a line of text.
+
+    Args:
+        stretched (numpy.ndarray of numpy.uint8): Gray page.
+        direction (tuple[float, float]): Unit vector along the text columns.
+        dbg (DebugImages | None): Receives the derivatives.
+
+    Returns:
+        numpy.ndarray of numpy.float32: The response, of the page's shape.
+    """
     first = directional_gradient(stretched, direction)
     if dbg is not None:
         dbg.add(draw.signed_overlay(stretched, first), "first_dir_deriv")
@@ -535,7 +545,24 @@ def _extract_text_lines(
     ridge = grad_x * np.float32(direction[0]) + grad_y * np.float32(direction[1])
     if dbg is not None:
         dbg.add(draw.signed_overlay(stretched, ridge), "second_dir_deriv")
+    return ridge
 
+
+def _ridge_mask(
+    ridge: NDArray[np.float32],
+    stretched: NDArray[np.uint8],
+    dbg: DebugImages | None = None,
+) -> NDArray[np.bool_]:
+    """Where the ridge response marks a line of text.
+
+    Args:
+        ridge (numpy.ndarray of numpy.float32): Response from ``_ridge_response``.
+        stretched (numpy.ndarray of numpy.uint8): Gray page, for the debug images.
+        dbg (DebugImages | None): Receives the steps.
+
+    Returns:
+        numpy.ndarray of numpy.bool: True on the ridges kept.
+    """
     strongest = max(float(ridge.max()), 0.0)
     # Single precision, as the C++ code computes it: the threshold is compared
     # with single precision responses.
@@ -576,7 +603,17 @@ def _extract_text_lines(
     post &= initial
     if dbg is not None:
         dbg.add(post, "post &&= initial")
+    return post
 
+
+def _extract_text_lines(
+    stretched: NDArray[np.uint8],
+    bounds: tuple[Line, Line],
+    dbg: DebugImages | None = None,
+) -> list[NDArray[np.float64]]:
+    """Find ridges in the page and trace a line along each, from bound to bound."""
+    ridge = _ridge_response(stretched, _average_unit_vector(bounds), dbg)
+    post = _ridge_mask(ridge, stretched, dbg)
     sedm = _squared_distance_map(post)
     mid_line = _mid_line(bounds[0], bounds[1])
     seeds = _find_mid_line_seeds(sedm, mid_line)
