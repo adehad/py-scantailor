@@ -5,6 +5,7 @@ from collections import deque
 import cv2
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from scantailor.imageproc import color_segmenter
 from scantailor.imageproc.color_segmenter import segment_colors
@@ -204,6 +205,14 @@ def _spread_one_pixel_at_a_time(labels: np.ndarray, ink: np.ndarray) -> np.ndarr
     return result
 
 
+def _extend_into_ink(
+    labels: NDArray[np.int32], ink: NDArray[np.bool_]
+) -> NDArray[np.int32]:
+    """Labels after they have spread into the unlabelled ink they connect to."""
+    spread = color_segmenter._open_spread(labels, ink)
+    return labels.copy() if spread is None else color_segmenter._settle(spread)
+
+
 class TestLabelSpreadMatchesOnePixelAtATime:
     """The batched spread takes the same pixels in the same order as a plain queue."""
 
@@ -221,7 +230,7 @@ class TestLabelSpreadMatchesOnePixelAtATime:
             labels[ys[picks], xs[picks]] = rng.integers(1, 5, picks.size)
 
         np.testing.assert_array_equal(
-            color_segmenter._extend_into_ink(labels, ink),
+            _extend_into_ink(labels, ink),
             _spread_one_pixel_at_a_time(labels, ink),
         )
 
@@ -229,7 +238,7 @@ class TestLabelSpreadMatchesOnePixelAtATime:
         ink = np.ones((1, 5), dtype=bool)
         labels = np.array([[1, 0, 0, 0, 2]], dtype=np.int32)
 
-        extended = color_segmenter._extend_into_ink(labels, ink)
+        extended = _extend_into_ink(labels, ink)
 
         np.testing.assert_array_equal(extended, [[1, 1, 1, 2, 2]])
         np.testing.assert_array_equal(
