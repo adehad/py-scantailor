@@ -102,11 +102,11 @@ def despeckle(
         return binary.copy()
     # Everything but the Voronoi borders is decided inside the ink's bounding box.
     box = (slice(top, top + height), slice(left, left + width))
-    count, component_map, stats, _ = cv2.connectedComponentsWithStats(
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(
         np.ascontiguousarray(ink[box]).view(np.uint8), connectivity=8
     )
     del ink
-    labels: NDArray[np.int32] = np.asarray(component_map, dtype=np.int32)
+    labels = np.asarray(labels, dtype=np.int32)
 
     # Every big component becomes node 0; small ones get nodes 1..m.
     component_width = stats[:, cv2.CC_STAT_WIDTH]
@@ -136,9 +136,7 @@ def despeckle(
 
     border = _BORDER_RADII * thresholds.attach_radius
     nodes = _pad_with_background(node_of_label, labels, binary.shape, box, border)
-    # Measuring distances sets the memory peak of a page, and ``nodes`` holds
-    # all that is needed of the labels.
-    del labels, component_map
+    del labels
     everyone = np.ones(node_pixels.size, dtype=bool)
     lo, hi, sq_dist = _nearest_neighbour_distances(nodes, everyone, False, border)
     if dbg is not None:
@@ -170,7 +168,9 @@ def despeckle(
     keep = _reachable_from_big(lo, hi, sq_dist, node_pixels, thresholds)
     nodes_top, nodes_left = min(border, top), min(border, left)
     own_nodes = nodes[nodes_top : nodes_top + height, nodes_left : nodes_left + width]
-    return _paste(binary, box, _remove_unkept(binary[box], own_nodes, keep))
+    result = binary.copy()
+    _whiten_unkept(result[box], own_nodes, keep)
+    return result
 
 
 def _voronoi_cells(
@@ -248,17 +248,6 @@ def _visualized(nodes: NDArray[np.int32]) -> NDArray[np.uint8]:
     return palette[nodes + 1]
 
 
-def _paste(
-    binary: NDArray[np.uint8],
-    box: tuple[slice, slice],
-    cropped_result: NDArray[np.uint8],
-) -> NDArray[np.uint8]:
-    """Return a copy of ``binary`` with ``cropped_result`` in place of ``box``."""
-    result = binary.copy()
-    result[box] = cropped_result
-    return result
-
-
 def _pad_with_background(
     node_of_label: NDArray[np.int32],
     labels: NDArray[np.int32],
@@ -301,17 +290,15 @@ def _pad_with_background(
     return padded
 
 
-def _remove_unkept(
-    binary: NDArray[np.uint8],
+def _whiten_unkept(
+    cropped: NDArray[np.uint8],
     nodes: NDArray[np.int32],
     keep: NDArray[np.bool_],
-) -> NDArray[np.uint8]:
-    """Return a copy of ``binary`` with the ink of unkept nodes painted white."""
+) -> None:
+    """Paint the ink of unkept nodes white in ``cropped``."""
     # Background has node -1, which indexes the entry appended at the end.
     is_unkept = np.append(~keep, False)
-    result = binary.copy()
-    result[is_unkept[nodes]] = 255
-    return result
+    cropped[is_unkept[nodes]] = 255
 
 
 def _nearest_neighbour_distances(

@@ -131,17 +131,16 @@ def test_kernel_peak_is_within_its_bytes_per_pixel(
 
 
 @pytest.mark.parametrize(("dpi", "level"), [(150, 1.0), (300, 3.0)])
-def test_despeckle_keeps_eleven_bytes_a_pixel_plus_one_band(
+def test_despeckle_keeps_eight_bytes_a_pixel_plus_one_band(
     small_bands: None, dpi: int, level: float
 ) -> None:
-    # Labels and padded node ids are int32, 8 bytes; the ink mask, the result
-    # and its copy into the page 3 more.
+    # Labels and the padded node ids made from them are int32, 8 bytes.
     height, width = 4800, 900
     page = _text_page(height, width)
 
     peak = _peak_bytes(lambda: despeckle(page, dpi, level))
 
-    assert peak <= 11 * height * width + _BAND_ALLOWANCE + _SLACK
+    assert peak <= 8 * height * width + _BAND_ALLOWANCE + _SLACK
 
 
 def test_despeckle_holds_one_int32_map_while_it_measures_distances(

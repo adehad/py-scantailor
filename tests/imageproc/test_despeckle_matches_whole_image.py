@@ -97,7 +97,6 @@ def despeckle_over_whole_image(binary, dpi, level):
     node_of_label[0] = -1
     if not is_big.any():
         return np.where(ink, np.uint8(255), binary)
-
     nodes = node_of_label[labels]
     node_pixels = np.empty(small_labels.size + 1, dtype=np.float64)
     node_pixels[0] = binary.size
@@ -119,7 +118,7 @@ def despeckle_over_whole_image(binary, dpi, level):
             node_pixels.size,
         )
     keep = module._reachable_from_big(lo, hi, sq_dist, node_pixels, thresholds)
-    return module._remove_unkept(binary, nodes, keep)
+    return np.where(ink & ~keep[nodes], np.uint8(255), binary)
 
 
 def _text_like_page(seed: int, dpi: int, height: int, width: int) -> np.ndarray:
