@@ -48,6 +48,34 @@ def detect_pictures(
         NDArray[np.uint8]: Map of the same shape; values from ``PICTURE_THRESHOLD``
             up are picture.
     """
+    picture_like = _picture_likeness(_gray_gradient(gray, dbg), dbg)
+    holes_filled = _fill_holes(picture_like)
+    if dbg is not None:
+        dbg.add(holes_filled, "holesFilled")
+
+    if higher_search_sensitivity:
+        stretched2 = stretch_gray_range(
+            holes_filled, _HIGHER_SENSITIVITY_BLACK_CLIP, _RANGE_CLIP
+        )
+        if dbg is not None:
+            dbg.add(stretched2, "stretched2")
+        return stretched2
+    return holes_filled
+
+
+def _gray_gradient(
+    gray: NDArray[np.uint8], dbg: DebugImages | None = None
+) -> NDArray[np.uint8]:
+    """Local gray-level variation of the page, dark where it is strong.
+
+    Args:
+        gray (NDArray[np.uint8]): 2-D gray page. Not modified.
+        dbg (DebugImages | None): Receives the steps.
+
+    Returns:
+        NDArray[np.uint8]: 255 minus the product of the lightest level and the
+            inverted darkest level of the window around each pixel, over 255.
+    """
     stretched = stretch_gray_range(gray, _RANGE_CLIP, _RANGE_CLIP)
     window = np.ones((_GRADIENT_WINDOW, _GRADIENT_WINDOW), dtype=np.uint8)
     lightest = cv2.dilate(
@@ -56,7 +84,6 @@ def detect_pictures(
     darkest = cv2.erode(
         stretched, window, borderType=cv2.BORDER_CONSTANT, borderValue=255
     )
-    # Dark where a neighbourhood holds both very dark and very light pixels.
     gradient = np.subtract(255, darkest, dtype=np.uint16)
     gradient *= lightest
     gradient //= 255
@@ -67,7 +94,21 @@ def detect_pictures(
         dbg.add(darkest, "eroded")
         dbg.add(lightest, "dilated")
         dbg.add(gradient, "grayGradient")
+    return gradient
 
+
+def _picture_likeness(
+    gradient: NDArray[np.uint8], dbg: DebugImages | None = None
+) -> NDArray[np.uint8]:
+    """Keep the variation that is wider than a text stroke, light where it is.
+
+    Args:
+        gradient (NDArray[np.uint8]): Map from ``_gray_gradient``. Not modified.
+        dbg (DebugImages | None): Receives the steps.
+
+    Returns:
+        NDArray[np.uint8]: New map of the same shape.
+    """
     marker = np.asarray(
         cv2.dilate(
             gradient,
@@ -83,21 +124,14 @@ def detect_pictures(
         dbg.add(marker, "marker")
         dbg.add(reconstructed, "reconstructed")
         dbg.add(picture_like, "reconstructed_inverted")
+    return picture_like
 
+
+def _fill_holes(picture_like: NDArray[np.uint8]) -> NDArray[np.uint8]:
+    """Raise every dark region that no dark path joins to the page's border."""
     frame = np.full_like(picture_like, 255)
     frame[0, :] = frame[-1, :] = frame[:, 0] = frame[:, -1] = 0
-    holes_filled = _reconstruct_by_erosion(frame, picture_like)
-    if dbg is not None:
-        dbg.add(holes_filled, "holesFilled")
-
-    if higher_search_sensitivity:
-        stretched2 = stretch_gray_range(
-            holes_filled, _HIGHER_SENSITIVITY_BLACK_CLIP, _RANGE_CLIP
-        )
-        if dbg is not None:
-            dbg.add(stretched2, "stretched2")
-        return stretched2
-    return holes_filled
+    return _reconstruct_by_erosion(frame, picture_like)
 
 
 def _reconstruct_by_erosion(
