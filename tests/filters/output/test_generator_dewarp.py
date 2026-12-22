@@ -1,5 +1,7 @@
 """Dewarping inside generate_output: order of steps, masks and zones."""
 
+import weakref
+
 import numpy as np
 import pytest
 
@@ -303,3 +305,25 @@ class TestMasksFollowTheDewarp:
         expected = generate_output(page, level, _identity_dewarper())
 
         np.testing.assert_array_equal(result.image, expected.image)
+
+
+def test_the_page_before_dewarping_is_freed_once_it_is_dewarped(monkeypatch):
+    """The gray is normalised on the page as given, then asked for after dewarping."""
+    watched = []
+
+    def watch(page):
+        watched.append(weakref.ref(page))
+        return page
+
+    alive = []
+    normalized_gray = generator._normalized_gray
+
+    def recording(*args, **kwargs):
+        alive.append(watched[0]() is not None)
+        return normalized_gray(*args, **kwargs)
+
+    monkeypatch.setattr(generator, "_normalized_gray", recording)
+
+    generate_output(watch(_page()), _params(), _bowed_dewarper())
+
+    assert alive == [True, False]
