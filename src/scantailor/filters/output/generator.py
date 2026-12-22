@@ -1025,6 +1025,7 @@ def _generate_mixed_output(
 
     raw_ink: NDArray[np.bool_] = binary == 0
     text_region, _ = apply_picture_layers(~picture, raw_ink, picture_layers)
+    del picture
     if layout.keep is not None:
         text_region |= ~layout.keep
     if dbg is not None:
@@ -1043,8 +1044,7 @@ def _generate_mixed_output(
         if keep_despeckle_source:
             source = np.where(raw_ink & text_region, np.uint8(0), np.uint8(255))
         if params.despeckle_strength > 0.0:
-            speckled = np.where(ink, np.uint8(0), np.uint8(255))
-            ink = _despeckle(speckled, params.despeckle_strength, dpi, dbg) == 0
+            ink = _despeckle(binary, params.despeckle_strength, dpi, dbg) == 0
         result = _compose_text(
             layer, ink, text_region, params, render, layout, dpi_pair, dbg
         )

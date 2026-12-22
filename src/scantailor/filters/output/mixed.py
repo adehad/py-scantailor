@@ -402,7 +402,8 @@ def compose_mixed_colored(
             white of the layer become 1 and 254.
     """
     result = _reserve_black_and_white(layer, ~text_region)
-    result[text_region] = colored_text[text_region]
+    in_text = text_region if result.ndim == 2 else text_region[..., None]
+    np.copyto(result, colored_text, where=in_text)
     return result
 
 
