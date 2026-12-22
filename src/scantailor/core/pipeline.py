@@ -239,6 +239,9 @@ class _PageState:
     The pixels may be a shrunk copy of the decoded image, as long as no step
     asks for more detail than they hold: the transformation, and every
     coordinate the stages store, still refer to the full-size image.
+
+    A state that was handed its source lets go of it in ``drop_source``; from
+    then on reading ``source`` raises.
     """
 
     def __init__(
@@ -247,6 +250,7 @@ class _PageState:
         dpi: Dpi | float,
         rotation_degrees: int = 0,
         full_size: tuple[int, int] | None = None,
+        owns_source: bool = False,
     ) -> None:
         """Start from pixels that Fix Orientation turned by ``rotation_degrees``.
 
@@ -258,6 +262,8 @@ class _PageState:
             full_size (tuple[int, int] | None): Width and height of the image
                 ``source`` was shrunk from, turned as ``source`` is; None when
                 ``source`` is that image.
+            owns_source (bool): No one else refers to ``source``, so
+                ``drop_source`` frees it.
         """
         height, width = source.shape[:2]
         turned = rotation_degrees % 180 != 0
@@ -276,7 +282,9 @@ class _PageState:
         self._source_gray: NDArray[np.uint8] | None = None
         self._black_on_white: bool | None = None
         self._polarity_recorded = False
-        self.source = source
+        self._owns_source = owns_source
+        self._source: NDArray[np.uint8] | None = source
+        self._source_size = (width, height)
         self.full_size = (full_width, full_height)
         self.xform = self._new_transformation()
         # Content rectangle in source coordinates, set by the page layout stage;
@@ -292,9 +300,39 @@ class _PageState:
         return ImageTransformation.from_size(width, height, self._source_dpi)
 
     @property
+    def source(self) -> NDArray[np.uint8]:
+        """The oriented source pixels.
+
+        Raises:
+            RuntimeError: If ``drop_source`` let go of them.
+        """
+        if self._source is None:
+            msg = "the page's source was dropped once Output had its view"
+            raise RuntimeError(msg)
+        return self._source
+
+    def drop_source(self, keep_gray: bool = False) -> None:
+        """Free the source, if it is this state's alone, and what was made from it.
+
+        The view must have been rendered, since nothing can render it after.
+        A source that the caller still holds stays as it is.
+
+        Args:
+            keep_gray (bool): Keep ``source_gray``, for a step that still reads it.
+        """
+        if not self._owns_source:
+            return
+        if keep_gray:
+            _ = self.source_gray
+        else:
+            self._source_gray = None
+        self._detection_views.clear()
+        self._source = None
+
+    @property
     def source_scale(self) -> tuple[float, float]:
         """Width and height of ``source`` over those of the full-size image."""
-        height, width = self.source.shape[:2]
+        width, height = self._source_size
         return width / self.full_size[0], height / self.full_size[1]
 
     @property
@@ -319,7 +357,8 @@ class _PageState:
         self._source_dpi = transformation_dpi(self._decoded_dpi, rotation_degrees)
         width, height = self._decoded_size
         self.full_size = (height, width) if rotation_degrees % 180 else (width, height)
-        self.source = source
+        self._source = source
+        self._source_size = (source.shape[1], source.shape[0])
         self.xform = self._new_transformation()
         self.content_polygon_source = None
         self.trim_area = None
@@ -330,9 +369,9 @@ class _PageState:
 
     def geometry(self) -> bytes:
         """Return everything the state holds except pixels, by value."""
-        pixels = {"source", "_source_gray", "_view", "_detection_views"}
+        pixels = {"_source", "_source_gray", "_view", "_detection_views"}
         measured = {"_outside_masks", "_black_on_white", "_polarity_recorded"}
-        skipped = pixels | measured
+        skipped = pixels | measured | {"_owns_source"}
         return pickle.dumps({k: v for k, v in vars(self).items() if k not in skipped})
 
     @property
@@ -527,8 +566,27 @@ class _PageState:
         return self.xform.map_polygon(polygon) - [rect.x, rect.y]
 
 
+def hand_over(image: NDArray[np.uint8]) -> Callable[[], NDArray[np.uint8]]:
+    """Wrap an image so that ``process_page`` can free it during the render.
+
+    An array lives while anything refers to it, and a caller that passes one
+    still refers to it. The function returned here gives the image up when
+    called, so that the pipeline is left with the only reference once the
+    caller has dropped its own.
+
+    Args:
+        image (NDArray[np.uint8]): The decoded image. Drop every other
+            reference to it before the render, or it is freed no sooner.
+
+    Returns:
+        Callable[[], NDArray[np.uint8]]: Returns the image, once.
+    """
+    held = [image]
+    return held.pop
+
+
 def process_page(
-    image: NDArray[np.uint8],
+    image: NDArray[np.uint8] | Callable[[], NDArray[np.uint8]],
     page_id: PageId,
     sequence: StageSequence,
     options: PipelineOptions | None = None,
@@ -540,7 +598,9 @@ def process_page(
     the source resampled once through it (and binarized etc. by OUTPUT).
 
     Args:
-        image: Input image to process.
+        image: Input image to process, which stays the caller's and is only
+            read; or the function ``hand_over`` made of it, in which case
+            Output frees the image as soon as it has resampled it.
         page_id: The page ID for parameter lookup.
         sequence: The stage sequence with configured filters.
         options: Pipeline execution options.
@@ -683,7 +743,7 @@ def _resample_reduced(
 
 
 def _run_stages(
-    image: NDArray[np.uint8],
+    image: NDArray[np.uint8] | Callable[[], NDArray[np.uint8]],
     page_id: PageId,
     sequence: StageSequence,
     options: PipelineOptions,
@@ -698,7 +758,8 @@ def _run_stages(
     options.start_stage on are reported.
 
     Args:
-        image: Input image.
+        image: Input image, or the function that hands it over; see
+            ``process_page``.
         page_id: The page ID.
         sequence: The stage sequence.
         options: Pipeline options.
@@ -713,9 +774,14 @@ def _run_stages(
     """
     # Stages read the source and never write it, so a read-only view stands in
     # for a copy of the caller's page.
-    source = image.view()
+    handed_over = callable(image)
+    source = (image() if callable(image) else image).view()
     source.flags.writeable = False
-    state = _PageState(source, options.dpi, full_size=full_size)
+    state = _PageState(
+        source, options.dpi, full_size=full_size, owns_source=handed_over
+    )
+    # The state's reference has to be the last one for it to free the source.
+    del source
     stages_completed: list[FilterStage] = []
     metadata: dict = {}
     output_image: NDArray[np.uint8] | None = None
@@ -1290,6 +1356,14 @@ def _process_output(
     # Black and white output frees the view before it binarises the page,
     # which it can only do while no other reference to it is left.
     del view
+    # Only automatic dewarping reads the source again: its gray, for the page's
+    # edges. It drops that itself once it has the model.
+    finds_edges = (
+        options.dewarper is None
+        and params.needs_dewarping()
+        and params.dewarping.mode == DewarpingMode.AUTO
+    )
+    state.drop_source(keep_gray=finds_edges)
     result = generate_output(
         state.take_view(),
         params,
@@ -1551,10 +1625,15 @@ def _dewarper_source(
     if mode == DewarpingMode.AUTO:
         dpi = (params.output_dpi.horizontal, params.output_dpi.vertical)
         spine_on_right = page_id.sub_page != SubPage.RIGHT_PAGE
-        return lambda gray: found.dewarper_for_detected(
-            _detected_model(gray, dpi, content, spine_on_right, params, state, dbg),
-            depth,
-        )
+
+        def detect(gray: NDArray[np.uint8]) -> CylindricalSurfaceDewarper | None:
+            detected = _detected_model(
+                gray, dpi, content, spine_on_right, params, state, dbg
+            )
+            state.drop_source()
+            return found.dewarper_for_detected(detected, depth)
+
+        return detect
     if mode == DewarpingMode.MARGINAL:
         spine_on_right = page_id.sub_page != SubPage.RIGHT_PAGE
         return lambda gray: found.dewarper_for(

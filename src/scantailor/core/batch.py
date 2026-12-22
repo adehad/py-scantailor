@@ -45,6 +45,7 @@ from scantailor.core.pipeline import (
     PipelineOptions,
     PipelineResult,
     detect_geometry,
+    hand_over,
     process_page,
 )
 from scantailor.core.project import (
@@ -986,9 +987,13 @@ def _render_page(job: _PageJob) -> tuple[Path, RenderInfo, tuple[Path, ...]]:
             dpi=loaded.resolution(job.config.default_dpi),
             black_on_white_detection=job.config.black_on_white_detection,
         )
-        rendered = process_page(loaded.pixels, job.page, stages, options)
+        source_dpi, source_size = loaded.dpi, loaded.size
+        scan = hand_over(loaded.pixels)
+        # The scan is the pipeline's to free only once nothing here names it.
+        del loaded
+        rendered = process_page(scan, job.page, stages, options)
         is_binary = bool(rendered.metadata.get("OUTPUT", {}).get("is_binary"))
-        dpi = rendered.dpi or (None if loaded.dpi.is_null() else loaded.dpi)
+        dpi = rendered.dpi or (None if source_dpi.is_null() else source_dpi)
         job.output_path.parent.mkdir(parents=True, exist_ok=True)
         compressions = job.config.tiff_compressions
         write_image(
@@ -1017,7 +1022,7 @@ def _render_page(job: _PageJob) -> tuple[Path, RenderInfo, tuple[Path, ...]]:
             auto_picture_zones=rendered.auto_picture_zones,
             black_on_white=rendered.metadata.get("OUTPUT", {}).get("black_on_white"),
             seconds=time.perf_counter() - started,
-            source_size=loaded.size,
+            source_size=source_size,
         )
         return job.output_path, info, tuple(written)
 
