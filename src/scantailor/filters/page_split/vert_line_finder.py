@@ -8,9 +8,11 @@ horizontal extents overlap are merged into one.
 
 The detector responds where a column is darker than its neighbours a few pixels
 away, which on a wide shadow, such as the one round a book's spine, is its
-steepest flank rather than its darkest column. Each line is therefore moved
-sideways down the brightness slope to the bottom of the valley it lies on,
-when that valley is a clear dip with brighter page on both sides.
+steepest flank rather than its darkest column. The spine of a spread is that
+darkest column, so there each line is moved sideways down the brightness slope
+to the bottom of the valley it lies on, when that valley is a clear dip with
+brighter page on both sides. The edge of a single page is the flank: a cut at
+the bottom would leave half the shadow on the page.
 """
 
 import math
@@ -104,6 +106,8 @@ def find_lines(
     dpi: float,
     max_lines: int = 8,
     dbg: DebugImages | None = None,
+    *,
+    at_valley_bottoms: bool = True,
 ) -> list[Line]:
     """Find nearly vertical dark lines in a page.
 
@@ -115,6 +119,9 @@ def find_lines(
         dbg (DebugImages | None): Receives the 100 dpi page, the strokes before
             and after short ones are removed, the Hough space and the lines
             found.
+        at_valley_bottoms (bool): Move each line to the darkest column of the
+            shadow it lies on, where a spread's spine is. Off, lines stay on the
+            shadow's flank, where a single page ends.
 
     Returns:
         list[tuple[tuple[float, float], tuple[float, float]]]:
@@ -157,9 +164,10 @@ def find_lines(
     lines: list[Line] = []
     centers: list[float] = []
     for group in groups[:max_lines]:
-        (x1, y1), (x2, y2) = _to_valley_bottom(
-            gray100, group.leader.left, group.leader.right, reach
-        )
+        first, second = group.leader.left, group.leader.right
+        if at_valley_bottoms:
+            first, second = _to_valley_bottom(gray100, first, second, reach)
+        (x1, y1), (x2, y2) = first, second
         center = 0.5 * (x1 + x2)
         if any(abs(center - other) < _LINE_THICKNESS for other in centers):
             continue

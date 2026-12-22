@@ -258,7 +258,9 @@ def _try_cut_at_folding_line(
     """Cut at the folding lines found in the image, if there are usable ones."""
     height, width = gray.shape
     num_pages = _num_pages(layout_type, width, height)
-    lines = find_lines(gray, dpi, _MAX_FOLDING_LINES, dbg)
+    lines = find_lines(
+        gray, dpi, _MAX_FOLDING_LINES, dbg, at_valley_bottoms=num_pages == 2
+    )
     lines.sort(key=_center_x)
     center = 0.5 * width
 

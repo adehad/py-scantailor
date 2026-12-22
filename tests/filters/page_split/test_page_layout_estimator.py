@@ -171,6 +171,22 @@ class TestLayoutKinds:
         assert _mid_x(layout.cutter1) == pytest.approx(0.0)
         assert _mid_x(layout.cutter2) == pytest.approx(921.0, abs=15.0)
 
+    @pytest.mark.parametrize("near, far", [(40.0, 90.0), (30.0, 120.0)])
+    def test_a_single_page_is_cut_past_the_darkest_column_of_its_edge_shadow(
+        self, near, far
+    ):
+        """The page lies on the shadow's shallow side, right of column 150."""
+        offset = np.arange(1500) - 150.0
+        width = np.where(offset < 0, near, far)
+        page = np.tile(225.0 - 150.0 * np.exp(-((offset / width) ** 2)), (2100, 1))
+
+        layout = estimate_page_layout(
+            page.astype(np.uint8), LayoutType.AUTO_LAYOUT_TYPE, 300.0
+        )
+
+        assert layout.layout_type is PageLayoutType.SINGLE_PAGE_CUT
+        assert min(x for x, _ in layout.cutter1) > 170.0
+
     def test_cutters_span_the_whole_image_height(self) -> None:
         layout = estimate_page_layout(
             pages.skewed_spread(2.0), LayoutType.TWO_PAGES, 300.0
@@ -760,7 +776,7 @@ class TestFoldingLineRules:
     ) -> None:
         height, width = (800, 500) if shape == "tall" else (500, 800)
         lines = [_vertical(x, height) for x in xs]
-        monkeypatch.setattr(estimator, "find_lines", lambda *_args: list(lines))
+        monkeypatch.setattr(estimator, "find_lines", lambda *_, **__: list(lines))
         gray = np.zeros((height, width), dtype=np.uint8)
 
         cutters = estimator._try_cut_at_folding_line(
@@ -781,7 +797,7 @@ class TestFoldingLineRules:
         # Its foot is beyond 0.6 of the half width from the centre; its middle
         # is not, so it counts.
         tilted = ((560.0, 0.0), (680.0, 500.0))
-        monkeypatch.setattr(estimator, "find_lines", lambda *_args: [tilted])
+        monkeypatch.setattr(estimator, "find_lines", lambda *_, **__: [tilted])
 
         cutters = estimator._try_cut_at_folding_line(
             LayoutType.TWO_PAGES, np.zeros((500, 800), dtype=np.uint8), 300.0
