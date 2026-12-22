@@ -315,7 +315,10 @@ class TestTrim:
     def test_far_blob_beside_a_shadow_is_trimmed_away(self) -> None:
         content = _mask((200, 300), (50, 150, 100, 280), (50, 150, 0, 8))
         blocks = content.copy()
-        garbage = finder._Garbage(_mask((200, 300), (0, 200, 0, 8)), False)
+        garbage = (
+            finder._Garbage(np.zeros((200, 300), dtype=bool), True),
+            finder._Garbage(_mask((200, 300), (0, 200, 0, 8)), False),
+        )
         text = _mask((200, 300), (50, 150, 100, 280))
 
         area = Rect(0, 50, 279, 149)
@@ -326,7 +329,10 @@ class TestTrim:
     def test_rectangle_that_would_lose_most_of_its_area_is_kept(self) -> None:
         content = _mask((200, 300), (50, 150, 0, 150), (50, 150, 200, 210))
         blocks = content.copy()
-        garbage = finder._Garbage(np.zeros((200, 300), dtype=bool), False)
+        garbage = (
+            finder._Garbage(np.zeros((200, 300), dtype=bool), True),
+            finder._Garbage(np.zeros((200, 300), dtype=bool), False),
+        )
         text = np.zeros_like(content)
 
         area = Rect(0, 50, 209, 149)

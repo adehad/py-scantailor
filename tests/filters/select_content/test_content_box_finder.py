@@ -296,6 +296,58 @@ class TestLonePageNumber:
         assert box.bottom == pytest.approx(rows.max() + 1, abs=_FOLIO_TOLERANCE_PX)
 
 
+def _short_page_with_marks(*marks: tuple[int, int, int, int]) -> np.ndarray:
+    """Return three lines of text and dark marks in the space below them.
+
+    Args:
+        *marks (tuple[int, int, int, int]): Left, top, width and height of each
+            mark.
+
+    Returns:
+        numpy.ndarray of numpy.uint8: The page.
+    """
+    page = _text_page()
+    page[TEXT_TOP + 3 * LINE_PITCH :] = PAPER
+    for left, top, width, height in marks:
+        page[top : top + height, left : left + width] = INK
+    return page
+
+
+class TestMarkFarBelowTheText:
+    """The text ends 740 px above the marks, much further than any edge is from them."""
+
+    def test_a_page_number_clear_of_the_edges_is_kept(self):
+        page = _short_page_with_marks((640, 1080, 24, 17))
+
+        box = find_content_box(page, dpi=150.0).content_box
+
+        assert box.bottom == pytest.approx(1080 + 17, abs=2)
+
+    @pytest.mark.parametrize(
+        "marks",
+        [
+            pytest.param([(640, 1080, 8, 10)], id="speck"),
+            pytest.param(
+                [(440, 1080, 8, 10), (640, 1080, 8, 10)], id="two_specks_200_px_apart"
+            ),
+            pytest.param(
+                [(640 + step, 1080 + step, 2, 1) for step in range(30)],
+                id="pencil_stroke_filling_6_percent_of_its_block",
+            ),
+            pytest.param(
+                [(860, 1080, 24, 17)], id="number_sized_mark_16_px_from_the_right_edge"
+            ),
+        ],
+    )
+    def test_dirt_is_dropped(self, marks):
+        page = _short_page_with_marks(*marks)
+        _, _, _, text_bottom = _text_extent(_short_page_with_marks())
+
+        box = find_content_box(page, dpi=150.0).content_box
+
+        assert box.bottom == pytest.approx(text_bottom, abs=2)
+
+
 class TestFindContentRect:
     """The 150 dpi core returns an inclusive rectangle with a pixel of slack."""
 

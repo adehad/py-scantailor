@@ -49,6 +49,14 @@ _UEPS_PER_ASPECT = 0.4
 
 _MAX_REMOVED_TO_KEPT_AREA = 0.3
 _MIN_REMOVED_SIDE = 6
+# Shadows and dirt lie beside the page edges, and the dirt further in is a speck.
+# A mark that stays a third of an inch clear of the edges and of all garbage, and
+# has a block a tenth of an inch long, is print such as a page number.
+_MIN_PRINT_CLEARANCE = 50
+_MIN_PRINT_LENGTH = 15
+# Print is solid ink. A pencil stroke, a faint stamp or paper texture leaves
+# scattered pixels that fill less of their blocks than this.
+_MIN_PRINT_FILL = 0.1
 _MIN_TEXT_INFLUENCE = 0.2
 _MAX_TEXT_INFLUENCE = 1.0
 _TEXT_INFLUENCE_PIXELS = 5000
@@ -747,7 +755,6 @@ def _trim_until_stable(
         scantailor.filters.select_content.content_box_finder.Rect:
             Trimmed rectangle, empty when nothing credible remains.
     """
-    horizontal_garbage, vertical_garbage = garbage
     sides = {"left", "right", "top", "bottom"}
     # Trimming one side makes the others, except the opposite one, worth a retry.
     retry_after = {
@@ -761,8 +768,7 @@ def _trim_until_stable(
             if side not in sides:
                 continue
             sides.discard(side)
-            used = vertical_garbage if side in ("left", "right") else horizontal_garbage
-            trimmed = _trim_side(side, content, blocks, text, rect, used, dbg)
+            trimmed = _trim_side(side, content, blocks, text, rect, garbage, dbg)
             if trimmed.is_empty:
                 return _EMPTY
             if trimmed != rect:
@@ -804,7 +810,7 @@ def _trim_side(
     blocks: NDArray[np.bool_],
     text: NDArray[np.bool_],
     area: Rect,
-    garbage: _Garbage,
+    garbage: tuple[_Garbage, _Garbage],
     dbg: DebugImages | None = None,
 ) -> Rect:
     """Cut whitespace and garbage-like blocks off one side of ``area``.
@@ -812,11 +818,24 @@ def _trim_side(
     Each run of blocks followed by whitespace is a candidate for removal. When
     the candidate is kept, trimming may still be retried past it.
 
+    Args:
+        side (str): "left", "right", "top" or "bottom".
+        content (numpy.ndarray of numpy.bool): Ink without shadows.
+        blocks (numpy.ndarray of numpy.bool): Content blocks.
+        text (numpy.ndarray of numpy.bool): Ink that belongs to text lines.
+        area (scantailor.filters.select_content.content_box_finder.Rect):
+            Rectangle to trim.
+        garbage (tuple[_Garbage, _Garbage]): Horizontal and vertical garbage. The
+            kind lying along ``side`` grows by what is cut off.
+        dbg (DebugImages | None): Receives a drawing of every trimming decision.
+
     Returns:
         scantailor.filters.select_content.content_box_finder.Rect:
             The reduced rectangle, or ``area`` when nothing could be removed.
     """
     by_columns = side in ("left", "right")
+    horizontal_garbage, vertical_garbage = garbage
+    along_first = (vertical_garbage, horizontal_garbage) if by_columns else garbage
     forward = side in ("left", "top")
     histogram = blocks[area.window()].sum(axis=0 if by_columns else 1)
     origin = area.left if by_columns else area.top
@@ -835,7 +854,9 @@ def _trim_side(
             return area
         if removed.is_empty:
             return kept
-        result, retry = _trim(content, blocks, text, area, kept, removed, garbage, dbg)
+        result, retry = _trim(
+            content, blocks, text, area, kept, removed, along_first, dbg
+        )
         if not retry:
             return result
         start = after
@@ -889,14 +910,30 @@ def _trim(
     area: Rect,
     kept: Rect,
     removed: Rect,
-    garbage: _Garbage,
+    garbage: tuple[_Garbage, _Garbage],
     dbg: DebugImages | None = None,
 ) -> tuple[Rect, bool]:
     """Decide whether ``removed`` is garbage, by comparing distances.
 
     Pixels of removed blocks are weighed by their distance to the garbage and to
     the content that would remain; text in the removed area, and cuts across the
-    short direction, shift the weights towards keeping it.
+    short direction, shift the weights towards keeping it. Print standing clear
+    of all garbage is kept however far it is from the remaining content.
+
+    Args:
+        content (numpy.ndarray of numpy.bool): Ink without shadows.
+        blocks (numpy.ndarray of numpy.bool): Content blocks.
+        text (numpy.ndarray of numpy.bool): Ink that belongs to text lines.
+        area (scantailor.filters.select_content.content_box_finder.Rect):
+            Rectangle being trimmed.
+        kept (scantailor.filters.select_content.content_box_finder.Rect):
+            Part of ``area`` that would remain.
+        removed (scantailor.filters.select_content.content_box_finder.Rect):
+            Part of ``area`` that would be cut off.
+        garbage (tuple[_Garbage, _Garbage]): Garbage along the side being
+            trimmed, which grows by ``removed`` when it is cut off, then the
+            garbage along the other two sides.
+        dbg (DebugImages | None): Receives a drawing of the decision.
 
     Returns:
         tuple[scantailor.filters.select_content.content_box_finder.Rect, bool]:
@@ -915,14 +952,23 @@ def _trim(
             )
         return area, False
 
+    removed_window = removed.window()
+    in_blocks = blocks[removed_window]
+    ink = content[removed_window] & in_blocks
+    if _is_print_clear_of_garbage(ink, in_blocks, removed, garbage):
+        if dbg is not None:
+            dbg.add(_trim_visualized(blocks, area, (removed, kept), ()), "not_trimmed")
+        return area, False
+
+    along = garbage[0]
     vertical_cut = kept.top == area.top and kept.bottom == area.bottom
     bias = 0.5 if vertical_cut else 0.65
-    text_pixels = int(text[removed.window()].sum())
+    text_pixels = int(text[removed_window].sum())
     if text_pixels == 0:
         bias = 0.4 if vertical_cut else 0.5
     else:
-        total = int(content[removed.window()].sum())
-        total += int(garbage.image[removed.window()].sum()) + 1
+        total = int(content[removed_window].sum())
+        total += int(along.image[removed_window].sum()) + 1
         influence = _MAX_TEXT_INFLUENCE
         if text_pixels < _TEXT_INFLUENCE_PIXELS:
             influence = _MIN_TEXT_INFLUENCE + (
@@ -941,22 +987,56 @@ def _trim(
     ] = content[kept_rows, kept_columns] & blocks[kept_rows, kept_columns]
     to_others = _distance_to_ink(remaining)
 
-    removed_window = removed.window()
-    in_blocks = blocks[removed_window]
-    to_garbage_sum = float(garbage.distance()[removed_window][in_blocks].sum())
+    to_garbage_sum = float(along.distance()[removed_window][in_blocks].sum())
     removed_rows, removed_columns = removed_window
     to_others_removed = to_others[
         _relative(removed_rows, area_rows), _relative(removed_columns, area_columns)
     ]
     to_others_sum = float(to_others_removed[in_blocks].sum())
     if to_garbage_sum * bias < to_others_sum * (1.0 - bias):
-        garbage.add(content, removed)
+        along.add(content, removed)
         if dbg is not None:
             dbg.add(_trim_visualized(blocks, area, (kept,), (removed,)), "trimmed")
         return kept, False
     if dbg is not None:
         dbg.add(_trim_visualized(blocks, area, (removed, kept), ()), "not_trimmed")
     return area, bias < 0.85
+
+
+def _is_print_clear_of_garbage(
+    ink: NDArray[np.bool_],
+    in_blocks: NDArray[np.bool_],
+    removed: Rect,
+    garbage: tuple[_Garbage, _Garbage],
+) -> bool:
+    """Check whether the blocks about to be cut off are print inside the margins.
+
+    Args:
+        ink (numpy.ndarray of numpy.bool): Ink of those blocks inside ``removed``.
+        in_blocks (numpy.ndarray of numpy.bool): Block pixels inside ``removed``.
+        removed (scantailor.filters.select_content.content_box_finder.Rect):
+            Area that would be cut off.
+        garbage (tuple[_Garbage, _Garbage]): Garbage of both kinds, which
+            together measure to all four page edges.
+
+    Returns:
+        bool: True when one block is as long as a short page number, the blocks
+        hold solid ink, and none of their pixels comes near any garbage or page
+        edge.
+    """
+    _, _, stats, _ = cv2.connectedComponentsWithStats(
+        np.ascontiguousarray(in_blocks).view(np.uint8), connectivity=4
+    )
+    sides = stats[1:, [cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT]]
+    if sides.max(initial=0) < _MIN_PRINT_LENGTH:
+        return False
+    if np.count_nonzero(ink) < _MIN_PRINT_FILL * np.count_nonzero(in_blocks):
+        return False
+    window = removed.window()
+    return all(
+        float(kind.distance()[window][in_blocks].min()) >= _MIN_PRINT_CLEARANCE
+        for kind in garbage
+    )
 
 
 def _shade(
