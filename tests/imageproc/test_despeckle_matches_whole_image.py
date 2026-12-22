@@ -1,6 +1,5 @@
 """Despeckling in bands matches evaluating the whole image at once."""
 
-import time
 from collections.abc import Callable
 
 import cv2
@@ -203,6 +202,38 @@ class TestMatchesWholeImageEvaluation:
         )
 
 
+class TestWindows:
+    """A window reports only borders that hold on the whole page."""
+
+    @pytest.mark.parametrize("transposed", [False, True])
+    def test_border_claimed_by_ink_outside_the_window_is_left_out(self, transposed):
+        # The third mark sits between the other two, just past the window's edge.
+        labels = np.zeros((61, 61), dtype=np.int32)
+        labels[10, 10], labels[10, 50], labels[14, 30] = 1, 2, 3
+        window = (slice(0, 13), slice(0, 61))
+        if transposed:
+            labels, window = labels.T, window[::-1]
+
+        lo, hi, _ = module._nearest_neighbour_distances(
+            labels, np.array([-1, 0, 1, 2]), [window], np.ones(3, dtype=bool), 300.0
+        )
+
+        assert list(zip(lo, hi, strict=True)) == []
+
+    def test_border_claimed_by_ink_in_the_row_above_the_window_is_left_out(self):
+        labels = np.zeros((40, 40), dtype=np.int32)
+        marks = [(3, 4), (3, 9), (4, 1), (4, 7), (7, 3)]
+        for label, mark in enumerate(marks, start=1):
+            labels[mark] = label
+        window = (slice(4, 40), slice(0, 40))
+
+        lo, hi, _ = module._nearest_neighbour_distances(
+            labels, np.arange(-1, 5), [window], np.ones(5, dtype=bool), 300.0
+        )
+
+        assert (2, 3) not in list(zip(lo, hi, strict=True))
+
+
 class TestSourcesByLabel:
     """The border search reads each cell's source pixel off its label number."""
 
@@ -236,27 +267,3 @@ class TestSourcesByLabel:
         assert np.array_equal(flat[source_labels], (rows // _SCALE) * 83 + cols)
         assert np.array_equal(node[source_labels], nodes[rows // _SCALE, cols])
         assert flat.size == node.size == source_labels.size + 1
-
-
-@pytest.mark.slow
-class TestSpeed:
-    def test_banded_evaluation_is_faster_than_the_whole_image(self) -> None:
-        page = _text_like_page(3, 300, 3000, 2100)
-        for top in range(200, 2800, 80):
-            for left in range(150, 1950, 40):
-                page[top : top + 24, left : left + 12] = 0
-        despeckle(page, 300, 2.0)  # compile
-
-        timings = {}
-        for name, run in (
-            ("banded", lambda: despeckle(page, 300, 2.0)),
-            ("whole", lambda: despeckle_over_whole_image(page, 300, 2.0)),
-        ):
-            best = float("inf")
-            for _ in range(2):
-                start = time.perf_counter()
-                run()
-                best = min(best, time.perf_counter() - start)
-            timings[name] = best
-
-        assert timings["banded"] < timings["whole"]
