@@ -450,7 +450,7 @@ def _sources_by_label(
     nodes: NDArray[np.int32],
     sources: NDArray[np.bool_],
     scale: int,
-) -> tuple[NDArray[np.int64], NDArray[np.int32]]:
+) -> tuple[NDArray[np.int32 | np.int64], NDArray[np.int32]]:
     """List the source pixel behind every label of the stretched transform.
 
     OpenCV numbers the zero pixels of a ``DIST_LABEL_PIXEL`` transform from 1 in
@@ -465,8 +465,12 @@ def _sources_by_label(
     Returns:
         tuple: ``(flat, node)`` indexed by label: the flat index into ``nodes``
             of the label's source pixel and that pixel's node. Entry 0 is unused.
+            ``flat`` is int32 unless ``nodes`` has more pixels than that counts.
     """
-    flat = np.flatnonzero(sources)
+    # One entry per source pixel, so on a page dense with ink these two arrays
+    # are as large as the page.
+    index_type = np.int32 if sources.size <= np.iinfo(np.int32).max else np.int64
+    flat = np.flatnonzero(sources).astype(index_type)
     node = nodes[sources]
     row_counts = np.count_nonzero(sources, axis=1)
     row_ends = np.cumsum(row_counts)
@@ -476,15 +480,17 @@ def _sources_by_label(
         for start, end in zip(row_starts, row_ends, strict=True)
         for _ in range(scale)
     ]
+    unused_flat = np.zeros(1, dtype=flat.dtype)
+    unused_node = np.full(1, -1, dtype=node.dtype)
     return (
-        np.concatenate([[0], *(flat[row] for row in rows_in_label_order)]),
-        np.concatenate([[-1], *(node[row] for row in rows_in_label_order)]),
+        np.concatenate([unused_flat, *(flat[row] for row in rows_in_label_order)]),
+        np.concatenate([unused_node, *(node[row] for row in rows_in_label_order)]),
     )
 
 
 def _border_pairs(
     cells: NDArray[np.int32],
-    source_flat: NDArray[np.int64],
+    source_flat: NDArray[np.int32 | np.int64],
     source_node: NDArray[np.int32],
     fixed: NDArray[np.int32] | None,
     rows: slice,
@@ -499,7 +505,7 @@ def _border_pairs(
 
     Args:
         cells (NDArray[np.int32]): Distance label of every pixel.
-        source_flat (NDArray[np.int64]): Flat index into ``cells`` of the
+        source_flat (NDArray[np.int32 | np.int64]): Flat index into ``cells`` of the
             source of each label.
         source_node (NDArray[np.int32]): Node of the source of each label.
         fixed (NDArray[np.int32] | None): Node of each pixel that is its own
@@ -526,7 +532,7 @@ def _border_pairs(
         pixels: tuple[NDArray[np.intp], NDArray[np.intp]],
     ) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.bool_]]:
         """Row and column of each pixel's source, and whether that is certain."""
-        flat = source_flat[cell[pixels]]
+        flat = source_flat[cell[pixels]].astype(np.int64)
         y, x = pixels[0] + first, pixels[1]
         if fixed_rows is not None:
             flat = np.where(fixed_rows[pixels] >= 0, y * width + x, flat)
