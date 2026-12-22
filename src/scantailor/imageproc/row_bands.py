@@ -66,9 +66,14 @@ class RowBand:
 
 
 def row_bands(
-    rows: int, halo: int, bytes_per_row: int, *, band_bytes: int | None = None
+    rows: int,
+    halo: int,
+    bytes_per_row: int,
+    *,
+    band_bytes: int | None = None,
+    min_halos: int | None = None,
 ) -> list[RowBand]:
-    """Cut ``rows`` into bands sized by memory, each at least eight halos tall.
+    """Cut ``rows`` into bands sized by memory, each at least ``min_halos`` halos tall.
 
     Args:
         rows (int): Image height.
@@ -76,6 +81,9 @@ def row_bands(
         bytes_per_row (int): Bytes of temporaries the kernel makes per image row.
         band_bytes (int | None): Target working memory of one band's temporaries;
             None means ``_BAND_BYTES``.
+        min_halos (int | None): Least height of a band in halos; None means
+            ``_MIN_HALOS_PER_BAND``. A band reads two halos besides its own
+            rows, so fewer halos repeat more of the work and hold less at once.
 
     Returns:
         list[RowBand]: Consecutive bands covering ``0..rows`` in order, of
@@ -83,7 +91,8 @@ def row_bands(
             when ``rows`` is 0.
     """
     target = _BAND_BYTES if band_bytes is None else band_bytes
-    height = max(1, _MIN_HALOS_PER_BAND * halo, target // max(1, bytes_per_row))
+    halos = _MIN_HALOS_PER_BAND if min_halos is None else min_halos
+    height = max(1, halos * halo, target // max(1, bytes_per_row))
     # Rounding the count down keeps every band at least ``height`` rows tall.
     count = max(1, rows // height)
     edges = [rows * index // count for index in range(count + 1)]
@@ -100,6 +109,7 @@ def map_row_bands[T](
     kernel: Callable[[RowBand], T],
     *,
     band_bytes: int | None = None,
+    min_halos: int | None = None,
 ) -> list[T]:
     """Call ``kernel`` on every band of ``row_bands``, on up to eight threads.
 
@@ -115,11 +125,15 @@ def map_row_bands[T](
             so it may write its own rows of a shared output array.
         band_bytes (int | None): Target working memory of one band's temporaries;
             None means ``_BAND_BYTES``.
+        min_halos (int | None): Least height of a band in halos; see
+            ``row_bands``.
 
     Returns:
         list[T]: The kernel's results in band order.
     """
-    bands = row_bands(rows, halo, bytes_per_row, band_bytes=band_bytes)
+    bands = row_bands(
+        rows, halo, bytes_per_row, band_bytes=band_bytes, min_halos=min_halos
+    )
     workers = min(len(bands), max(1, cv2.getNumThreads()), _MAX_THREADS)
     if workers == 1:
         return [kernel(band) for band in bands]
