@@ -90,16 +90,16 @@ def dominant_background_color(
         mask = None
 
     gray = bgr_to_gray(image)
-    background = gray >= otsu_threshold(_histogram(gray, 0, mask))
+    background = gray >= otsu_threshold(level_histogram(gray, 0, mask))
     if mask is not None:
         background &= mask
     if not background.any():
         background = mask
 
     if image.ndim == 2:
-        return dominant_level(_histogram(image, 0, background))
+        return dominant_level(level_histogram(image, 0, background))
     channels = [
-        dominant_level(_histogram(image, channel, background))
+        dominant_level(level_histogram(image, channel, background))
         for channel in range(min(3, image.shape[2]))
     ]
     if image.shape[2] == 4:
@@ -107,7 +107,7 @@ def dominant_background_color(
     return tuple(channels)
 
 
-def _histogram(
+def level_histogram(
     image: NDArray[np.uint8], channel: int, mask: NDArray[np.bool_] | None
 ) -> NDArray[np.int64]:
     """Count the levels of one channel of the pixels inside ``mask``.
