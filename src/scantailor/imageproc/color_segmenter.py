@@ -21,6 +21,19 @@ _WHITE = 255
 # Thresholds stay inside 1..255 so that every channel has a dark and a light range.
 _MIN_THRESHOLD = 1
 _MAX_THRESHOLD = 255
+# Bits of a pixel's class for a dark blue, green and red channel, and the
+# classes in the order their pieces are numbered: black, yellow, magenta, cyan,
+# red, green, blue. A colour is named after the channels that are dark in it.
+_BLUE, _GREEN, _RED = 1, 2, 4
+_COLOR_CLASSES = (
+    _BLUE | _GREEN | _RED,
+    _RED | _GREEN,
+    _RED | _BLUE,
+    _GREEN | _BLUE,
+    _RED,
+    _GREEN,
+    _BLUE,
+)
 # Reference resolution of the noise parameters.
 _REFERENCE_DPI = 300.0
 _MIN_AVERAGE_WIDTH_AT_REFERENCE = 1.5
@@ -80,10 +93,8 @@ def segment_colors(
     labels, count = _label_color_classes(
         ink, image[..., :_COLOR_CHANNELS], dpi, noise_threshold, threshold_adjustments
     )
-    labels = _extend_into_ink(labels, ink)
-    leftover, leftover_count = _label_pieces(ink & (labels == 0))
-    labels = np.where(leftover > 0, leftover + count, labels)
-    painted = _paint_pieces(labels, count + leftover_count, image)
+    count = _label_leftover_ink(labels, ink, count)
+    painted = _paint_pieces(labels, count, image)
     if painted.shape[2] > _COLOR_CHANNELS:
         painted[..., _COLOR_CHANNELS:] = _OPAQUE
     return painted
@@ -104,39 +115,48 @@ def _label_color_classes(
     noise_threshold: int,
     adjustments: tuple[int, int, int],
 ) -> tuple[NDArray[np.int32], int]:
+    """Label the pieces of every colour class, less the noisy ones, over the ink.
+
+    Returns:
+        tuple[NDArray[np.int32], int]: Labels 1..n and n. Ink of a dropped
+            piece takes the label of the nearest surviving piece it connects
+            to, and is 0 where none reaches it.
+    """
+    labels, count = _label_class_pieces(ink, color, dpi, noise_threshold, adjustments)
+    started = _start_spread(labels, ink)
+    if started is None:
+        return labels, count
+    del labels
+    return _settle(*started), count
+
+
+def _label_class_pieces(
+    ink: NDArray[np.bool_],
+    color: NDArray[np.uint8],
+    dpi: tuple[int, int],
+    noise_threshold: int,
+    adjustments: tuple[int, int, int],
+) -> tuple[NDArray[np.int32], int]:
     """Label the pieces of every colour class and drop the noisy ones.
 
     Returns:
         tuple[NDArray[np.int32], int]: Labels 1..n over the ink that belongs to
             a surviving piece and 0 elsewhere, and n.
     """
-    blue, green, red = (
-        _dark_channel(np.where(ink, color[..., index], _WHITE), adjustment)
-        for index, adjustment in zip((0, 1, 2), reversed(adjustments), strict=True)
-    )
-    yellow = red & green
-    magenta = red & blue
-    cyan = green & blue
-    black = blue & yellow
-
-    red &= ~black & ~yellow & ~magenta
-    green &= ~black & ~yellow & ~cyan
-    blue &= ~black & ~magenta & ~cyan
-    yellow &= ~black
-    magenta &= ~black
-    cyan &= ~black
-
+    classes = _color_classes(ink, color, adjustments)
     labels = np.zeros(ink.shape, dtype=np.int32)
     areas: list[NDArray[np.int64]] = []
     boxes: list[NDArray[np.int64]] = []
     total = 0
-    for mask in (black, yellow, magenta, cyan, red, green, blue):
+    for color_class in _COLOR_CLASSES:
+        mask = classes == color_class
         if not mask.any():
             continue
         count, piece_labels, stats, _ = cv2.connectedComponentsWithStats(
-            mask.astype(np.uint8), connectivity=8, ltype=cv2.CV_32S
+            mask.view(np.uint8), connectivity=8, ltype=cv2.CV_32S
         )
-        labels[mask] = piece_labels[mask] + total
+        np.add(piece_labels, total, out=labels, where=mask)
+        del piece_labels
         areas.append(stats[1:, cv2.CC_STAT_AREA].astype(np.int64))
         boxes.append(
             stats[1:, cv2.CC_STAT_WIDTH : cv2.CC_STAT_HEIGHT + 1].astype(np.int64)
@@ -147,13 +167,58 @@ def _label_color_classes(
 
     noisy = _is_noise(
         np.concatenate(areas),
-        np.concatenate(boxes).astype(np.int64),
+        np.concatenate(boxes),
         dpi,
         noise_threshold,
     )
     renumbered = np.concatenate(([0], np.cumsum(~noisy))).astype(np.int32)
     renumbered[1:][noisy] = 0
     return renumbered[labels], int((~noisy).sum())
+
+
+def _color_classes(
+    ink: NDArray[np.bool_],
+    color: NDArray[np.uint8],
+    adjustments: tuple[int, int, int],
+) -> NDArray[np.uint8]:
+    """Colour class of every pixel: one bit for each channel that is dark there.
+
+    Args:
+        ink (NDArray[np.bool_]): Where the page has ink.
+        color (NDArray[np.uint8]): (H, W, 3) BGR page.
+        adjustments (tuple[int, int, int]): Shift of the red, green and blue
+            thresholds.
+
+    Returns:
+        NDArray[np.uint8]: ``_BLUE``, ``_GREEN`` and ``_RED`` combined; 0
+            outside the ink and where no channel is dark.
+    """
+    classes = np.zeros(ink.shape, dtype=np.uint8)
+    channel_bits = zip((_BLUE, _GREEN, _RED), reversed(adjustments), strict=True)
+    for index, (bit, adjustment) in enumerate(channel_bits):
+        channel = np.where(ink, color[..., index], np.uint8(_WHITE))
+        is_dark = _dark_channel(channel, adjustment)
+        np.bitwise_or(classes, np.uint8(bit), out=classes, where=is_dark)
+    return classes
+
+
+def _label_leftover_ink(
+    labels: NDArray[np.int32], ink: NDArray[np.bool_], count: int
+) -> int:
+    """Number the connected pieces of the ink that has no label yet.
+
+    Args:
+        labels (NDArray[np.int32]): Labels 1..``count``, 0 for none. The new
+            pieces are written into it.
+        ink (NDArray[np.bool_]): Where the page has ink.
+        count (int): Highest label in use.
+
+    Returns:
+        int: Highest label in use afterwards.
+    """
+    leftover, leftover_count = _label_pieces(ink & (labels == 0))
+    np.add(leftover, count, out=labels, where=leftover > 0)
+    return count + leftover_count
 
 
 def _dark_channel(channel: NDArray[np.uint8], adjustment: int) -> NDArray[np.bool_]:
@@ -179,28 +244,26 @@ def _is_noise(
     return (areas <= big_piece) | (average_width <= min_average_width)
 
 
-def _extend_into_ink(
+def _start_spread(
     labels: NDArray[np.int32], ink: NDArray[np.bool_]
-) -> NDArray[np.int32]:
-    """Give unlabelled ink the label of the nearest labelled pixel it connects to.
-
-    Labels spread breadth first through ink, so ink that no piece reaches stays
-    0. Each pixel carries the vector to its source, so distances are exact
-    Euclidean distances to the closest source found along the way, and a pixel
-    is taken over again whenever a strictly nearer source arrives. Of equally
-    near offers the first one wins, so the queue order decides ties.
+) -> tuple[_Spread, NDArray[np.int64]] | None:
+    """Set up the spread of labels into the unlabelled ink they connect to.
 
     Args:
-        labels (NDArray[np.int32]): Piece labels, 0 for none. Not modified.
+        labels (NDArray[np.int32]): Piece labels, 0 for none. Not modified; the
+            spread works on its own copy.
         ink (NDArray[np.bool_]): Where labels may spread.
 
     Returns:
-        NDArray[np.int32]: New labels; a view of a larger array when any spread.
+        tuple[_Spread, NDArray[np.int64]] | None: State for ``_settle``, and
+            the flat indices of the labelled pixels next to unlabelled ink,
+            where the spread starts. None when there is no label or no
+            unlabelled ink, so nothing can spread.
     """
     sources = labels != 0
     open_ink = ink & ~sources
     if not sources.any() or not open_ink.any():
-        return labels.copy()
+        return None
 
     # Sources with no open neighbour cannot take anything, so they are left out.
     next_to_open = cv2.dilate(open_ink.view(np.uint8), np.ones((3, 3), np.uint8))
@@ -210,16 +273,40 @@ def _extend_into_ink(
     height, width = labels.shape[0] + 2, labels.shape[1] + 2
     reach = np.where(np.pad(open_ink, 1), np.int32(_UNREACHED), np.int32(0)).ravel()
     del open_ink
+    # An offset is shorter than the page's longer side: int16 holds it on a
+    # page up to 32768 pixels, and a longer page gets int32.
+    offset_type = np.min_scalar_type(-max(labels.shape))
     spread = _Spread(
+        shape=(height, width),
         label=np.pad(labels, 1).ravel(),
         reach=reach,
-        vector_x=np.zeros(height * width, dtype=np.int32),
-        vector_y=np.zeros(height * width, dtype=np.int32),
+        vector_x=np.zeros(height * width, dtype=offset_type),
+        vector_y=np.zeros(height * width, dtype=offset_type),
         offsets=_NEIGHBOUR_DY.astype(np.int64) * width + _NEIGHBOUR_DX,
     )
+    return spread, queue
+
+
+def _settle(spread: _Spread, queue: NDArray[np.int64]) -> NDArray[np.int32]:
+    """Give unlabelled ink the label of the nearest labelled pixel it connects to.
+
+    Labels spread breadth first through ink, so ink that no piece reaches stays
+    0. Each pixel carries the vector to its source, so distances are exact
+    Euclidean distances to the closest source found along the way, and a pixel
+    is taken over again whenever a strictly nearer source arrives. Of equally
+    near offers the first one wins, so the queue order decides ties.
+
+    Args:
+        spread (_Spread): State from ``_start_spread``; updated in place.
+        queue (NDArray[np.int64]): The first generation from ``_start_spread``.
+
+    Returns:
+        NDArray[np.int32]: The labels without their frame, a view of
+            ``spread.label``.
+    """
     while queue.size:
         queue = _spread_generation(queue, spread)
-    return spread.label.reshape(height, width)[1:-1, 1:-1]
+    return spread.label.reshape(spread.shape)[1:-1, 1:-1]
 
 
 @dataclass(frozen=True)
@@ -227,19 +314,23 @@ class _Spread:
     """Per-pixel state of the label spread over the framed, flattened page.
 
     Attributes:
+        shape (tuple[int, int]): Height and width of the framed page.
         label (NDArray[np.int32]): Current label, 0 for none.
         reach (NDArray[np.int32]): Squared distance to the source of the label;
             ``_UNREACHED`` where still open, 0 where the pixel never changes.
-        vector_x (NDArray[np.int32]): Column offset from the pixel to its source.
-        vector_y (NDArray[np.int32]): Row offset from the pixel to its source.
+        vector_x (NDArray[np.signedinteger]): Column offset from the pixel to
+            its source.
+        vector_y (NDArray[np.signedinteger]): Row offset from the pixel to its
+            source.
         offsets (NDArray[np.int64]): Flat index step to each neighbour, in the
             order of ``_NEIGHBOUR_DY`` and ``_NEIGHBOUR_DX``.
     """
 
+    shape: tuple[int, int]
     label: NDArray[np.int32]
     reach: NDArray[np.int32]
-    vector_x: NDArray[np.int32]
-    vector_y: NDArray[np.int32]
+    vector_x: NDArray[np.signedinteger]
+    vector_y: NDArray[np.signedinteger]
     offsets: NDArray[np.int64]
 
 
@@ -265,8 +356,10 @@ def _spread_generation(queue: NDArray[np.int64], spread: _Spread) -> NDArray[np.
     while start < queue.size:
         batch = queue[start : start + _BATCH_ENTRIES]
         target = (batch[:, None] + spread.offsets).ravel()
-        offer_x = (spread.vector_x[batch][:, None] - _NEIGHBOUR_DX).ravel()
-        offer_y = (spread.vector_y[batch][:, None] - _NEIGHBOUR_DY).ravel()
+        vector_x = spread.vector_x[batch].astype(np.int32)
+        vector_y = spread.vector_y[batch].astype(np.int32)
+        offer_x = (vector_x[:, None] - _NEIGHBOUR_DX).ravel()
+        offer_y = (vector_y[:, None] - _NEIGHBOUR_DY).ravel()
         distance = offer_x * offer_x + offer_y * offer_y
         accepted = _accepted_offers(target, distance, spread.reach)
         entry = accepted // _NEIGHBOUR_DX.size
