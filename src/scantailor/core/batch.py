@@ -601,6 +601,11 @@ def spawn_pool(
 
     The workers log into the current diagnostics session, if there is one.
 
+    OpenBLAS reads its thread count once, when NumPy loads, which in a worker is
+    before any initializer runs, so workers get it through the environment they
+    inherit. Its idle threads spin between calls, which on a pool with a page
+    per core takes the CPU from other pages.
+
     Args:
         workers (int): Pool size.
         initializer (Callable[..., None] | None): Picklable callable run once in
@@ -610,6 +615,7 @@ def spawn_pool(
     Returns:
         concurrent.futures.ProcessPoolExecutor: A pool to use as a context manager.
     """
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
     return ProcessPoolExecutor(
         max_workers=workers,
         mp_context=multiprocessing.get_context("spawn"),
