@@ -63,6 +63,10 @@ _CHAMFER_RATIO = 0.96
 # Bytes of temporaries per pixel of a band: the twice-stretched uint8 image and
 # its int32 labels, the int32 cells and nodes, and the boolean masks.
 _BAND_BYTES_PER_PIXEL = 24
+# Least height of a band in halos. The halo grows with the resolution, and a
+# band's temporaries with its height: fewer halos repeat more of the work on
+# the rows two bands share and hold less at once.
+_BAND_HALOS = 4
 
 # Lower node id, higher node id and squared distance, one entry per pair.
 type _Pairs = tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]
@@ -380,6 +384,7 @@ def _nearest_neighbour_distances(
             halo,
             (cols.stop - cols.start) * _BAND_BYTES_PER_PIXEL,
             partial(_band_pairs, labels, node_of_label, claims, (rows, cols)),
+            min_halos=_BAND_HALOS,
         )
     return _merged(parts, claims.size)
 

@@ -84,9 +84,9 @@ def band_counts(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     cut = row_bands.row_bands
 
     def counting(
-        rows: int, halo: int, bytes_per_row: int, *, band_bytes: int | None = None
+        rows: int, halo: int, bytes_per_row: int, **sizes: int | None
     ) -> list[RowBand]:
-        bands = cut(rows, halo, bytes_per_row, band_bytes=band_bytes)
+        bands = cut(rows, halo, bytes_per_row, **sizes)
         counts.append(len(bands))
         return bands
 
@@ -191,6 +191,12 @@ class TestRowBands:
 
         assert min(band.stop - band.first for band in bands) >= 800
         assert row_bands.row_bands(300, 100, 1 << 30) == [RowBand(0, 300, 0, 300)]
+
+    def test_a_kernel_that_asks_for_four_halos_gets_bands_half_as_tall(self):
+        bands = row_bands.row_bands(10_000, 100, 1 << 30, min_halos=4)
+
+        heights = {band.stop - band.first for band in bands}
+        assert min(heights) >= 400 and max(heights) < 800
 
     def test_an_image_without_rows_is_one_empty_band(self) -> None:
         assert row_bands.row_bands(0, 5, 100) == [RowBand(0, 0, 0, 0)]

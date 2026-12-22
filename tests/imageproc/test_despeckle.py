@@ -297,6 +297,27 @@ def test_a_page_dense_with_dots_despeckles_within_52_bytes_a_pixel(one_opencv_th
     assert peak - before <= 52 * page.size
 
 
+def test_a_dense_page_at_600_dpi_is_despeckled_in_bands_within_24_bytes_a_pixel(
+    one_opencv_thread,
+):
+    """The halo is 258 rows at 600 dpi; in one band the page takes 35 bytes a pixel."""
+    rows, columns = np.mgrid[0:2400, 0:1800]
+    page = np.where((rows % 12 < 8) & (columns % 12 < 8), np.uint8(0), np.uint8(255))
+    _ink(page, 800, 450, 80, 900)
+    despeckle(page[:200, :200], 600, CAUTIOUS)
+
+    tracemalloc.start()
+    try:
+        before, _ = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        despeckle(page, 600, CAUTIOUS)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak - before <= 24 * page.size
+
+
 def test_sources_60000_columns_apart_keep_a_squared_distance_past_int32():
     """The lookups by label are int32, and the square of this distance is not."""
     width = 60_000
