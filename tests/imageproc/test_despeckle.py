@@ -2,13 +2,19 @@
 
 import threading
 import time
+import tracemalloc
 from collections.abc import Callable
 
 import cv2
 import numpy as np
 import pytest
 
-from scantailor.imageproc.despeckle import _VERTICAL_SCALE, despeckle
+from scantailor.imageproc.despeckle import (
+    _VERTICAL_SCALE,
+    _border_pairs,
+    _sources_by_label,
+    despeckle,
+)
 
 CAUTIOUS = 1.0
 NORMAL = 2.0
@@ -270,6 +276,45 @@ class TestWorkPerSpeck:
         # The page takes about 15,000 calls whatever its specks. One call per
         # speck would add 18,000; 5 % is under 800.
         assert many_calls <= few_calls * 1.05
+
+
+def test_a_page_dense_with_dots_despeckles_within_52_bytes_a_pixel(one_opencv_thread):
+    """On a halftone the lookups by label set the peak."""
+    rows, columns = np.mgrid[0:900, 0:1200]
+    page = np.where((rows % 6 < 4) & (columns % 6 < 4), np.uint8(0), np.uint8(255))
+    _ink(page, 300, 300, 40, 600)
+    despeckle(page[:200, :200], 300, CAUTIOUS)
+
+    tracemalloc.start()
+    try:
+        before, _ = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        despeckle(page, 300, CAUTIOUS)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak - before <= 52 * page.size
+
+
+def test_sources_60000_columns_apart_keep_a_squared_distance_past_int32():
+    """The lookups by label are int32, and the square of this distance is not."""
+    width = 60_000
+    nodes = np.full((2, width), -1, dtype=np.int32)
+    nodes[0, 0], nodes[0, -1] = 1, 2
+    source_flat, source_node = _sources_by_label(nodes, nodes >= 0, 1)
+    cells = np.ones((2, width), dtype=np.int32)
+    cells[:, width // 2 :] = 2
+    far = np.full(width, np.inf)
+
+    lo, hi, sq_dist = _border_pairs(
+        cells, source_flat, source_node, None, slice(0, 2), (far[:2], far)
+    )
+
+    assert source_flat.dtype == source_node.dtype == np.int32
+    assert set(zip(lo.tolist(), hi.tolist(), sq_dist.tolist(), strict=True)) == {
+        (1, 2, (width - 1) ** 2)
+    }
 
 
 @pytest.mark.benchmark
