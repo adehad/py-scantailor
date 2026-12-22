@@ -1,7 +1,10 @@
 """The thumbnail of the page on screen reuses the render the view already shows."""
 
 import gc
+import os
+import weakref
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -9,11 +12,19 @@ from PySide6 import QtCore
 from pytestqt.qtbot import QtBot
 
 from scantailor.app.ui import MainWindow as main_window_module
+from scantailor.app.ui import page_renderer
 from scantailor.app.ui.MainWindow import MainWindowManager
-from scantailor.app.ui.page_renderer import PageRenderer, shrink_to_thumbnail
+from scantailor.app.ui.page_renderer import (
+    PageRenderer,
+    render_page_with_model,
+    shrink_to_thumbnail,
+)
 from scantailor.core.image_io import write_image
-from scantailor.core.models import Dpi, ImageId, PageId
+from scantailor.core.models import Dpi, ImageId, PageId, SubPage
+from scantailor.core.page_source import LoadedPage
+from scantailor.core.pipeline import OutputMemo
 from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.filters.output.generator import OutputSteps
 from scantailor.filters.page_layout.params import ContentRect, ContentSize
 from scantailor.filters.page_split.layout_type import LayoutType
 from scantailor.filters.select_content.content_box import ContentBox
@@ -160,3 +171,70 @@ def test_the_output_thumbnail_of_the_page_on_screen_reuses_its_render(
         rendered_again.width(),
         rendered_again.height(),
     )
+
+
+def test_output_steps_are_kept_only_while_the_page_stays_on_screen_in_output(
+    qtbot, page
+):
+    renderer = PageRenderer()
+    stages = _stages(page)
+    other = PageId(image_id=page.image_id, sub_page=SubPage.RIGHT_PAGE)
+    kept: list[weakref.ref] = []
+
+    def render(shown: PageId, stage: FilterStage, **options: bool) -> OutputSteps:
+        _render(qtbot, renderer, shown, stages, stage, **options)
+        assert renderer._output_memo is not None
+        steps = renderer._output_memo[1].last
+        assert steps is not None
+        kept.append(weakref.ref(steps))
+        return steps
+
+    first = render(page, FilterStage.OUTPUT)
+    assert render(page, FilterStage.OUTPUT).view is first.view
+    del first
+    render(other, FilterStage.OUTPUT)
+    assert kept[0]() is None and kept[1]() is None
+
+    _render(qtbot, renderer, other, stages, FilterStage.PAGE_LAYOUT)
+    assert kept[2]() is None
+    render(page, FilterStage.OUTPUT)
+    _render(qtbot, renderer, page, stages, FilterStage.OUTPUT, debug=True)
+    assert kept[3]() is None
+    render(page, FilterStage.OUTPUT)
+    renderer.cancel()
+    assert kept[4]() is None
+
+
+def test_a_source_replaced_while_it_loads_leaves_no_steps(monkeypatch, page):
+    load, memo = page_renderer.load_page, OutputMemo()
+
+    def load_then_replace(*args: Any) -> LoadedPage:
+        loaded = load(*args)
+        os.utime(page.image_id.file_path, (1, 1))
+        return loaded
+
+    monkeypatch.setattr(page_renderer, "load_page", load_then_replace)
+    render_page_with_model(page, _stages(page), FilterStage.OUTPUT, output_memo=memo)
+
+    assert memo.last is None
+
+
+def test_a_source_replaced_on_disk_is_rendered_anew(tmp_path):
+    path = tmp_path / "scan.tif"
+    page = PageId(image_id=ImageId(file_path=path))
+    stages, memo = _stages(page), OutputMemo()
+
+    def render(level: int, output_memo: OutputMemo | None) -> np.ndarray:
+        pixels = np.full((400, 300), 220, dtype=np.uint8)
+        pixels[100:300, 80 : 100 + level] = 30
+        write_image(path, pixels, Dpi.uniform(300))
+        os.utime(path, (level, level))
+        return render_page_with_model(
+            page, stages, FilterStage.OUTPUT, output_memo=output_memo
+        )[0]
+
+    before = render(10, memo)
+    replaced = render(100, memo)
+
+    assert not np.array_equal(before, replaced)
+    assert np.array_equal(replaced, render(100, None))
