@@ -20,6 +20,7 @@ from scantailor.imageproc import row_bands
 from scantailor.imageproc.binary_threshold import to_gray
 from scantailor.imageproc.despeckle import despeckle
 from scantailor.imageproc.filters import bgr_to_gray, savgol_filter_2d, wiener_filter
+from scantailor.imageproc.pictures import detect_pictures
 from scantailor.imageproc.polynomial_surface import PolynomialSurface
 
 _SLACK = 64 << 10
@@ -94,6 +95,11 @@ def _compose_mixed() -> Callable[[], object]:
     return lambda: compose_mixed(page, text_region, ink)
 
 
+def _detect_pictures() -> Callable[[], object]:
+    gray = _gray_page()
+    return lambda: detect_pictures(gray)
+
+
 def _savgol() -> Callable[[], object]:
     gray = _gray_page()
     return lambda: savgol_filter_2d(gray, 11, 4, 4)
@@ -106,12 +112,14 @@ def _wiener() -> Callable[[], object]:
 
 # Bytes per pixel each kernel's contract needs: the uint8 output, plus for
 # brightness the int16 weighted sum and delta beside the BGR copy, and for
-# compose_mixed the BGR copy and its masks.
+# compose_mixed the BGR copy and its masks, and for detect_pictures the gray
+# maps that one step and its reconstruction hold at once.
 KERNELS: dict[str, tuple[int, Callable[[], Callable[[], object]]]] = {
     "bgr_to_gray": (1, _bgr_to_gray),
     "to_gray": (1, _to_gray),
     "_replace_brightness": (7, _brightness),
     "compose_mixed": (9, _compose_mixed),
+    "detect_pictures": (9, _detect_pictures),
     "savgol_filter_2d": (1, _savgol),
     "wiener_filter": (1, _wiener),
 }
