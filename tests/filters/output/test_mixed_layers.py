@@ -2,7 +2,9 @@
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
+from scantailor.core.zones import PictureLayer, PictureZoneProperties, Zone
 from scantailor.filters.output.binarization import ColorSegmenterOptions
 from scantailor.filters.output.color_options import (
     ColorCommonOptions,
@@ -14,7 +16,9 @@ from scantailor.filters.output.mixed import (
     colorize_ink,
     compose_mixed_colored,
     compose_over_original,
+    rasterize_picture_zones,
 )
+from scantailor.filters.output.params import PictureZoneSpec
 from scantailor.filters.output.render_params import RenderParams
 from scantailor.imageproc.filters import wiener_color_filter
 
@@ -238,3 +242,33 @@ class TestCompositions:
         compose_over_original(layer, np.ones((3, 3), dtype=bool))
         compose_over_original(layer, np.zeros((3, 3), dtype=bool))
         assert (layer == 0).all()
+
+
+class TestPictureLayerMasks:
+    def _painter_zone(self) -> Zone:
+        return PictureZoneSpec(
+            points=((5, 5), (30, 5), (30, 20), (5, 20)),
+            properties=PictureZoneProperties(layer=PictureLayer.PAINTER2),
+        ).to_zone()
+
+    def test_layers_without_a_zone_share_one_mask_and_a_zoned_layer_has_its_own(self):
+        layers = rasterize_picture_zones([self._painter_zone()], _SHAPE)
+
+        assert layers.painter[10, 10] and not layers.painter[30, 50]
+        assert layers.eraser1 is layers.foreground is layers.background
+        assert layers.background is layers.eraser3
+        assert not layers.eraser1.any()
+
+    def test_a_mask_that_layers_share_is_changed_once_and_stays_shared(self):
+        layers = rasterize_picture_zones([self._painter_zone()], _SHAPE)
+        seen = []
+
+        def flipped(mask: NDArray[np.bool_]) -> NDArray[np.bool_]:
+            seen.append(mask)
+            return ~mask
+
+        changed = layers.each_mask_through(flipped)
+
+        assert len(seen) == 2
+        assert changed.eraser1 is changed.eraser3 and changed.eraser1.all()
+        np.testing.assert_array_equal(changed.painter, ~layers.painter)
