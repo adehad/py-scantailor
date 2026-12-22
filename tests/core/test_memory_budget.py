@@ -67,6 +67,7 @@ def _stages(
     despeckle: DespeckleLevel = DespeckleLevel.CAUTIOUS,
     dewarping: DewarpingMode = DewarpingMode.OFF,
     method: BinarizationMethod = BinarizationMethod.OTSU,
+    wiener_coef: float = 0.0,
 ) -> StageSequence:
     stages = StageSequence()
     output = stages.output_filter
@@ -81,6 +82,9 @@ def _stages(
                 "dewarping": params.dewarping.model_copy(update={"mode": dewarping}),
                 "binarization": params.binarization.model_copy(
                     update={"method": method}
+                ),
+                "color_common": params.color_common.model_copy(
+                    update={"wiener_coef": wiener_coef}
                 ),
             }
         ),
@@ -128,6 +132,9 @@ def warm_pipeline(one_opencv_thread: None) -> None:
         ),
         pytest.param(
             ColorMode.BLACK_AND_WHITE, {"method": BinarizationMethod.FOX}, id="bw-fox"
+        ),
+        pytest.param(
+            ColorMode.COLOR_GRAYSCALE, {"wiener_coef": 0.5}, id="colour-wiener"
         ),
     ],
 )
