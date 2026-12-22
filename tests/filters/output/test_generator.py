@@ -1,10 +1,13 @@
 """Tests for output generator."""
 
+import tracemalloc
+
 import numpy as np
 import pytest
 
 from scantailor.core.models import Dpi
 from scantailor.dewarping.dewarper import CylindricalSurfaceDewarper
+from scantailor.filters.output import generator
 from scantailor.filters.output.binarization import (
     BinarizationMethod,
     BinarizationOptions,
@@ -14,7 +17,14 @@ from scantailor.filters.output.despeckle import DespeckleLevel
 from scantailor.filters.output.dewarping_options import DewarpingMode, DewarpingOptions
 from scantailor.filters.output.generator import generate_output
 from scantailor.filters.output.params import Params
-from scantailor.filters.output.raster import fill_masked, polygon_mask
+from scantailor.filters.output.raster import (
+    PolygonArea,
+    draw_area,
+    draw_outside,
+    fill_masked,
+    polygon_mask,
+)
+from scantailor.filters.output.render_params import RenderParams
 
 
 class TestGenerateOutput:
@@ -430,6 +440,39 @@ class TestDegeneratePolygons:
 
     def test_polygon_mask_of_degenerate_polygon_selects_everything(self):
         assert polygon_mask((5, 6), []).all()
+
+    def test_an_area_of_two_polygons_draws_their_overlap_and_its_outside_the_rest(
+        self,
+    ):
+        left = [(0, 0), (6, 0), (6, 8), (0, 8)]
+        lower = [(3, 4), (9, 4), (9, 8), (3, 8)]
+        area = PolygonArea((9, 10), (left, lower))
+
+        inside = draw_area(area)
+
+        expected = polygon_mask((9, 10), left) & polygon_mask((9, 10), lower)
+        assert expected.any() and not expected.all()
+        np.testing.assert_array_equal(inside, expected)
+        np.testing.assert_array_equal(draw_outside(area), ~expected)
+
+    def test_a_layout_holds_its_areas_as_polygons_and_no_mask_of_the_page(self):
+        shape = (1200, 900)
+        outline = [(10, 10), (890, 12), (888, 1190), (12, 1188)]
+        content = [(100, 100), (800, 100), (800, 1100), (100, 1100)]
+        render = RenderParams(fill_margins=True, fill_offcut=True)
+
+        tracemalloc.start()
+        try:
+            before, _ = tracemalloc.get_traced_memory()
+            layout = generator._PageLayout.build(
+                shape, render, content, outline, source_outline=outline
+            )
+            held, _ = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert layout.page is not None and layout.keep is not None
+        assert held - before < shape[0] * shape[1] // 8
 
     def test_fill_outside_with_valid_polygon_still_fills(self):
         image = np.full((40, 40), 77, dtype=np.uint8)

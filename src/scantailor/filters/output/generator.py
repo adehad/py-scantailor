@@ -68,11 +68,19 @@ from .mixed import (
 )
 from .params import Params
 from .picture_shape import PictureShape
-from .raster import encloses_no_pixel, fill_masked, polygon_mask
+from .raster import (
+    Area,
+    Polygon,
+    PolygonArea,
+    draw_area,
+    draw_outside,
+    encloses_no_pixel,
+    fill_masked,
+    polygon_mask,
+)
 from .render_params import RenderParams
 from .split_output import SplitImages, split_mixed_output
 
-Polygon = Sequence[tuple[float, float]]
 # Receives the illumination-normalised gray page and returns the page's
 # dewarper, or None when no usable distortion model can be built from it.
 DewarperFactory = Callable[[NDArray[np.uint8]], CylindricalSurfaceDewarper | None]
@@ -213,17 +221,21 @@ class _PageLayout:
 
     Attributes:
         page_outline: The page outline as given, or None.
-        page: True inside the page outline, or None when it covers the image.
-        keep: True where pixels are kept; everything else gets the margin colour.
+        page: The page, or None when it covers the image.
+        keep: The pixels that are kept; everything else gets the margin colour.
             None when nothing is to be filled.
         normalized: Illumination-normalised gray of the page, already computed
             (for instance before dewarping); None to compute it when needed.
     """
 
     page_outline: Polygon | None
-    page: NDArray[np.bool_] | None
-    keep: NDArray[np.bool_] | None
+    page: Area | None
+    keep: Area | None
     normalized: NDArray[np.uint8] | None = None
+
+    def draw_page(self) -> NDArray[np.bool_] | None:
+        """Return the mask of the page, or None when it covers the image."""
+        return None if self.page is None else draw_area(self.page)
 
     @classmethod
     def build(
@@ -234,7 +246,7 @@ class _PageLayout:
         page_outline: Polygon | None,
         source_outline: Polygon | None = None,
     ) -> _PageLayout:
-        """Rasterise the page outline and the mask of the area to keep.
+        """Describe the page and the area to keep by their polygons.
 
         Args:
             shape (tuple[int, int]): (height, width) of the image.
@@ -255,16 +267,18 @@ class _PageLayout:
         """
         if render.fill_outside_page_box:
             page_outline = None
-        page = None if page_outline is None else polygon_mask(shape, page_outline)
-        keep = page if render.fill_offcut else None
+        page: tuple[Polygon, ...] = () if page_outline is None else (page_outline,)
+        keep = page if render.fill_offcut else ()
         if render.fill_margins and content_polygon is not None:
-            content = polygon_mask(shape, content_polygon)
-            keep = content if keep is None else keep & content
-        source = None if source_outline is None else polygon_mask(shape, source_outline)
-        if source is not None and not source.all():
-            keep = source if keep is None else keep & source
-            page = source if page is None else page & source
-        return cls(page_outline, page, keep)
+            keep = (*keep, content_polygon)
+        if source_outline is not None and not polygon_mask(shape, source_outline).all():
+            keep = (*keep, source_outline)
+            page = (*page, source_outline)
+        return cls(
+            page_outline,
+            PolygonArea(shape, page) if page else None,
+            PolygonArea(shape, keep) if keep else None,
+        )
 
 
 def generate_output(
@@ -655,19 +669,11 @@ def _dewarp_page(
         image=dewarped,
         layout=_PageLayout(
             page_outline=None,
-            page=None if layout.page is None else warp_mask(layout.page),
-            keep=None if layout.keep is None else warp_mask(layout.keep),
+            page=None if layout.page is None else warp_mask(draw_area(layout.page)),
+            keep=None if layout.keep is None else warp_mask(draw_area(layout.keep)),
             normalized=None if normalized is None else warp(normalized, _WHITE),
         ),
-        picture_layers=None
-        if layers is None
-        else PictureLayers(
-            eraser1=warp_mask(layers.eraser1),
-            foreground=warp_mask(layers.foreground),
-            background=warp_mask(layers.background),
-            painter=warp_mask(layers.painter),
-            eraser3=warp_mask(layers.eraser3),
-        ),
+        picture_layers=None if layers is None else layers.each_mask_through(warp_mask),
         fill_zones=tuple(
             _FillMask(warp_mask(zone.inside), zone.properties)
             for zone in page.fill_zones
@@ -770,7 +776,7 @@ def _binarization_gray(
 
 def _binarized_and_cropped(
     gray: NDArray[np.uint8],
-    keep: NDArray[np.bool_] | None,
+    keep: Area | None,
     params: Params,
     dbg: DebugImages | None = None,
 ) -> NDArray[np.uint8]:
@@ -778,8 +784,8 @@ def _binarized_and_cropped(
 
     Args:
         gray (numpy.ndarray of numpy.uint8): Page from ``_binarization_gray``.
-        keep (numpy.ndarray of bool | None): True where pixels are kept; None
-            keeps them all.
+        keep (PolygonArea | numpy.ndarray of bool | None): The pixels that are
+            kept; None keeps them all.
         params (scantailor.filters.output.params.Params): Output parameters.
         dbg (DebugImages | None): Receives the binary page.
 
@@ -789,7 +795,7 @@ def _binarized_and_cropped(
     binary = _binarize(gray, params.binarization)
     if keep is not None:
         margin = 0 if params.color_common.filling_color == FillingColor.BLACK else 255
-        binary = fill_masked(binary, ~keep, margin)
+        binary = fill_masked(binary, draw_outside(keep), margin)
     if dbg is not None:
         dbg.add(binary, "binarized_and_cropped")
     return binary
@@ -874,10 +880,10 @@ def _colored_binary_output(
     Returns:
         OutputResult: Coloured text on white, inverted for white-on-black output.
     """
-    background = dominant_background_color(color_page, layout.page)
+    background = dominant_background_color(color_page, layout.draw_page())
     if layout.keep is not None:
         color_page = fill_masked(
-            color_page, ~layout.keep, _per_channel(_WHITE, color_page)
+            color_page, draw_outside(layout.keep), _per_channel(_WHITE, color_page)
         )
     dpi = params.output_dpi
     text = colorize_ink(
@@ -937,7 +943,7 @@ def _generate_grayscale_output(
 
     if layout.keep is not None:
         fill = _margin_color(result, params, layout)
-        result = fill_masked(result, ~layout.keep, fill)
+        result = fill_masked(result, draw_outside(layout.keep), fill)
 
     if not params.black_on_white:
         result = _invert_polarity(result)
@@ -1009,7 +1015,7 @@ def _generate_mixed_output(
             binary = _binarize(smoothed, params.binarization)
             del smoothed
             if layout.keep is not None:
-                binary = fill_masked(binary, ~layout.keep, 255)
+                binary = fill_masked(binary, draw_outside(layout.keep), 255)
             if dbg is not None:
                 dbg.add(binary, "binarized_and_cropped")
             if render.morphological_smoothing:
@@ -1027,7 +1033,7 @@ def _generate_mixed_output(
     text_region, _ = apply_picture_layers(~picture, raw_ink, picture_layers)
     del picture
     if layout.keep is not None:
-        text_region |= ~layout.keep
+        text_region |= draw_outside(layout.keep)
     if dbg is not None:
         dbg.add(text_region, "bwMask with zones")
 
@@ -1055,7 +1061,9 @@ def _generate_mixed_output(
 
     if layout.keep is not None:
         result = fill_masked(
-            result, ~layout.keep, _mixed_margin_color(result, params, render, layout)
+            result,
+            draw_outside(layout.keep),
+            _mixed_margin_color(result, params, render, layout),
         )
     if not params.black_on_white:
         result = _invert_polarity(result)
@@ -1103,7 +1111,7 @@ def _compose_text(
             dpi,
             params.binarization.color_segmenter,
             params.color_common.posterization if render.posterize else None,
-            dominant_background_color(layer, layout.page),
+            dominant_background_color(layer, layout.draw_page()),
         )
         if dbg is not None:
             dbg.add(colored, "segmented")
@@ -1327,7 +1335,7 @@ def _margin_color(
     """
     filling = params.color_common.filling_color
     if filling == FillingColor.BACKGROUND:
-        return dominant_background_color(image, layout.page)
+        return dominant_background_color(image, layout.draw_page())
     wants_white = (filling == FillingColor.WHITE) == params.black_on_white
     return _per_channel(255 if wants_white else 0, image)
 

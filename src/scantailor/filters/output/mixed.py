@@ -137,6 +137,31 @@ class PictureLayers:
     painter: NDArray[np.bool_]
     eraser3: NDArray[np.bool_]
 
+    def each_mask_through(
+        self, change: Callable[[NDArray[np.bool_]], NDArray[np.bool_]]
+    ) -> PictureLayers:
+        """Return the layers with every mask changed.
+
+        Args:
+            change (Callable[[numpy.ndarray], numpy.ndarray]): Makes a new mask
+                from one; called once for a mask that layers share.
+
+        Returns:
+            PictureLayers: The changed layers, sharing masks as these do.
+        """
+        masks = (
+            self.eraser1,
+            self.foreground,
+            self.background,
+            self.painter,
+            self.eraser3,
+        )
+        changed: dict[int, NDArray[np.bool_]] = {}
+        for mask in masks:
+            if id(mask) not in changed:
+                changed[id(mask)] = change(mask)
+        return PictureLayers(*(changed[id(mask)] for mask in masks))
+
 
 def rasterize_picture_zones(
     zones: Sequence[Zone],
@@ -152,22 +177,27 @@ def rasterize_picture_zones(
     Returns:
         PictureLayers: The layer masks.
     """
-    masks = {
-        layer: np.zeros(shape, dtype=bool)
-        for layer in (
+    # Most pages have a zone on no layer or on one, so the layers without one
+    # share a mask instead of taking a byte per pixel each.
+    no_zone = np.zeros(shape, dtype=bool)
+    no_zone.flags.writeable = False
+    masks = dict.fromkeys(
+        (
             PictureLayer.ERASER1,
             PictureLayer.FOREGROUND,
             PictureLayer.BACKGROUND,
             PictureLayer.PAINTER2,
             PictureLayer.ERASER3,
-        )
-    }
+        ),
+        no_zone,
+    )
     for zone in zones:
         properties = zone.properties
         if not isinstance(properties, PictureZoneProperties) or not zone.is_valid():
             continue
         if properties.layer in masks:
-            masks[properties.layer] |= polygon_mask(shape, zone.spline.to_polygon())
+            in_zone = polygon_mask(shape, zone.spline.to_polygon())
+            masks[properties.layer] = masks[properties.layer] | in_zone
     return PictureLayers(
         eraser1=masks[PictureLayer.ERASER1],
         foreground=masks[PictureLayer.FOREGROUND],

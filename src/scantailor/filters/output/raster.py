@@ -1,6 +1,7 @@
 """Polygon rasterisation and filling shared by the output generator modules."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -10,6 +11,8 @@ from scantailor.imageproc.filters import shift_levels
 
 _MIN_POLYGON_VERTICES = 3
 _WHITE = 255
+
+Polygon = Sequence[tuple[float, float]]
 
 
 def polygon_mask(
@@ -32,7 +35,61 @@ def polygon_mask(
     mask = np.zeros(shape, dtype=np.uint8)
     vertices = np.round(np.asarray(polygon, dtype=np.float64)).astype(np.int32)
     cv2.fillPoly(mask, [vertices], 1)
-    return mask.astype(bool)
+    # The bytes are 0 and 1, which is what a boolean array holds.
+    return mask.view(np.bool_)
+
+
+@dataclass(frozen=True)
+class PolygonArea:
+    """The pixels that lie inside every one of some polygons.
+
+    It holds the polygons, not their pixels: a mask of a page takes a byte per
+    pixel, so one is drawn where a step needs it and dropped after.
+
+    Attributes:
+        shape: (height, width) of the image the polygons lie on.
+        polygons: The polygons, each as (x, y) vertices in pixel coordinates.
+    """
+
+    shape: tuple[int, int]
+    polygons: tuple[Polygon, ...]
+
+
+type Area = PolygonArea | NDArray[np.bool_]
+"""Part of an image: polygons to draw, or a mask that is already drawn."""
+
+
+def draw_area(area: Area) -> NDArray[np.bool_]:
+    """Return the mask of an area, True inside.
+
+    Args:
+        area (PolygonArea | NDArray[np.bool_]): The area.
+
+    Returns:
+        NDArray[np.bool_]: A new mask for polygons, and the mask itself when
+            the area is one already. Only read it.
+    """
+    if not isinstance(area, PolygonArea):
+        return area
+    mask = np.ones(area.shape, dtype=np.bool_)
+    for polygon in area.polygons:
+        mask &= polygon_mask(area.shape, polygon)
+    return mask
+
+
+def draw_outside(area: Area) -> NDArray[np.bool_]:
+    """Return the mask of everything but an area, True outside.
+
+    Args:
+        area (PolygonArea | NDArray[np.bool_]): The area.
+
+    Returns:
+        NDArray[np.bool_]: A new mask.
+    """
+    if not isinstance(area, PolygonArea):
+        return ~area
+    mask = draw_area(area)
+    return np.logical_not(mask, out=mask)
 
 
 def encloses_no_pixel(
