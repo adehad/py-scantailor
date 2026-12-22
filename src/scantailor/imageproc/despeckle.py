@@ -15,7 +15,16 @@ code measures those pixels against a sentinel coordinate far outside the image,
 which makes its second pass unable to attach anything to a kept component. The
 extra pass is deliberate: it keeps the dots of Arabic letters, the dots of i and
 j and full stops, which the stricter C++ result removes.
+
+Pixels are assigned only in windows around the small marks. Most marks sit right
+beside big ink and are settled in a narrow window; the others get a wide one. A
+window counts a border only where no ink outside it could change the border, so
+every distance found is one the whole page would give. What a window can miss is
+a border farther from its two components than ``_WIDE_REACH`` allows, which takes
+other marks lying in line between them.
 """
+
+from functools import partial
 
 import cv2
 import numpy as np
@@ -28,15 +37,36 @@ from scantailor.imageproc.row_bands import RowBand, map_row_bands
 # marks above or below it.
 _VERTICAL_SCALE = 2
 
-# Background kept around the ink when cells are assigned, in attach radii. Cells
-# of marks near the page edge extend into it.
-_BORDER_RADII = 2
+# How far a window extends beyond a mark, as a multiple of the longest distance
+# over which that mark may attach, in the metric with doubled vertical distances.
+# A window sees the borders whose sources are within half its reach. Doubling
+# makes a vertical attach distance count twice, and when the mark looks at fixed
+# ink all of it lies on the mark's side of the border, so a reach of 4 is the
+# least that finds every direct neighbour. 8 leaves as much again for borders
+# pushed outwards by a mark in between.
+_WIDE_REACH = 8.0
+# Wide enough to settle a dot or full stop beside its letter.
+_NEAR_REACH = 0.5
+# Near windows that cover more of the page than this are skipped. On scans they
+# save instructions up to at least 0.3 of the page. Pages packed with specks can
+# lose from 0.16 on, because most of their marks need the wide look as well.
+_MAX_NEAR_SHARE = 0.4
+
+# Side of the square tiles that windows are made of, in pixels.
+_TILE = 32
+
+# OpenCV approximates labelled distances with steps of 1, 1.4 and 2.1969, which
+# give 0.982 to 1.020 times the Euclidean distance. Ink whose Euclidean distance
+# times this ratio exceeds that of another source therefore never wins a pixel.
+_CHAMFER_RATIO = 0.96
 
 # Bytes of temporaries per pixel of a band: the twice-stretched uint8 image and
 # its int32 labels, the int32 cells and nodes, and the boolean masks.
 _BAND_BYTES_PER_PIXEL = 24
-# Rows of node ids looked up at once while padding them.
-_PAD_ROWS = 256
+
+# Lower node id, higher node id and squared distance, one entry per pair.
+type _Pairs = tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]
+type _Window = tuple[slice, slice]
 
 _REFERENCE_DPI = 300.0
 _DEFAULT_DPI = 300
@@ -60,10 +90,9 @@ class _Thresholds:
         self.pixels_to_sq_dist = int((0.25 * level**2 - 4.25 * level + 14) ** 2)
         self.big_object_size = int(np.floor((5 * level + 2) * dpi_factor + 0.5))
 
-    @property
-    def attach_radius(self) -> int:
-        """Longest distance in pixels over which any small component may attach."""
-        return int(np.ceil(self.big_object_size * np.sqrt(self.pixels_to_sq_dist)))
+    def attach_distance(self, pixels: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Longest distance over which components of these pixel counts attach."""
+        return np.sqrt(pixels * self.pixels_to_sq_dist)
 
 
 def despeckle(
@@ -96,16 +125,11 @@ def despeckle(
         return binary.copy()
     thresholds = _Thresholds(level, dpi if dpi > 0 else _DEFAULT_DPI)
 
-    ink = binary == 0
-    left, top, width, height = cv2.boundingRect(ink.view(np.uint8))
-    if width == 0:
-        return binary.copy()
-    # Everything but the Voronoi borders is decided inside the ink's bounding box.
-    box = (slice(top, top + height), slice(left, left + width))
     count, labels, stats, _ = cv2.connectedComponentsWithStats(
-        np.ascontiguousarray(ink[box]).view(np.uint8), connectivity=8
+        (binary == 0).view(np.uint8), connectivity=8
     )
-    del ink
+    if count == 1:
+        return binary.copy()
     labels = np.asarray(labels, dtype=np.int32)
 
     # Every big component becomes node 0; small ones get nodes 1..m.
@@ -120,30 +144,44 @@ def despeckle(
     node_of_label[small_labels] = np.arange(1, small_labels.size + 1, dtype=np.int32)
     node_of_label[0] = -1
     if dbg is not None:
-        dbg.add(
-            _visualized(_paste_nodes(binary.shape, box, node_of_label[labels], 0)),
-            "big_components_unified",
-        )
+        dbg.add(_visualized(node_of_label[labels]), "big_components_unified")
     if not is_big.any():
-        result = binary.copy()
-        cropped = result[box]
-        cropped[cropped == 0] = 255
-        return result
+        return np.where(labels > 0, np.uint8(255), binary)
 
     node_pixels = np.empty(small_labels.size + 1, dtype=np.float64)
     node_pixels[0] = binary.size  # Never too small to be a target.
     node_pixels[1:] = stats[small_labels, cv2.CC_STAT_AREA]
 
-    border = _BORDER_RADII * thresholds.attach_radius
-    nodes = _pad_with_background(node_of_label, labels, binary.shape, box, border)
-    del labels
+    boxes = stats[small_labels, : cv2.CC_STAT_AREA]
+    attach_distance = thresholds.attach_distance(node_pixels[1:])
     everyone = np.ones(node_pixels.size, dtype=bool)
-    lo, hi, sq_dist = _nearest_neighbour_distances(nodes, everyone, False, border)
+
+    unsettled = everyone[1:]
+    pairs = _merged([], node_pixels.size)
+    near = _NEAR_REACH * attach_distance
+    windows = _windows_around(boxes, near, binary.shape)
+    if _area(windows) <= _MAX_NEAR_SHARE * binary.size:
+        pairs = _nearest_neighbour_distances(
+            labels, node_of_label, windows, everyone, near.max(initial=0)
+        )
+        # A mark reached here is kept and has a neighbour heavy enough to anchor
+        # it, so nothing below depends on its other neighbours.
+        unsettled = ~_reachable_from_big(*pairs, node_pixels, thresholds)[1:]
+
+    if unsettled.any():
+        found = _wide_pairs(
+            labels,
+            node_of_label,
+            boxes[unsettled],
+            attach_distance[unsettled],
+            everyone,
+        )
+        pairs = _merged([pairs, found], node_pixels.size)
     if dbg is not None:
-        cells = _voronoi_cells(nodes, everyone, False)
-        dbg.add(_visualized(_paste_nodes(binary.shape, box, cells, border)), "voronoi")
+        cells = _voronoi_cells(node_of_label[labels], everyone)
+        dbg.add(_visualized(cells), "voronoi")
     near_small, near_big = _anchor_tags(
-        lo, hi, sq_dist, node_pixels, thresholds, node_pixels.size
+        *pairs, node_pixels, thresholds, node_pixels.size
     )
     only_small = near_small & ~near_big
     only_small[0] = False
@@ -151,41 +189,65 @@ def despeckle(
         # Voronoi cells of nearer components can hide a bigger neighbour, so
         # components with only small neighbours look again with the others
         # fixed in place.
-        second = _nearest_neighbour_distances(nodes, only_small, True, border)
-        if dbg is not None:
-            cells = _voronoi_cells(nodes, only_small, True)
-            dbg.add(
-                _visualized(_paste_nodes(binary.shape, box, cells, border)),
-                "voronoi_special",
-            )
-        lo, hi, sq_dist = _min_per_pair(
-            np.concatenate([lo, second[0]]),
-            np.concatenate([hi, second[1]]),
-            np.concatenate([sq_dist, second[2]]),
-            node_pixels.size,
+        marks = only_small[1:]
+        found = _wide_pairs(
+            labels, node_of_label, boxes[marks], attach_distance[marks], only_small
         )
+        pairs = _merged([pairs, found], node_pixels.size)
+        if dbg is not None:
+            cells = _voronoi_cells(node_of_label[labels], only_small)
+            dbg.add(_visualized(cells), "voronoi_special")
 
-    keep = _reachable_from_big(lo, hi, sq_dist, node_pixels, thresholds)
-    nodes_top, nodes_left = min(border, top), min(border, left)
-    own_nodes = nodes[nodes_top : nodes_top + height, nodes_left : nodes_left + width]
+    keep = _reachable_from_big(*pairs, node_pixels, thresholds)
     result = binary.copy()
-    _whiten_unkept(result[box], own_nodes, keep)
+    if not keep.all():
+        # Background has node -1, which indexes the entry appended at the end.
+        result[np.append(~keep, False)[node_of_label][labels]] = 255
     return result
 
 
+def _wide_pairs(
+    labels: NDArray[np.int32],
+    node_of_label: NDArray[np.int32],
+    boxes: NDArray[np.int32],
+    attach_distance: NDArray[np.float64],
+    claims: NDArray[np.bool_],
+) -> _Pairs:
+    """Find the border pairs in wide windows around some marks.
+
+    Args:
+        labels (NDArray[np.int32]): Component label per pixel of the page.
+        node_of_label (NDArray[np.int32]): Node id of each label, -1 for
+            background.
+        boxes (NDArray[np.int32]): Left, top, width and height, one row per mark.
+        attach_distance (NDArray[np.float64]): Attach distance of each mark.
+        claims (NDArray[np.bool_]): Per node, whether its ink claims territory.
+
+    Returns:
+        _Pairs: The minimum squared distance found for each pair of nodes.
+    """
+    reaches = _WIDE_REACH * attach_distance
+    return _nearest_neighbour_distances(
+        labels,
+        node_of_label,
+        _windows_around(boxes, reaches, labels.shape),
+        claims,
+        reaches.max(),
+    )
+
+
 def _voronoi_cells(
-    nodes: NDArray[np.int32], claims: NDArray[np.bool_], rest_is_fixed: bool
+    nodes: NDArray[np.int32], claims: NDArray[np.bool_]
 ) -> NDArray[np.int32]:
     """Assign every pixel to the node of its nearest claiming ink pixel.
 
-    The whole array is transformed at once, unlike the banded transform of
-    ``_nearest_neighbour_distances``, so it costs more memory and is only
-    made for debug images.
+    Ink of nodes that do not claim keeps its own node. The whole array is
+    transformed at once, unlike the windows of ``_nearest_neighbour_distances``,
+    so it costs more memory and is only made for debug images.
 
     Args:
         nodes (NDArray[np.int32]): Node id per pixel, -1 for background.
         claims (NDArray[np.bool_]): Per node, whether its ink claims territory.
-        rest_is_fixed (bool): Whether unclaiming ink keeps its own node.
 
     Returns:
         NDArray[np.int32]: Node id per pixel; -1 everywhere when no ink claims.
@@ -201,24 +263,8 @@ def _voronoi_cells(
     )
     _, source_node = _sources_by_label(nodes, sources, scale)
     cells = source_node[np.asarray(label_image, dtype=np.int32)[::scale]]
-    if rest_is_fixed:
-        np.copyto(cells, nodes, where=ink & ~sources)
+    np.copyto(cells, nodes, where=ink & ~sources)
     return cells
-
-
-def _paste_nodes(
-    shape: tuple[int, ...],
-    box: tuple[slice, slice],
-    nodes: NDArray[np.int32],
-    border: int,
-) -> NDArray[np.int32]:
-    """Place node ids of ``box`` padded as ``_pad_with_background`` does on a page."""
-    rows, cols = box
-    top = max(rows.start - border, 0)
-    left = max(cols.start - border, 0)
-    page = np.full(shape[:2], -1, dtype=np.int32)
-    page[top : top + nodes.shape[0], left : left + nodes.shape[1]] = nodes
-    return page
 
 
 def _visualized(nodes: NDArray[np.int32]) -> NDArray[np.uint8]:
@@ -248,124 +294,116 @@ def _visualized(nodes: NDArray[np.int32]) -> NDArray[np.uint8]:
     return palette[nodes + 1]
 
 
-def _pad_with_background(
-    node_of_label: NDArray[np.int32],
-    labels: NDArray[np.int32],
-    image_shape: tuple[int, ...],
-    box: tuple[slice, slice],
-    border: int,
-) -> NDArray[np.int32]:
-    """Node ids of the pixels of ``box``, surrounded by the image's background.
+def _windows_around(
+    boxes: NDArray[np.int32], reaches: NDArray[np.float64], shape: tuple[int, ...]
+) -> list[_Window]:
+    """Rectangles of the page that together hold every box grown by its reach.
+
+    Grown boxes that overlap or touch share a window. Windows may overlap.
 
     Args:
-        node_of_label (NDArray[np.int32]): Node id of each component label.
-        labels (NDArray[np.int32]): Component label of each pixel of ``box``.
-        image_shape (tuple[int, ...]): Shape of the whole image.
-        box (tuple[slice, slice]): Rows and columns of the image that ``labels``
-            cover.
-        border (int): Most background pixels to add on each side; fewer where the
-            image ends sooner.
+        boxes (NDArray[np.int32]): Left, top, width and height, one row per mark.
+        reaches (NDArray[np.float64]): Growth of each box to the left and right;
+            up and down it is divided by the vertical scale.
+        shape (tuple[int, ...]): Height and width of the page.
 
     Returns:
-        NDArray[np.int32]: Node ids with -1 for background in the padding.
+        list[_Window]: Rows and columns of each window; a single one for the
+            whole page when separate ones would add up to more than that.
     """
-    rows, cols = box
-    top = min(border, rows.start)
-    left = min(border, cols.start)
-    padded = np.full(
-        (
-            top + labels.shape[0] + min(border, image_shape[0] - rows.stop),
-            left + labels.shape[1] + min(border, image_shape[1] - cols.stop),
-        ),
-        -1,
-        dtype=np.int32,
+    left, top, width, height = boxes.T
+    rows_of_tiles, cols_of_tiles = (-(-size // _TILE) for size in shape)
+    grow_y = reaches / _VERTICAL_SCALE
+    y0 = (np.maximum(top - grow_y, 0) // _TILE).astype(np.intp)
+    x0 = (np.maximum(left - reaches, 0) // _TILE).astype(np.intp)
+    y1 = (np.minimum(top + height + grow_y, shape[0] - 1) // _TILE).astype(np.intp) + 1
+    x1 = (np.minimum(left + width + reaches, shape[1] - 1) // _TILE).astype(np.intp) + 1
+    # Summing signed corners both ways counts the boxes over each tile.
+    corners = np.zeros((rows_of_tiles + 1, cols_of_tiles + 1), dtype=np.int32)
+    for y, x, sign in ((y0, x0, 1), (y0, x1, -1), (y1, x0, -1), (y1, x1, 1)):
+        np.add.at(corners, (y, x), sign)
+    covered = corners.cumsum(axis=0).cumsum(axis=1) > 0
+    _, _, stats, _ = cv2.connectedComponentsWithStats(
+        covered.view(np.uint8), connectivity=4
     )
-    # Filled a few rows at a time, so no page-sized copy of the node ids is made
-    # besides ``padded``; ``np.take`` with a strided ``out`` buffers the whole.
-    inside = padded[top : top + labels.shape[0], left : left + labels.shape[1]]
-    for first in range(0, labels.shape[0], _PAD_ROWS):
-        inside[first : first + _PAD_ROWS] = node_of_label[
-            labels[first : first + _PAD_ROWS]
-        ]
-    return padded
+    windows = [
+        (
+            slice(y * _TILE, min((y + h) * _TILE, shape[0])),
+            slice(x * _TILE, min((x + w) * _TILE, shape[1])),
+        )
+        for x, y, w, h, _ in stats[1:].tolist()
+    ]
+    if _area(windows) > shape[0] * shape[1]:
+        return [(slice(0, shape[0]), slice(0, shape[1]))]
+    return windows
 
 
-def _whiten_unkept(
-    cropped: NDArray[np.uint8],
-    nodes: NDArray[np.int32],
-    keep: NDArray[np.bool_],
-) -> None:
-    """Paint the ink of unkept nodes white in ``cropped``."""
-    # Background has node -1, which indexes the entry appended at the end.
-    is_unkept = np.append(~keep, False)
-    cropped[is_unkept[nodes]] = 255
+def _area(windows: list[_Window]) -> int:
+    """Pixels in all windows, counting overlaps as often as they occur."""
+    return sum(
+        (rows.stop - rows.start) * (cols.stop - cols.start) for rows, cols in windows
+    )
 
 
 def _nearest_neighbour_distances(
-    nodes: NDArray[np.int32],
+    labels: NDArray[np.int32],
+    node_of_label: NDArray[np.int32],
+    windows: list[_Window],
     claims: NDArray[np.bool_],
-    rest_is_fixed: bool,
-    halo: int,
-) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
+    reach: float,
+) -> _Pairs:
     """Find the closest approach between components that share a Voronoi border.
 
     Every pixel is assigned to the nearest source pixel under the metric with
-    doubled vertical distances. Wherever two adjacent pixels belong to cells of
-    different components, the squared plain Euclidean distance between their
-    two source pixels is a candidate for the distance between those components.
-
-    The rows are cut into bands by ``map_row_bands``. Each band sees ``halo``
-    rows beyond its own, which settles the cells of every pixel
-    that has a source within twice that many pixels; borders farther from their
-    sources than that are not seen.
+    doubled vertical distances; the ink of nodes that do not claim keeps its own
+    node. Wherever two adjacent pixels belong to cells of different components,
+    the squared plain Euclidean distance between their two source pixels is a
+    candidate for the distance between those components.
 
     Args:
-        nodes (NDArray[np.int32]): Node id per pixel, -1 for background.
+        labels (NDArray[np.int32]): Component label per pixel of the page.
+        node_of_label (NDArray[np.int32]): Node id of each label, -1 for
+            background.
+        windows (list[_Window]): Parts of the page to look at.
         claims (NDArray[np.bool_]): Per node, whether its ink claims territory.
-        rest_is_fixed (bool): Whether the ink of nodes that do not claim keeps
-            its own node as an unclaiming obstacle, for example because those
-            components were already resolved.
-        halo (int): Rows of context around a band.
+        reach (float): Longest reach the windows were made with. Each band that a
+            window is cut into sees half of it above and below its own rows.
 
     Returns:
-        tuple: ``(lo, hi, sq_dist)`` with one entry per component pair, node
-            ids ``lo < hi`` and the minimum squared distance found.
+        _Pairs: The minimum squared distance found for each pair of nodes.
     """
-
-    def band(rows: RowBand) -> tuple[NDArray[np.int64], ...]:
-        return _band_pairs(nodes, claims, rest_is_fixed, halo, rows.first, rows.stop)
-
-    parts = map_row_bands(
-        nodes.shape[0], halo, nodes.shape[1] * _BAND_BYTES_PER_PIXEL, band
-    )
-    return _min_per_pair(
-        np.concatenate([part[0] for part in parts]),
-        np.concatenate([part[1] for part in parts]),
-        np.concatenate([part[2] for part in parts]),
-        claims.size,
-    )
+    halo = int(np.ceil(reach / 2 / _VERTICAL_SCALE))
+    parts: list[_Pairs] = []
+    for rows, cols in windows:
+        parts += map_row_bands(
+            rows.stop - rows.start,
+            halo,
+            (cols.stop - cols.start) * _BAND_BYTES_PER_PIXEL,
+            partial(_band_pairs, labels, node_of_label, claims, (rows, cols)),
+        )
+    return _merged(parts, claims.size)
 
 
 def _band_pairs(
-    nodes: NDArray[np.int32],
+    labels: NDArray[np.int32],
+    node_of_label: NDArray[np.int32],
     claims: NDArray[np.bool_],
-    rest_is_fixed: bool,
-    halo: int,
-    first_row: int,
-    stop_row: int,
-) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
-    """Return the border pairs of the pixel pairs that start in a band of rows."""
-    scale = _VERTICAL_SCALE
-    top = max(0, first_row - halo)
-    window = nodes[top : min(nodes.shape[0], stop_row + halo + 1)]
-    ink = window >= 0
-    sources = ink if claims.all() else ink & claims[window]
+    window: _Window,
+    band: RowBand,
+) -> _Pairs:
+    """Return the border pairs of the pixel pairs that start in a band of a window."""
+    rows = slice(window[0].start + band.top, window[0].start + band.bottom)
+    cols = window[1]
+    band_labels = labels[rows, cols]
+    # Looked up by label, so that no node map is held during the transform.
+    is_source = (node_of_label >= 0) & claims[node_of_label]
+    sources = is_source[band_labels]
     if not sources.any():
-        empty = np.empty(0, dtype=np.int64)
-        return empty, empty, empty
+        return _merged([], claims.size)
 
     # Stretching rows makes the Euclidean transform use the scaled metric. Row
     # r of the stretched grid shows row r // scale of the image.
+    scale = _VERTICAL_SCALE
     stretched = np.repeat(np.where(sources, np.uint8(0), np.uint8(255)), scale, 0)
     # Indexing drops the distances as soon as the transform returns.
     label_image = cv2.distanceTransformWithLabels(
@@ -377,18 +415,35 @@ def _band_pairs(
     # lets the stretched labels go.
     cells = np.ascontiguousarray(label_image[::scale], dtype=np.int32)
     del label_image
-    source_flat, source_node = _sources_by_label(window, sources, scale)
+    source_flat, source_label = _sources_by_label(band_labels, sources, scale)
+    fixed = None
+    if not claims.all():
+        fixed = np.where(sources, np.int32(-1), node_of_label[band_labels])
 
     lo, hi, sq_dist = _border_pairs(
         cells,
         source_flat,
-        source_node,
-        window,
-        ink & ~sources if rest_is_fixed else None,
-        first_row - top,
-        stop_row - top,
+        node_of_label[source_label],
+        fixed,
+        band.inside,
+        (
+            _steps_outside(rows, labels.shape[0], scale),
+            _steps_outside(cols, labels.shape[1], 1),
+        ),
     )
     return _min_per_pair(lo, hi, sq_dist, claims.size)
+
+
+def _steps_outside(span: slice, size: int, scale: int) -> NDArray[np.float64]:
+    """Stretched steps from each index in ``span`` to the nearest of ``0:size`` outside.
+
+    An index stands for the first of its ``scale`` copies, so the last copy of the
+    index before the span is nearer than the first copy of the one after it.
+    """
+    index = np.arange(span.start, span.stop, dtype=np.float64)
+    before = scale * (index - span.start) + 1 if span.start > 0 else np.inf
+    after = scale * (span.stop - index) if span.stop < size else np.inf
+    return np.broadcast_to(np.minimum(before, after), index.shape)
 
 
 def _sources_by_label(
@@ -412,7 +467,7 @@ def _sources_by_label(
             of the label's source pixel and that pixel's node. Entry 0 is unused.
     """
     flat = np.flatnonzero(sources)
-    node = nodes.reshape(-1)[flat]
+    node = nodes[sources]
     row_counts = np.count_nonzero(sources, axis=1)
     row_ends = np.cumsum(row_counts)
     row_starts = row_ends - row_counts
@@ -431,70 +486,74 @@ def _border_pairs(
     cells: NDArray[np.int32],
     source_flat: NDArray[np.int64],
     source_node: NDArray[np.int32],
-    nodes: NDArray[np.int32],
-    own: NDArray[np.bool_] | None,
-    row_start: int,
-    row_stop: int,
-) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
+    fixed: NDArray[np.int32] | None,
+    rows: slice,
+    steps_outside: tuple[NDArray[np.float64], NDArray[np.float64]],
+) -> _Pairs:
     """List the squared source distance at every border between two components.
 
-    A pixel in ``own`` belongs to its own node and is its own source; any other
-    pixel belongs to the source of its cell. A pixel is compared with its left
-    and its upper neighbour, for the rows ``row_start`` to ``row_stop``
-    exclusive. Every pixel has a node, because every cell has a source.
+    A fixed pixel belongs to its own node and is its own source; any other pixel
+    belongs to the source of its cell. A pixel is compared with its left
+    and its upper neighbour. Every pixel has a node, because every cell has a
+    source. Pairs with a pixel that ink outside the array could claim are left out.
 
     Args:
         cells (NDArray[np.int32]): Distance label of every pixel.
-        source_flat (NDArray[np.int64]): Flat index into ``nodes`` of the
+        source_flat (NDArray[np.int64]): Flat index into ``cells`` of the
             source of each label.
         source_node (NDArray[np.int32]): Node of the source of each label.
-        nodes (NDArray[np.int32]): Node id per pixel, -1 for background.
-        own (NDArray[np.bool_] | None): Pixels that are their own source, or
-            None for none.
-        row_start (int): First row whose pixels are compared.
-        row_stop (int): Row after the last row whose pixels are compared.
+        fixed (NDArray[np.int32] | None): Node of each pixel that is its own
+            source and -1 for the others, or None when there are none.
+        rows (slice): Rows whose pixels are compared.
+        steps_outside (tuple[NDArray[np.float64], NDArray[np.float64]]): Per row
+            and per column, the distance to the nearest place outside the array
+            that may hold ink, in the metric with doubled vertical distances.
 
     Returns:
         tuple: Parallel arrays of the lower node, the higher node and the squared
             distance, one entry per border pixel pair between components, in no
             particular order.
     """
-    first = max(row_start - 1, 0)
-    cell = cells[first:row_stop]
+    first = max(rows.start - 1, 0)
+    cell = cells[first : rows.stop]
     node = source_node[cell]
-    own_rows = None if own is None else own[first:row_stop]
-    if own_rows is not None:
-        np.copyto(node, nodes[first:row_stop], where=own_rows)
-    width = nodes.shape[1]
+    fixed_rows = None if fixed is None else fixed[first : rows.stop]
+    if fixed_rows is not None:
+        np.copyto(node, fixed_rows, where=fixed_rows >= 0)
+    width = cells.shape[1]
 
     def source_of(
         pixels: tuple[NDArray[np.intp], NDArray[np.intp]],
-    ) -> NDArray[np.int64]:
+    ) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.bool_]]:
+        """Row and column of each pixel's source, and whether that is certain."""
         flat = source_flat[cell[pixels]]
-        if own_rows is None:
-            return flat
-        rows, cols = pixels
-        return np.where(own_rows[pixels], (rows + first) * width + cols, flat)
+        y, x = pixels[0] + first, pixels[1]
+        if fixed_rows is not None:
+            flat = np.where(fixed_rows[pixels] >= 0, y * width + x, flat)
+        source_y, source_x = np.divmod(flat, width)
+        distance = np.hypot(source_x - x, _VERTICAL_SCALE * (source_y - y))
+        outside = np.minimum(steps_outside[0][y], steps_outside[1][x])
+        return source_y, source_x, distance < _CHAMFER_RATIO * outside
 
     def pairs_between(
         a: tuple[NDArray[np.intp], NDArray[np.intp]],
         b: tuple[NDArray[np.intp], NDArray[np.intp]],
-    ) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
-        node_a = node[a].astype(np.int64)
-        node_b = node[b].astype(np.int64)
-        y_a, x_a = np.divmod(source_of(a), width)
-        y_b, x_b = np.divmod(source_of(b), width)
-        dx = x_a - x_b
-        dy = y_a - y_b
-        return np.minimum(node_a, node_b), np.maximum(node_a, node_b), dx * dx + dy * dy
+    ) -> _Pairs:
+        y_a, x_a, certain_a = source_of(a)
+        y_b, x_b, certain_b = source_of(b)
+        certain = certain_a & certain_b
+        node_a = node[a][certain].astype(np.int64)
+        node_b = node[b][certain].astype(np.int64)
+        sq_dist = ((x_a - x_b) ** 2 + (y_a - y_b) ** 2)[certain]
+        return np.minimum(node_a, node_b), np.maximum(node_a, node_b), sq_dist
 
     # The upper row is context only when the band does not start at the top.
-    own_first = row_start - first
-    rows, cols = _true_pixels(node[own_first:, 1:] != node[own_first:, :-1])
-    rows += own_first
-    left = pairs_between((rows, cols + 1), (rows, cols))
-    rows, cols = _true_pixels(node[1:] != node[:-1])
-    up = pairs_between((rows + 1, cols), (rows, cols))
+    own_first = rows.start - first
+    y, x = _true_pixels(node[own_first:, 1:] != node[own_first:, :-1])
+    y += own_first
+    left = pairs_between((y, x + 1), (y, x))
+    y, x = _true_pixels(node[1:] != node[:-1])
+    up = pairs_between((y + 1, x), (y, x))
     return (
         np.concatenate([left[0], up[0]]),
         np.concatenate([left[1], up[1]]),
@@ -506,6 +565,15 @@ def _true_pixels(mask: NDArray[np.bool_]) -> tuple[NDArray[np.intp], ...]:
     """Return ``np.nonzero(mask)``, faster for a sparse 2-D mask."""
     # np.nonzero on a 2-D mask costs about ten times more than on a flat one.
     return np.unravel_index(np.flatnonzero(mask), mask.shape)
+
+
+def _merged(parts: list[_Pairs], node_count: int) -> _Pairs:
+    """Join lists of pairs, keeping the smallest squared distance of each pair."""
+    empty = np.empty(0, dtype=np.int64)
+    lo, hi, sq_dist = zip((empty, empty, empty), *parts, strict=True)
+    return _min_per_pair(
+        np.concatenate(lo), np.concatenate(hi), np.concatenate(sq_dist), node_count
+    )
 
 
 def _min_per_pair(

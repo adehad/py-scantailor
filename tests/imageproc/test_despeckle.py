@@ -4,10 +4,11 @@ import threading
 import time
 from collections.abc import Callable
 
+import cv2
 import numpy as np
 import pytest
 
-from scantailor.imageproc.despeckle import despeckle
+from scantailor.imageproc.despeckle import _VERTICAL_SCALE, despeckle
 
 CAUTIOUS = 1.0
 NORMAL = 2.0
@@ -83,6 +84,16 @@ class TestProximityRules:
         result = despeckle(page, 300, CAUTIOUS)
 
         assert _has_ink(result, 130, 100, 3, 3)
+
+    def test_mark_near_its_attach_limit_is_kept_past_a_lighter_mark(self):
+        page = _page()
+        _ink(page, 50, 100, 40, 2)  # stem, down to row 89
+        _ink(page, 119, 100, 6, 2)  # 12 px of ink may attach over 34 px
+        _ink(page, 112, 100, 1, 1)  # too light to anchor it
+
+        result = despeckle(page, 300, CAUTIOUS)
+
+        assert _has_ink(result, 119, 100, 6, 2)
 
     def test_blob_at_big_object_size_is_kept_and_distant_smaller_blob_is_removed(
         self,
@@ -224,6 +235,31 @@ def _profiler_events(work: Callable[[], object]) -> int:
 
 
 class TestWorkPerSpeck:
+    @pytest.mark.parametrize(
+        ("specks", "most_pages"),
+        [
+            pytest.param(0, 0.02, id="only-i-dots"),
+            pytest.param(60_000, 1.5, id="crowded"),
+        ],
+    )
+    def test_transform_covers_little_of_a_clean_page_and_a_crowded_one_only_once(
+        self, specks, most_pages, one_opencv_thread, monkeypatch
+    ):
+        page = _text_page_with_specks(specks)
+        for left in range(150, 1950, 200):
+            _ink(page, 190, left, 4, 2)
+        transform = cv2.distanceTransformWithLabels
+        transformed = []
+
+        def counting(image: np.ndarray, *args: int, **kwargs: int) -> object:
+            transformed.append(image.size / _VERTICAL_SCALE)
+            return transform(image, *args, **kwargs)
+
+        monkeypatch.setattr(cv2, "distanceTransformWithLabels", counting)
+        despeckle(page, 300, CAUTIOUS)
+
+        assert 0 < sum(transformed) <= most_pages * page.size
+
     def test_ten_times_the_specks_make_no_more_function_calls(self) -> None:
         few = _text_page_with_specks(2_000)
         many = _text_page_with_specks(20_000)
@@ -231,8 +267,8 @@ class TestWorkPerSpeck:
         few_calls = _profiler_events(lambda: despeckle(few, 300, NORMAL))
         many_calls = _profiler_events(lambda: despeckle(many, 300, NORMAL))
 
-        # The page takes about 23,000 calls whatever its specks. One call per
-        # speck would add 18,000; 5 % is under 1,200.
+        # The page takes about 15,000 calls whatever its specks. One call per
+        # speck would add 18,000; 5 % is under 800.
         assert many_calls <= few_calls * 1.05
 
 

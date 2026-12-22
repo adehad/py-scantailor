@@ -16,7 +16,6 @@ from numpy.typing import NDArray
 
 from scantailor.filters.output.generator import _replace_brightness
 from scantailor.filters.output.mixed import compose_mixed
-from scantailor.imageproc import despeckle as despeckle_module
 from scantailor.imageproc import row_bands
 from scantailor.imageproc.binary_threshold import to_gray
 from scantailor.imageproc.despeckle import despeckle
@@ -131,34 +130,16 @@ def test_kernel_peak_is_within_its_bytes_per_pixel(
 
 
 @pytest.mark.parametrize(("dpi", "level"), [(150, 1.0), (300, 3.0)])
-def test_despeckle_keeps_eight_bytes_a_pixel_plus_one_band(
+def test_despeckle_keeps_six_bytes_a_pixel_plus_one_band(
     small_bands: None, dpi: int, level: float
 ) -> None:
-    # Labels and the padded node ids made from them are int32, 8 bytes.
+    # The int32 labels, the output and the mask of removed ink.
     height, width = 4800, 900
     page = _text_page(height, width)
 
     peak = _peak_bytes(lambda: despeckle(page, dpi, level))
 
-    assert peak <= 8 * height * width + _BAND_ALLOWANCE + _SLACK
-
-
-def test_despeckle_holds_one_int32_map_while_it_measures_distances(
-    small_bands: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    page = _text_page(4800, 900)
-    measure = despeckle_module._nearest_neighbour_distances
-    held: list[int] = []
-
-    def measuring(*args):
-        held.append(tracemalloc.get_traced_memory()[0])
-        return measure(*args)
-
-    monkeypatch.setattr(despeckle_module, "_nearest_neighbour_distances", measuring)
-    _peak_bytes(lambda: despeckle(page, 300, 1.0))
-
-    assert held
-    assert max(held) <= 4.5 * page.size
+    assert peak <= 6 * height * width + _BAND_ALLOWANCE + _SLACK
 
 
 def test_surface_fit_keeps_eight_bytes_a_pixel_beside_its_axis_products() -> None:
