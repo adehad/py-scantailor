@@ -4,6 +4,8 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
+from scantailor.imageproc.row_bands import RowBand, map_row_bands
+
 
 def open_brick(
     black: NDArray[np.bool_],
@@ -90,6 +92,9 @@ def seed_fill(seed: NDArray[np.bool_], mask: NDArray[np.bool_]) -> NDArray[np.bo
 # pixels on an edge, under 1 % of it, so only they are tested across the whole
 # image and the other cells at the placements left. More or fewer is slower.
 _WHOLE_IMAGE_CELLS = 3
+# A band's flags stay in a core's L2 cache only while they are this small; whole
+# pages of them spend most of the time waiting for memory.
+_MATCH_BAND_BYTES = 256 << 10
 
 
 def hit_miss_replace(
@@ -129,14 +134,22 @@ def hit_miss_replace(
     # A placement is known by the pixel under its top-left cell; the first
     # ``span`` of ``padded`` holds every placement that overlaps the image.
     span = (h + rows, w + cols)
-    fits = np.ones(span, dtype=np.bool_)
-    for y, x, cell in cells[:_WHOLE_IMAGE_CELLS]:
-        under = padded[y : y + span[0], x : x + span[1]]
-        fits &= under if cell in "X-" else ~under
-
     stride = padded.shape[1]
-    top, left = np.divmod(np.flatnonzero(fits), span[1])
-    placements = top * stride + left
+
+    def candidates(band: RowBand) -> NDArray[np.intp]:
+        fits = np.ones((band.stop - band.first, span[1]), dtype=np.bool_)
+        for y, x, cell in cells[:_WHOLE_IMAGE_CELLS]:
+            under = padded[y + band.first : y + band.stop, x : x + span[1]]
+            if cell in "X-":
+                np.logical_and(fits, under, out=fits)
+            else:
+                np.greater(fits, under, out=fits)
+        top, left = np.divmod(np.flatnonzero(fits), span[1])
+        return (top + band.first) * stride + left
+
+    placements = np.concatenate(
+        map_row_bands(span[0], 0, span[1], candidates, band_bytes=_MATCH_BAND_BYTES)
+    )
     flat = padded.ravel()
     for y, x, cell in cells[_WHOLE_IMAGE_CELLS:]:
         under = flat[placements + y * stride + x]

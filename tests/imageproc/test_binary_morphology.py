@@ -276,6 +276,16 @@ class TestHitMissReplace:
 
         assert got[0, 2]
 
+    @pytest.mark.parametrize("pattern", _EDGE_SMOOTHING_PATTERNS)
+    def test_a_match_that_spans_two_bands_is_found(self, pattern, band_height):
+        black = _speckled(60, 45, seed=5)
+
+        band_height(1)
+
+        np.testing.assert_array_equal(
+            hit_miss_replace(black, pattern), _replaced_by_definition(black, pattern)
+        )
+
     def test_a_pattern_that_recolours_nothing_gives_an_equal_new_image(self):
         image = _speckled(10, 12, seed=5)
 

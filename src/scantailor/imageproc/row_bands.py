@@ -61,20 +61,25 @@ class RowBand:
         return slice(self.first - self.top, self.stop - self.top)
 
 
-def row_bands(rows: int, halo: int, bytes_per_row: int) -> list[RowBand]:
+def row_bands(
+    rows: int, halo: int, bytes_per_row: int, band_bytes: int | None = None
+) -> list[RowBand]:
     """Cut ``rows`` into bands sized by memory, each at least eight halos tall.
 
     Args:
         rows (int): Image height.
         halo (int): Rows the kernel reads beyond each side of a band; 0 or more.
         bytes_per_row (int): Bytes of temporaries the kernel makes per image row.
+        band_bytes (int | None): Target working memory of one band's temporaries;
+            None means ``_BAND_BYTES``.
 
     Returns:
         list[RowBand]: Consecutive bands covering ``0..rows`` in order, of
             near-equal height between the target and twice it; one empty band
             when ``rows`` is 0.
     """
-    height = max(1, _MIN_HALOS_PER_BAND * halo, _BAND_BYTES // max(1, bytes_per_row))
+    target = _BAND_BYTES if band_bytes is None else band_bytes
+    height = max(1, _MIN_HALOS_PER_BAND * halo, target // max(1, bytes_per_row))
     # Rounding the count down keeps every band at least ``height`` rows tall.
     count = max(1, rows // height)
     edges = [rows * index // count for index in range(count + 1)]
@@ -89,6 +94,8 @@ def map_row_bands[T](
     halo: int,
     bytes_per_row: int,
     kernel: Callable[[RowBand], T],
+    *,
+    band_bytes: int | None = None,
 ) -> list[T]:
     """Call ``kernel`` on every band of ``row_bands``, on up to eight threads.
 
@@ -102,11 +109,13 @@ def map_row_bands[T](
         bytes_per_row (int): Bytes of temporaries the kernel makes per image row.
         kernel (Callable[[RowBand], T]): Handles one band. Bands are disjoint,
             so it may write its own rows of a shared output array.
+        band_bytes (int | None): Target working memory of one band's temporaries;
+            None means ``_BAND_BYTES``.
 
     Returns:
         list[T]: The kernel's results in band order.
     """
-    bands = row_bands(rows, halo, bytes_per_row)
+    bands = row_bands(rows, halo, bytes_per_row, band_bytes)
     workers = min(len(bands), max(1, cv2.getNumThreads()), _MAX_THREADS)
     if workers == 1:
         return [kernel(band) for band in bands]
