@@ -17,6 +17,7 @@ from numpy.typing import NDArray
 from scantailor.filters.output.generator import _replace_brightness
 from scantailor.filters.output.mixed import compose_mixed, compose_mixed_colored
 from scantailor.imageproc import row_bands
+from scantailor.imageproc.area_scale import scale_to_gray
 from scantailor.imageproc.binary_threshold import to_gray
 from scantailor.imageproc.despeckle import despeckle
 from scantailor.imageproc.filters import bgr_to_gray, savgol_filter_2d, wiener_filter
@@ -107,6 +108,11 @@ def _detect_pictures() -> Callable[[], object]:
     return lambda: detect_pictures(gray)
 
 
+def _enlarge() -> Callable[[], object]:
+    gray = _gray_page()
+    return lambda: scale_to_gray(gray, (_WIDTH * 3 // 2, _HEIGHT * 3 // 2))
+
+
 def _savgol() -> Callable[[], object]:
     gray = _gray_page()
     return lambda: savgol_filter_2d(gray, 11, 4, 4)
@@ -122,6 +128,8 @@ def _wiener() -> Callable[[], object]:
 # compose_mixed and compose_mixed_colored the BGR copy and its masks, and for
 # detect_pictures the gray maps that one step and its reconstruction hold at
 # once.
+# scale_to_gray enlarges the page by half: its output is 2.25 bytes per pixel of
+# the page, and the rest, with the band allowance, holds its one 16 MiB band.
 KERNELS: dict[str, tuple[int, Callable[[], Callable[[], object]]]] = {
     "bgr_to_gray": (1, _bgr_to_gray),
     "to_gray": (1, _to_gray),
@@ -130,6 +138,7 @@ KERNELS: dict[str, tuple[int, Callable[[], Callable[[], object]]]] = {
     "compose_mixed_colored": (8, _compose_mixed_colored),
     "detect_pictures": (9, _detect_pictures),
     "savgol_filter_2d": (1, _savgol),
+    "scale_to_gray": (5, _enlarge),
     "wiener_filter": (1, _wiener),
 }
 
