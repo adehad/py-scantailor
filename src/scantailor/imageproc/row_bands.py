@@ -4,7 +4,7 @@ A kernel that only looks a fixed number of rows up and down (its halo) gives
 the same pixels whether it sees the whole image or a band of rows plus that
 halo on each side. Cutting the image into bands bounds the memory of the
 kernel's float or label temporaries to one band per thread instead of the whole
-page.
+page. A kernel without a halo runs on short strips (``map_row_strips``).
 
 Band edges depend only on the image height, the halo, the kernel's bytes per row
 and the bytes a band may take, never on the thread count, so a kernel run on one
@@ -26,6 +26,10 @@ _BAND_BYTES = 32 << 20
 _MIN_HALOS_PER_BAND = 8
 # Most threads that work on the bands of one image.
 _MAX_THREADS = 8
+# A strip's temporaries stay in a core's L2 cache while they are about this
+# small. Shorter strips spend more on NumPy's per-call overhead, taller ones
+# wait for memory and weigh on the page's peak.
+_STRIP_BYTES = 2 << 20
 
 
 @dataclass(frozen=True)
@@ -121,3 +125,25 @@ def map_row_bands[T](
         return [kernel(band) for band in bands]
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return list(pool.map(kernel, bands))
+
+
+def map_row_strips[T](
+    shape: tuple[int, ...], bytes_per_pixel: int, kernel: Callable[[RowBand], T]
+) -> list[T]:
+    """Call ``kernel`` on short strips of rows that together cover an image.
+
+    For a kernel that reads no rows but its own: it re-reads nothing however
+    short the strips are, so they are cut small and its temporaries stay a
+    strip tall. It may write its own rows of page-sized arrays.
+
+    Args:
+        shape (tuple[int, ...]): Image shape; rows first, then columns.
+        bytes_per_pixel (int): Bytes of temporaries the kernel makes per pixel.
+        kernel (Callable[[RowBand], T]): Handles the rows of one strip.
+
+    Returns:
+        list[T]: The kernel's results from the top strip down.
+    """
+    return map_row_bands(
+        shape[0], 0, shape[1] * bytes_per_pixel, kernel, band_bytes=_STRIP_BYTES
+    )
