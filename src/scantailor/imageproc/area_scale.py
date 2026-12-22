@@ -9,8 +9,17 @@ pixel, a source index and an integer weight each, applied to rows then columns.
 import numpy as np
 from numpy.typing import NDArray
 
+from .row_bands import RowBand, map_row_bands
+
 _UNIT = 32
 _UNIT_SHIFT = 5
+# Integer temporaries a band of destination rows holds per pixel: its weighted
+# rows and columns, their areas and the rounded means.
+_BAND_BYTES_PER_PIXEL = 48
+# Working memory of one band. The columns are weighted on the transposed band,
+# whose rows are as long as the band is tall, so a short band spends most of
+# its time on per-row overhead.
+_BAND_BYTES = 16 << 20
 
 # Per axis: source index and weight of every tap, both (taps, destination
 # length), and the total weight of every destination pixel. Taps a pixel does
@@ -94,14 +103,25 @@ def _apply(src: NDArray[np.uint8], x_axis: Axis, y_axis: Axis) -> NDArray[np.uin
     # and suffices unless the windows are very large.
     largest_sum = 255 * int(x_area.max(initial=0)) * int(y_area.max(initial=0))
     total = np.int32 if largest_sum <= np.iinfo(np.int32).max else np.int64
-    rows = _weighted_rows(src, y_sources, y_weights, total)
-    sums = _weighted_rows(np.ascontiguousarray(rows.T), x_sources, x_weights, total)
-    sums = sums.T.astype(np.int64)
-    area = np.outer(y_area, x_area)
-    inside = area > 0
-    out = np.zeros(sums.shape, dtype=np.uint8)
-    safe_area = np.where(inside, area, 1)
-    out[inside] = ((sums + (safe_area >> 1)) // safe_area)[inside]
+    out = np.zeros((y_area.size, x_area.size), dtype=np.uint8)
+
+    def scale(band: RowBand) -> None:
+        rows = _weighted_rows(
+            src, y_sources[:, band.rows], y_weights[:, band.rows], total
+        )
+        sums = _weighted_rows(np.ascontiguousarray(rows.T), x_sources, x_weights, total)
+        sums = sums.T.astype(np.int64)
+        area = np.outer(y_area[band.rows], x_area)
+        inside = area > 0
+        safe_area = np.where(inside, area, 1)
+        means = (sums + (safe_area >> 1)) // safe_area
+        np.copyto(out[band.rows], means, where=inside, casting="unsafe")
+
+    # A band holds its rows at the width of the source before it narrows them.
+    widest = max(src.shape[1], x_area.size)
+    map_row_bands(
+        y_area.size, 0, widest * _BAND_BYTES_PER_PIXEL, scale, band_bytes=_BAND_BYTES
+    )
     return out
 
 
