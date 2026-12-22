@@ -68,10 +68,14 @@ def _stages(
     dewarping: DewarpingMode = DewarpingMode.OFF,
     method: BinarizationMethod = BinarizationMethod.OTSU,
     wiener_coef: float = 0.0,
+    color_segmentation: bool = False,
 ) -> StageSequence:
     stages = StageSequence()
     output = stages.output_filter
     params = output.get_params(page)
+    segmenter = params.binarization.color_segmenter.model_copy(
+        update={"enabled": color_segmentation}
+    )
     output.set_params(
         page,
         params.model_copy(
@@ -81,7 +85,7 @@ def _stages(
                 "output_dpi": Dpi.uniform(300),
                 "dewarping": params.dewarping.model_copy(update={"mode": dewarping}),
                 "binarization": params.binarization.model_copy(
-                    update={"method": method}
+                    update={"method": method, "color_segmenter": segmenter}
                 ),
                 "color_common": params.color_common.model_copy(
                     update={"wiener_coef": wiener_coef}
@@ -135,6 +139,11 @@ def warm_pipeline(one_opencv_thread: None) -> None:
         ),
         pytest.param(
             ColorMode.COLOR_GRAYSCALE, {"wiener_coef": 0.5}, id="colour-wiener"
+        ),
+        pytest.param(
+            ColorMode.BLACK_AND_WHITE,
+            {"color_segmentation": True},
+            id="bw-colour-segmentation",
         ),
     ],
 )
