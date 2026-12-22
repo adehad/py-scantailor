@@ -4,11 +4,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 from pytestqt.qtbot import QtBot
 
+from scantailor.app.ui.image_views import despeckle_preview
 from scantailor.app.ui.image_views.output import ImageViewTab
 from scantailor.app.ui.MainWindow import MainWindowManager
+from scantailor.app.ui.options_widgets.output import OptionsWidget
 from scantailor.app.ui.stage_panels import (
     _model_in_page_pixels,
     _model_in_view_pixels,
@@ -19,7 +21,7 @@ from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.core.transformation import ImageTransformation
 from scantailor.filters.output.params import ColorMode, DistortionModelSpec
 from scantailor.filters.page_layout.params import ContentRect, ContentSize
-from tests.ui.conftest import RENDER_TIMEOUT_MS
+from tests.ui.conftest import RENDER_TIMEOUT_MS, settle
 
 
 def test_a_model_mapped_into_the_view_and_back_is_unchanged() -> None:
@@ -82,15 +84,11 @@ def test_the_pipeline_returns_the_tab_pictures_only_when_asked() -> None:
         assert extras.despeckle_dpi == result.dpi.horizontal
 
 
-@pytest.mark.slow
-def test_rendering_the_output_fills_the_view_tabs(
-    qtbot: QtBot, project_window: MainWindowManager
-) -> None:
-    getattr(
-        project_window, f"actionSwitchFilter{int(FilterStage.OUTPUT) + 1}"
-    ).trigger()
-    layout = project_window.stages.page_layout_filter.settings
-    for page in project_window.pages():
+def _render_output(qtbot: QtBot, window: MainWindowManager) -> None:
+    """Switch to Output and render its page as if Page Layout had been visited."""
+    getattr(window, f"actionSwitchFilter{int(FilterStage.OUTPUT) + 1}").trigger()
+    layout = window.stages.page_layout_filter.settings
+    for page in window.pages():
         layout.update_content_size_and_get_aggregate(
             page,
             ContentRect(width=600, height=800),
@@ -99,9 +97,16 @@ def test_rendering_the_output_fills_the_view_tabs(
         )
 
     with qtbot.waitSignal(
-        project_window.renderer.output_extras_found, timeout=RENDER_TIMEOUT_MS
+        window.renderer.output_extras_found, timeout=RENDER_TIMEOUT_MS
     ):
-        project_window._request_render()
+        window._request_render()
+
+
+@pytest.mark.slow
+def test_rendering_the_output_fills_the_view_tabs(
+    qtbot: QtBot, project_window: MainWindowManager
+) -> None:
+    _render_output(qtbot, project_window)
     view = project_window._panels.view
     qtbot.waitUntil(lambda: view.image is not None, timeout=RENDER_TIMEOUT_MS)
     qtbot.waitUntil(
@@ -116,3 +121,47 @@ def test_rendering_the_output_fills_the_view_tabs(
     assert options._dewarping_tab_active
     view.set_current_tab(ImageViewTab.OUTPUT)
     assert not options._dewarping_tab_active
+
+
+@pytest.mark.slow
+def test_picking_a_level_on_the_despeckling_tab_previews_it_once(
+    qtbot: QtBot,
+    project_window: MainWindowManager,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The render that follows the level's preview does not repeat it."""
+    strengths: list[float] = []
+    compute = despeckle_preview.despeckle_preview
+
+    def counted(binary, dpi, level, page=None):
+        strengths.append(level.to_factor())
+        return compute(binary, dpi, level, page)
+
+    monkeypatch.setattr(despeckle_preview, "despeckle_preview", counted)
+    monkeypatch.setattr(OptionsWidget, "RELOAD_DELAY_MS", 20)
+    output_filter = project_window.stages.output_filter
+    for page in project_window.pages():
+        output_filter.set_params(
+            page,
+            output_filter.get_params(page).model_copy(
+                update={"color_mode": ColorMode.MIXED}
+            ),
+        )
+    _render_output(qtbot, project_window)
+    # The thumbnails record the real content sizes, which resizes every page.
+    settle(project_window)
+    project_window._request_render()
+    settle(project_window)
+    assert strengths == []
+    panels = project_window._panels
+    panels.view.set_current_tab(ImageViewTab.DESPECKLING)
+    slider = panels.options.findChild(QtWidgets.QSlider, "despeckleSlider")
+
+    with qtbot.waitSignal(
+        project_window.renderer.render_done, timeout=RENDER_TIMEOUT_MS
+    ):
+        slider.setValue(slider.maximum())
+    settle(project_window)
+    assert QtCore.QThreadPool.globalInstance().waitForDone(RENDER_TIMEOUT_MS)
+
+    assert sorted(strengths) == [1.0, 3.0]
