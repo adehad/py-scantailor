@@ -108,13 +108,13 @@ def _reference_compose(
     return result
 
 
+# OpenCV takes an array of 4 x 1 for a scalar.
+@pytest.mark.parametrize("size", [(41, 29), (4, 1), (1, 1)])
 @pytest.mark.parametrize("channels", [None, 3, 4], ids=["gray", "bgr", "bgra"])
-def test_composed_text_over_a_picture_matches_the_masked_assignment(
-    channels: int | None,
-) -> None:
+def test_composed_text_over_a_picture_matches_the_masked_assignment(channels, size):
     """Text pixels become 0 or 255 in each colour channel; alpha and the rest keep."""
     rng = np.random.default_rng(_RNG_SEED)
-    shape = (41, 29) if channels is None else (41, 29, channels)
+    shape = size if channels is None else (*size, channels)
     # Levels 0 and 255 are frequent so the reserved values are exercised.
     layer = rng.choice(np.array([0, 1, 128, 254, 255], np.uint8), shape)
     text_region = rng.random(shape[:2]) < 0.5

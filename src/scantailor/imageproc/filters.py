@@ -41,6 +41,31 @@ _SAVGOL_BAND_BYTES = 1 << 20
 _SAVGOL_WINDOWS_PER_CHUNK = 2048
 
 
+def shift_levels(
+    image: NDArray[np.uint8], shift: int | tuple[int, ...], region: NDArray[np.bool_]
+) -> None:
+    """Add to the levels inside a region, in place, stopping at 0 and 255.
+
+    Args:
+        image (NDArray[np.uint8]): (H, W) or (H, W, C) image to modify;
+            C-contiguous.
+        shift (int | tuple[int, ...]): Levels to add to every channel, or to each
+            one in turn; none may differ in sign.
+        region (NDArray[np.bool_]): True for the pixels to change; (H, W).
+    """
+    levels = np.resize(np.array(shift, np.float64), 4)
+    # Unsigned steps keep OpenCV in 8-bit arithmetic.
+    operation = cv2.subtract if levels.min() < 0 else cv2.add
+    # A 4 x 1 gray image has the shape of an OpenCV scalar and needs the dtype.
+    operation(
+        image,
+        np.abs(levels),
+        dst=image,
+        mask=region.view(np.uint8),
+        dtype=cv2.CV_8U,
+    )
+
+
 def gaussian_blur(
     image: NDArray[np.uint8],
     kernel_size: int = 5,

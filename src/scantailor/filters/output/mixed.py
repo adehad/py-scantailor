@@ -10,6 +10,7 @@ mixed output.
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
 from numpy.typing import NDArray
 
@@ -22,7 +23,7 @@ from scantailor.core.zones import (
     ZoneSpline,
 )
 from scantailor.imageproc.color_segmenter import segment_colors
-from scantailor.imageproc.filters import wiener_color_filter
+from scantailor.imageproc.filters import shift_levels, wiener_color_filter
 from scantailor.imageproc.pictures import (
     estimate_picture_mask,
     find_picture_rectangles,
@@ -35,11 +36,7 @@ from .picture_shape import PictureShape, PictureShapeOptions
 from .raster import polygon_mask
 from .render_params import RenderParams
 
-_PURE_BLACK = 0
 _PURE_WHITE = 255
-# Replacements that keep pictures free of the two levels the text part uses.
-_NEAR_BLACK = 1
-_NEAR_WHITE = 254
 _COLOR_CHANNELS = 3
 
 
@@ -235,15 +232,8 @@ def compose_mixed(
             and white become 1 and 254.
     """
     result = _reserve_black_and_white(layer, ~text_region)
-    levels = np.where(ink, np.uint8(_PURE_BLACK), np.uint8(_PURE_WHITE))
-    if result.ndim == 2:
-        np.copyto(result, levels, where=text_region)
-    else:
-        np.copyto(
-            result[..., :_COLOR_CHANNELS],
-            levels[..., None],
-            where=text_region[..., None],
-        )
+    _shift_colors(result, _PURE_WHITE, text_region & ~ink)
+    _shift_colors(result, -_PURE_WHITE, text_region & ink)
     return result
 
 
@@ -251,18 +241,25 @@ def _reserve_black_and_white(
     image: NDArray[np.uint8],
     region: NDArray[np.bool_],
 ) -> NDArray[np.uint8]:
-    """Copy an image, moving pure black and white inside a region to 1 and 254."""
+    """Copy an image, moving pure black and white inside a region to 1 and 254.
+
+    That keeps pictures free of the two levels the text part uses.
+    """
     result = image.copy()
-    if result.ndim == 2:
-        result[region & (image == _PURE_BLACK)] = _NEAR_BLACK
-        result[region & (image == _PURE_WHITE)] = _NEAR_WHITE
-        return result
-    color = image[..., :_COLOR_CHANNELS]
-    black = region & (color == _PURE_BLACK).all(axis=2)
-    white = region & (color == _PURE_WHITE).all(axis=2)
-    result[black, :_COLOR_CHANNELS] = _NEAR_BLACK
-    result[white, :_COLOR_CHANNELS] = _NEAR_WHITE
+    # The ranges take any alpha.
+    black = cv2.inRange(image, (0, 0, 0, 0), (0, 0, 0, 255))
+    white = cv2.inRange(image, (255, 255, 255, 0), (255, 255, 255, 255))
+    _shift_colors(result, 1, region & (black != 0))
+    _shift_colors(result, -1, region & (white != 0))
     return result
+
+
+def _shift_colors(
+    image: NDArray[np.uint8], levels: int, region: NDArray[np.bool_]
+) -> None:
+    """Add to the gray or colour levels inside a region, in place; alpha stays."""
+    shift = levels if image.ndim == 2 else (levels, levels, levels, 0)
+    shift_levels(image, shift, region)
 
 
 def build_mixed_layer(

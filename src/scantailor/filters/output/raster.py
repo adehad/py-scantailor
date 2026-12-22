@@ -6,7 +6,10 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
+from scantailor.imageproc.filters import shift_levels
+
 _MIN_POLYGON_VERTICES = 3
+_WHITE = 255
 
 
 def polygon_mask(
@@ -62,7 +65,7 @@ def fill_masked(
     """Return a copy of an image with the masked pixels set to a colour.
 
     Args:
-        image (NDArray[np.uint8]): 2-D gray or (H, W, C) image. Not modified.
+        image (NDArray[np.uint8]): 2-D gray or (H, W, 3|4) image. Not modified.
         mask (NDArray[np.bool_]): True for the pixels to set; (H, W).
         color (int | tuple[int, ...]): A gray level, or one value per channel.
 
@@ -70,5 +73,6 @@ def fill_masked(
         NDArray[np.uint8]: The filled copy.
     """
     result = image.copy()
-    result[mask] = color
+    shift_levels(result, -_WHITE, mask)
+    shift_levels(result, color, mask)
     return result

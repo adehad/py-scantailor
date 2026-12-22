@@ -20,6 +20,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from scantailor.core.models import Dpi, OrthogonalRotation
+from scantailor.imageproc.filters import shift_levels
 
 
 @dataclass(frozen=True)
@@ -1021,7 +1022,8 @@ def _whiten_outside(image: NDArray[np.uint8], area: NDArray[np.float64]) -> None
     a neighbouring page that must not show through.
 
     Args:
-        image: Array to modify; the polygon is in its pixel-corner coordinates.
+        image: C-contiguous array to modify; the polygon is in its pixel-corner
+            coordinates.
         area: (N, 2) polygon, convex or not.
     """
     height, width = image.shape[:2]
@@ -1040,11 +1042,11 @@ def _whiten_outside(image: NDArray[np.uint8], area: NDArray[np.float64]) -> None
         image[max(min(end_row, height), 0) :, :] = _WHITE
         return
 
-    inside = np.zeros((height, width), dtype=np.uint8)
+    outside = np.ones((height, width), dtype=np.uint8)
     # fillPoly takes pixel-centre coordinates in fixed point.
     centre_coords = np.round((area - 0.5) * (1 << _FILL_SHIFT_BITS)).astype(np.int32)
-    cv2.fillPoly(inside, [centre_coords], 1, shift=_FILL_SHIFT_BITS)
-    image[inside == 0] = _WHITE
+    cv2.fillPoly(outside, [centre_coords], 0, shift=_FILL_SHIFT_BITS)
+    shift_levels(image, _WHITE, outside.view(np.bool_))
 
 
 def _whole_pixel_shift(dst_to_src: NDArray[np.float64]) -> tuple[int, int] | None:
