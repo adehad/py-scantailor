@@ -6,6 +6,7 @@ On macOS the folder is also wrapped in ScanTailor.app.
 Run ``pdm run exe``, which compiles the translations first.
 """
 
+import re
 import sys
 import typing
 from importlib import metadata
@@ -85,6 +86,26 @@ hiddenimports = ["PySide6.QtSvg"]
 # The dev environment also holds the docs and test tools, which PyInstaller's
 # hooks would otherwise sweep in.
 excludes = ["_pytest", "alabaster", "babel", "docutils", "pytest", "pytz", "sphinx"]
+# Optional imports of the dependencies, on paths the application never takes.
+excludes += ["_hashlib", "lxml", "numpy.f2py", "pydoc", "setuptools", "ssl"]
+excludes += ["PySide6.QtNetwork", "PySide6.QtOpenGL", "PySide6.QtOpenGLWidgets"]
+
+# Collected files that nothing in the application loads.
+UNUSED = re.compile(
+    "|".join(
+        (
+            r"opencv_videoio_ffmpeg",  # OpenCV opens it only for video files.
+            r"opengl32sw",  # The software OpenGL renderer.
+            r"^api-ms-win-|^ucrtbase",  # Windows has its own C runtime.
+            r"qt6?(network|pdf|qml|quick|virtualkeyboard)",
+            r"plugins.(generic|networkinformation|tls)",
+            r"qdirect2d|qvnc",  # Alternatives to the usual display plugins.
+            r"imageformats.(lib)?q(?!svg)",  # Pillow reads the images.
+            r"translations.qt_",  # The application loads the qtbase catalogues.
+        )
+    ),
+    re.IGNORECASE,
+)
 
 exe_icon = None
 if sys.platform == "win32":
@@ -101,13 +122,8 @@ def _analyse(script: str) -> "Analysis":
     )
 
 
-def _without_video_backend(binaries: list) -> list:
-    """Drop OpenCV's ffmpeg plugin (30 MB on Windows).
-
-    OpenCV loads it only when a VideoCapture or VideoWriter opens a file, and
-    nothing in the application reads or writes video.
-    """
-    return [entry for entry in binaries if "opencv_videoio_ffmpeg" not in entry[0]]
+def _used(entries: list) -> list:
+    return [entry for entry in entries if not UNUSED.search(entry[0])]
 
 
 gui = _analyse("scantailor_gui.py")
@@ -135,11 +151,11 @@ cli_exe = EXE(
 # UPX stays off everywhere: it corrupts some Qt and Control Flow Guard DLLs.
 coll = COLLECT(
     gui_exe,
-    _without_video_backend(gui.binaries),
-    gui.datas,
+    _used(gui.binaries),
+    _used(gui.datas),
     cli_exe,
-    _without_video_backend(cli.binaries),
-    cli.datas,
+    _used(cli.binaries),
+    _used(cli.datas),
     upx=False,
     name="ScanTailor",
 )
