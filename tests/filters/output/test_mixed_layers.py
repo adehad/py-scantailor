@@ -49,17 +49,18 @@ class TestBuildMixedLayer:
 
     @pytest.mark.parametrize("bin_norm", [False, True])
     def test_colour_normalisation_off_gives_the_untouched_original(
-        self, original, normalized, bin_norm
+        self, original, bin_norm
     ):
+        """The normalised page is not even made."""
         render = _render(binarize=True, color_norm=False, bin_norm=bin_norm)
-        layer = build_mixed_layer(original, normalized, render, _WIENER)
+        layer = build_mixed_layer(original, pytest.fail, render, _WIENER)
         np.testing.assert_array_equal(layer, original)
 
     def test_both_normalisations_on_gives_the_filtered_normalised_page(
         self, original, normalized
     ):
         render = _render(binarize=True, color_norm=True, bin_norm=True)
-        layer = build_mixed_layer(original, normalized, render, _WIENER)
+        layer = build_mixed_layer(original, lambda: normalized, render, _WIENER)
         np.testing.assert_array_equal(layer, wiener_color_filter(normalized, 5, 0.6))
         assert not np.array_equal(layer, normalized)
 
@@ -67,7 +68,7 @@ class TestBuildMixedLayer:
         self, original, normalized
     ):
         render = _render(binarize=True, color_norm=True, bin_norm=False)
-        layer = build_mixed_layer(original, normalized, render, _WIENER)
+        layer = build_mixed_layer(original, lambda: normalized, render, _WIENER)
         np.testing.assert_array_equal(layer, wiener_color_filter(original, 5, 0.6))
 
     def test_without_binarisation_the_layer_is_always_filtered(
@@ -75,13 +76,13 @@ class TestBuildMixedLayer:
     ):
         plain = build_mixed_layer(
             original,
-            normalized,
+            lambda: normalized,
             _render(binarize=False, color_norm=False, bin_norm=False),
             _WIENER,
         )
         flat = build_mixed_layer(
             original,
-            normalized,
+            lambda: normalized,
             _render(binarize=False, color_norm=False, bin_norm=True),
             _WIENER,
         )
@@ -93,18 +94,10 @@ class TestBuildMixedLayer:
         with pytest.raises(ValueError, match="normalized"):
             build_mixed_layer(original, None, render, _WIENER)
 
-    def test_normalised_page_is_not_needed_when_the_layer_is_the_original(
-        self, original
-    ):
-        render = _render(binarize=True, color_norm=False, bin_norm=True)
-        np.testing.assert_array_equal(
-            build_mixed_layer(original, None, render, _WIENER), original
-        )
-
     def test_inputs_are_not_modified(self, original, normalized):
         before = original.copy(), normalized.copy()
         render = _render(binarize=True, color_norm=True, bin_norm=True)
-        build_mixed_layer(original, normalized, render, _WIENER)
+        build_mixed_layer(original, lambda: normalized, render, _WIENER)
         np.testing.assert_array_equal(original, before[0])
         np.testing.assert_array_equal(normalized, before[1])
 

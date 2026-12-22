@@ -7,7 +7,7 @@ keeping the original background, which the generator applies in binary and
 mixed output.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import cv2
@@ -264,7 +264,7 @@ def _shift_colors(
 
 def build_mixed_layer(
     original: NDArray[np.uint8],
-    normalized: NDArray[np.uint8] | None,
+    normalize: Callable[[], NDArray[np.uint8]] | None,
     render: RenderParams,
     options: ColorCommonOptions,
 ) -> NDArray[np.uint8]:
@@ -290,8 +290,9 @@ def build_mixed_layer(
     Args:
         original (numpy.ndarray of numpy.uint8):
             Original page, gray or (H, W, 3|4) BGR(A).
-        normalized (numpy.ndarray of numpy.uint8 | None): The page with illumination
-            normalised, same shape; only read when the layer is the normalised page.
+        normalize (Callable[[], numpy.ndarray of numpy.uint8] | None): Makes the page
+            with illumination normalised, same shape; only called when the layer is
+            that page.
         render (RenderParams): Flags of the page.
         options (ColorCommonOptions): Wiener filter settings.
 
@@ -300,16 +301,16 @@ def build_mixed_layer(
             otherwise a new array. Callers must not modify it.
 
     Raises:
-        ValueError: If the layer must be normalised but ``normalized`` is None.
+        ValueError: If the layer must be normalised but ``normalize`` is None.
     """
     if render.need_binarization and not render.normalize_illumination_color:
         return original
     layer = original
     if render.normalize_illumination:
-        if normalized is None:
+        if normalize is None:
             msg = "normalized page is required when illumination is normalised"
             raise ValueError(msg)
-        layer = normalized
+        layer = normalize()
     return wiener_color_filter(layer, options.wiener_window_size, options.wiener_coef)
 
 
