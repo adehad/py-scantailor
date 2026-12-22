@@ -41,6 +41,7 @@ from scantailor.app.ui.options_widgets import (
     page_split,
     select_content,
 )
+from scantailor.app.ui.page_renderer import bgr_to_rgb
 from scantailor.app.ui.source_cache import SourceCache
 from scantailor.app.ui.widgets.help_icon import install_help_icons
 from scantailor.core.black_on_white_estimator import is_black_on_white
@@ -214,13 +215,6 @@ class _SourceTask(QtCore.QRunnable):
         except RuntimeError:
             # The panels were deleted while the image was being decoded.
             logger.debug(f"Nobody is waiting for {self._image_id.file_path} any more")
-
-
-def _to_display(pixels: NDArray[np.uint8]) -> NDArray[np.uint8]:
-    """Return loader pixels (BGR or gray) as RGB or gray for display."""
-    if pixels.ndim == 3 and pixels.shape[2] == 3:
-        return np.ascontiguousarray(pixels[:, :, ::-1])
-    return pixels
 
 
 _MAPPER_ERRORS = (ValueError, ArithmeticError, np.linalg.LinAlgError, IndexError)
@@ -777,7 +771,7 @@ class StagePanels(QtCore.QObject):
             view.set_rotation(rotation)
             view.set_trim(self.sequence.fix_orientation_filter.get_trim(page.image_id))
             view.set_image(
-                _to_display(source.pixels),
+                bgr_to_rgb(source.pixels),
                 transformation=ImageTransformation.from_size(
                     width, height, transformation_dpi(source.dpi)
                 ),
@@ -798,7 +792,7 @@ class StagePanels(QtCore.QObject):
         else:
             through = FilterStage.DESKEW
         view.set_image(
-            _to_display(oriented),
+            bgr_to_rgb(oriented),
             transformation=build_transformation(
                 self.sequence, page, oriented_size, source.dpi, through
             ),
@@ -1034,7 +1028,7 @@ class StagePanels(QtCore.QObject):
         if extras is not self._fed_extras:
             self._fed_extras = extras
             self._fed_model = None
-            page = _to_display(extras.page)
+            page = bgr_to_rgb(extras.page)
             shown = None if view._fit_mode else _ViewState.of(view)
             view.set_tab_image(ImageViewTab.DEWARPING, page)
             view.set_tab_image(ImageViewTab.PICTURE_ZONES, page)

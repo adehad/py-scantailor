@@ -38,6 +38,7 @@ from scantailor.filters.output.params import DistortionModelSpec
 __all__ = [
     "FALLBACK_DPI",
     "PageRenderer",
+    "bgr_to_rgb",
     "render_page",
     "render_page_with_model",
     "render_thumbnail",
@@ -207,7 +208,7 @@ def render_page_with_model(
         on_extras(result.output_extras)
     if not pixels:
         return np.empty((0, 0), dtype=np.uint8), result.distortion_model
-    return _bgr_to_rgb(result.image), result.distortion_model
+    return bgr_to_rgb(result.image), result.distortion_model
 
 
 def _detect_on_shrunk_page(
@@ -262,10 +263,18 @@ def _detect_on_shrunk_page(
     return on_screen
 
 
-def _bgr_to_rgb(image: NDArray[np.uint8]) -> NDArray[np.uint8]:
-    """Return a colour image in display channel order; gray is returned as is."""
+def bgr_to_rgb(image: NDArray[np.uint8]) -> NDArray[np.uint8]:
+    """Return a colour image in display channel order; gray is returned as is.
+
+    Args:
+        image (NDArray[np.uint8]): ``(H, W)`` gray or ``(H, W, 3)`` BGR pixels;
+            only read.
+
+    Returns:
+        NDArray[np.uint8]: New RGB pixels, or ``image`` itself when it is gray.
+    """
     if image.ndim == 3 and image.shape[2] == 3:
-        return np.ascontiguousarray(image[:, :, ::-1])
+        return np.asarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), dtype=np.uint8)
     return image
 
 
@@ -422,7 +431,7 @@ def _picture_from_reduced(
     if rendered is None:
         return None
     view, full_size = rendered
-    return shrink_to_thumbnail(_bgr_to_rgb(view), max_size, full_size)
+    return shrink_to_thumbnail(bgr_to_rgb(view), max_size, full_size)
 
 
 def _render_from_full_source(
@@ -482,7 +491,7 @@ def _render_from_full_source(
     if picture is None:
         options = pipeline.PipelineOptions(end_stage=shown_stage, dpi=page.resolution())
         view = pipeline.process_page(page.pixels, page_id, sequence, options).image
-        picture = shrink_to_thumbnail(_bgr_to_rgb(view), max_size)
+        picture = shrink_to_thumbnail(bgr_to_rgb(view), max_size)
     return picture, geometry
 
 
