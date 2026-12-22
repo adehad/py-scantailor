@@ -240,6 +240,8 @@ def binarize_sauvola(
     Returns:
         NDArray[np.uint8]: New array, 0 for ink and 255 for background.
     """
+    if image.size == 0:
+        return image.copy()
     mean, deviation = _window_statistics(image, window_size)
     ink = np.empty(image.shape, dtype=np.uint8)
 
@@ -283,6 +285,8 @@ def binarize_wolf(
     Returns:
         NDArray[np.uint8]: New array, 0 for ink and 255 for background.
     """
+    if image.size == 0:
+        return image.copy()
     mean, deviation = _window_statistics(image, window_size)
     max_deviation = float(deviation.max())
     if max_deviation <= 0.0:
@@ -334,6 +338,8 @@ def binarize_edge_div(
     Returns:
         NDArray[np.uint8]: New array, 0 for ink and 255 for background.
     """
+    if image.size == 0:
+        return image.copy()
     normalised = _edge_normalised(image, window_size, kep, kbd)
     histogram = gray_histogram(normalised)
     threshold = int(np.clip(int(otsu_threshold(histogram) + delta), 0, _GRAY_LEVELS))
@@ -411,6 +417,8 @@ def binarize_bradley(
     Returns:
         NDArray[np.uint8]: New array, 0 for ink and 255 for background.
     """
+    if image.size == 0:
+        return image.copy()
     threshold = _window_mean(image, window_size)
     if k < 1.0:
         threshold *= 1.0 - k

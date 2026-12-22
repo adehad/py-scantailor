@@ -93,15 +93,28 @@ class TestBounds:
         with pytest.raises(ValueError, match="window_size"):
             method(_picture("noise"), 0)
 
-    def test_empty_image_gives_an_empty_image(self, method: Binarize) -> None:
-        empty = np.zeros((0, 5), dtype=np.uint8)
-
-        assert method(empty, 5).shape == (0, 5)
-
     def test_single_pixel_image_is_handled(self, method: Binarize) -> None:
         pixel = np.array([[120]], dtype=np.uint8)
 
         assert method(pixel, 25).shape == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        binarize_sauvola,
+        binarize_wolf,
+        binarize_bradley,
+        binarize_edge_div,
+        binarize_fox,
+        binarize_window,
+        binarize_grad,
+    ],
+)
+def test_empty_image_gives_an_empty_image(method: Binarize) -> None:
+    empty = np.zeros((0, 5), dtype=np.uint8)
+
+    assert method(empty, 5).shape == (0, 5)
 
 
 class TestMethodCharacter:
