@@ -6,6 +6,7 @@ with binarization, despeckling, dewarping, and other processing.
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 
 import cv2
 import numpy as np
@@ -872,10 +873,12 @@ def _generate_mixed_output(
     if dbg is not None:
         dbg.add(text_region, "bwMask with zones")
 
-    normalized_page = (
-        None if normalized_gray is None else _with_brightness(image, normalized_gray)
+    normalize = (
+        None
+        if normalized_gray is None
+        else partial(_with_brightness, image, normalized_gray)
     )
-    layer = build_mixed_layer(image, normalized_page, render, color_options)
+    layer = build_mixed_layer(image, normalize, render, color_options)
     ink: NDArray[np.bool_] | None = None
     source: NDArray[np.uint8] | None = None
     if render.need_binarization:
