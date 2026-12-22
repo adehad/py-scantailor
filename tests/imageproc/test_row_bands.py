@@ -12,6 +12,9 @@ from numpy.typing import NDArray
 from scantailor.filters.output.generator import _EDGE_SMOOTHING_PATTERNS
 from scantailor.imageproc import row_bands
 from scantailor.imageproc.binarize import (
+    binarize_edge_div,
+    binarize_fox,
+    binarize_grad,
     binarize_sauvola,
     binarize_window,
     binarize_wolf,
@@ -62,6 +65,9 @@ KERNELS: dict[str, tuple[Kernel, Callable[[int, int], NDArray[np.uint8]]]] = {
     "wolf 301": (lambda page: binarize_wolf(page, 301, 0.5, -3.0), _gray_page),
     "window 25": (lambda page: binarize_window(page, 25, 0.33), _gray_page),
     "window 2": (lambda page: binarize_window(page, 2, 0.2, 5.0), _gray_page),
+    "fox 25": (lambda page: binarize_fox(page, 25, 0.3), _gray_page),
+    "grad 25": (lambda page: binarize_grad(page, 25, 0.3), _gray_page),
+    "edge div 25": (lambda page: binarize_edge_div(page, 25), _gray_page),
     "hit miss 3x3": (
         lambda page: hit_miss_replace(page == 0, _EDGE_SMOOTHING_PATTERNS[0]).view(
             np.uint8

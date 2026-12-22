@@ -22,9 +22,11 @@ from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.pipeline import PipelineOptions, process_page
 from scantailor.core.settings import BlackOnWhiteDetection
 from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.filters.output.binarization import BinarizationMethod
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.output.despeckle import DespeckleLevel
 from scantailor.filters.output.dewarping_options import DewarpingMode
+from scantailor.filters.page_split.layout_type import LayoutType
 from scantailor.filters.select_content import content_finder
 
 _SLACK = 64 << 10
@@ -62,8 +64,9 @@ def _page_id(name: str = "budget.tif") -> PageId:
 def _stages(
     page: PageId,
     mode: ColorMode,
-    despeckle: DespeckleLevel,
+    despeckle: DespeckleLevel = DespeckleLevel.CAUTIOUS,
     dewarping: DewarpingMode = DewarpingMode.OFF,
+    method: BinarizationMethod = BinarizationMethod.OTSU,
 ) -> StageSequence:
     stages = StageSequence()
     output = stages.output_filter
@@ -76,35 +79,65 @@ def _stages(
                 "despeckle_level": despeckle,
                 "output_dpi": Dpi.uniform(300),
                 "dewarping": params.dewarping.model_copy(update={"mode": dewarping}),
+                "binarization": params.binarization.model_copy(
+                    update={"method": method}
+                ),
             }
         ),
     )
     return stages
 
 
+@pytest.fixture
+def warm_pipeline(one_opencv_thread: None) -> None:
+    """Render a small page first: a process's first render keeps a few megabytes."""
+    page = _page_id("warm.tif")
+    stages = _stages(page, ColorMode.MIXED)
+    process_page(_book_page(240, 180), page, stages, PipelineOptions(dpi=300.0))
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    ("mode", "despeckle", "dewarping"),
+    ("mode", "settings"),
     [
-        (ColorMode.BLACK_AND_WHITE, DespeckleLevel.CAUTIOUS, DewarpingMode.OFF),
-        (ColorMode.BLACK_AND_WHITE, DespeckleLevel.AGGRESSIVE, DewarpingMode.OFF),
-        (ColorMode.BLACK_AND_WHITE, DespeckleLevel.CAUTIOUS, DewarpingMode.AUTO),
-        (ColorMode.MIXED, DespeckleLevel.CAUTIOUS, DewarpingMode.OFF),
-        (ColorMode.MIXED, DespeckleLevel.AGGRESSIVE, DewarpingMode.OFF),
+        pytest.param(ColorMode.BLACK_AND_WHITE, {}, id="bw"),
+        pytest.param(
+            ColorMode.BLACK_AND_WHITE,
+            {"despeckle": DespeckleLevel.AGGRESSIVE},
+            id="bw-aggressive-despeckle",
+        ),
+        pytest.param(
+            ColorMode.BLACK_AND_WHITE,
+            {"dewarping": DewarpingMode.AUTO},
+            id="bw-dewarped",
+        ),
+        pytest.param(ColorMode.MIXED, {}, id="mixed"),
+        pytest.param(
+            ColorMode.MIXED,
+            {"despeckle": DespeckleLevel.AGGRESSIVE},
+            id="mixed-aggressive-despeckle",
+        ),
         # Colour output skips despeckling, so one level covers it.
-        (ColorMode.COLOR_GRAYSCALE, DespeckleLevel.CAUTIOUS, DewarpingMode.OFF),
+        pytest.param(ColorMode.COLOR_GRAYSCALE, {}, id="colour"),
+        # Window thresholds from a window mean and deviation, Fox from the
+        # mean alone; the other local methods take one of these two routes.
+        pytest.param(
+            ColorMode.BLACK_AND_WHITE,
+            {"method": BinarizationMethod.WINDOW},
+            id="bw-window",
+        ),
+        pytest.param(
+            ColorMode.BLACK_AND_WHITE, {"method": BinarizationMethod.FOX}, id="bw-fox"
+        ),
     ],
 )
 def test_a_page_through_every_stage_stays_within_its_modes_bytes_per_pixel(
-    one_opencv_thread: None,
-    mode: ColorMode,
-    despeckle: DespeckleLevel,
-    dewarping: DewarpingMode,
+    warm_pipeline: None, mode: ColorMode, settings: dict[str, object]
 ) -> None:
     height, width = 2400, 1800
     image = _book_page(height, width)
     page = _page_id()
-    stages = _stages(page, mode, despeckle, dewarping)
+    stages = _stages(page, mode, **settings)
 
     tracemalloc.start()
     try:
@@ -120,7 +153,7 @@ def test_a_page_through_every_stage_stays_within_its_modes_bytes_per_pixel(
 
 @pytest.mark.slow
 def test_a_page_upscaled_to_its_output_resolution_stays_within_its_price(
-    one_opencv_thread: None, tmp_path: Path
+    warm_pipeline: None, tmp_path: Path
 ) -> None:
     height, width = 1200, 900
     image = _book_page(height, width)
@@ -146,7 +179,14 @@ def test_a_page_upscaled_to_its_output_resolution_stays_within_its_price(
 def _select_content_peak(
     image: NDArray[np.uint8], dpi: float, monkeypatch: pytest.MonkeyPatch
 ) -> int:
-    """Bytes Select Content allocates at most beyond what it starts with."""
+    """Bytes Select Content allocates at most beyond what it starts with.
+
+    The page is left uncut, because Page Split may cut a scan differently at
+    each resolution and Select Content sees only the part that is kept.
+    """
+    page = _page_id()
+    stages = StageSequence()
+    stages.page_split_filter.set_layout_type(page, LayoutType.SINGLE_PAGE_UNCUT)
     peaks: dict[FilterStage, int] = {}
     process_stage = pipeline._process_stage
 
@@ -163,8 +203,8 @@ def _select_content_peak(
     try:
         process_page(
             image,
-            _page_id(),
-            StageSequence(),
+            page,
+            stages,
             PipelineOptions(
                 dpi=dpi, end_stage=FilterStage.SELECT_CONTENT, render_image=False
             ),
@@ -177,7 +217,7 @@ def _select_content_peak(
 @pytest.mark.slow
 @pytest.mark.parametrize("black_on_white", [True, False])
 def test_select_content_needs_no_more_memory_at_600_dpi_than_at_150_dpi(
-    one_opencv_thread: None, monkeypatch: pytest.MonkeyPatch, black_on_white: bool
+    warm_pipeline: None, monkeypatch: pytest.MonkeyPatch, black_on_white: bool
 ) -> None:
     """Select Content detects at 150 dpi, so a finer scan must not cost it more."""
     height, width = 4000, 2800

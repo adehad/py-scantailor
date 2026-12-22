@@ -17,15 +17,13 @@ mean is ``sum * (1 / area)`` like the C++ integral image code, so thresholds
 agree with it to the last bit.
 """
 
-from collections.abc import Callable
-
 import cv2
 import numpy as np
 from numpy.typing import NDArray
 
 from .background_color import otsu_threshold
 from .filters import gray_histogram
-from .row_bands import RowBand, map_row_bands
+from .row_bands import RowBand, map_row_strips
 
 _GRAY_LEVELS = 256
 # Divisor of the local deviation in Sauvola's formula.
@@ -37,10 +35,8 @@ _GRAD_ROUNDING = 0.5
 # Page-wide level of Grad when no pixel differs from its local mean.
 _GRAD_FLAT_PAGE_LEVEL = 127.5
 
-# Bytes of float64 temporaries per pixel of a band of window statistics: the
-# pixels, their squares, the two window sums, the reciprocal areas, the mean,
-# the variance and the threshold.
-_WINDOW_BYTES_PER_PIXEL = 64
+# Most float64 temporaries a strip of threshold maths holds per pixel.
+_STRIP_BYTES_PER_PIXEL = 64
 
 # Side of a square window, or (width, height) of a rectangular one.
 WindowSize = int | tuple[int, int]
@@ -244,17 +240,16 @@ def binarize_sauvola(
     Returns:
         NDArray[np.uint8]: New array, 0 for ink and 255 for background.
     """
+    mean, deviation = _window_statistics(image, window_size)
     ink = np.empty(image.shape, dtype=np.uint8)
 
-    def threshold(
-        rows: RowBand, mean: NDArray[np.float64], deviation: NDArray[np.float64]
-    ) -> None:
-        contrast = deviation / _SAUVOLA_RANGE + delta / _SAUVOLA_RANGE
-        ink[rows.rows] = _ink_below(
-            image[rows.rows], mean * (1.0 - k * (1.0 - contrast))
+    def threshold(strip: RowBand) -> None:
+        contrast = deviation[strip.rows] / _SAUVOLA_RANGE + delta / _SAUVOLA_RANGE
+        ink[strip.rows] = _ink_below(
+            image[strip.rows], mean[strip.rows] * (1.0 - k * (1.0 - contrast))
         )
 
-    _map_window_statistics(image, window_size, threshold)
+    map_row_strips(image.shape, _STRIP_BYTES_PER_PIXEL, threshold)
     return ink
 
 
@@ -288,38 +283,25 @@ def binarize_wolf(
     Returns:
         NDArray[np.uint8]: New array, 0 for ink and 255 for background.
     """
-    # C++ keeps the statistics in float32, so storing them that way loses
-    # nothing; only the page's largest deviation needs float64.
-    mean32 = np.empty(image.shape, dtype=np.float32)
-    deviation32 = np.empty(image.shape, dtype=np.float32)
-
-    def store(
-        rows: RowBand, mean: NDArray[np.float64], deviation: NDArray[np.float64]
-    ) -> float:
-        mean32[rows.rows] = mean
-        deviation32[rows.rows] = deviation
-        return float(deviation.max(initial=0.0))
-
-    max_deviation = max(_map_window_statistics(image, window_size, store))
+    mean, deviation = _window_statistics(image, window_size)
+    max_deviation = float(deviation.max())
     if max_deviation <= 0.0:
         max_deviation = 1.0
     darkest = float(image.min())
     ink = np.empty(image.shape, dtype=np.uint8)
 
-    def threshold(rows: RowBand) -> None:
-        base = mean32[rows.rows].astype(np.float64) - darkest
+    def threshold(strip: RowBand) -> None:
+        base = _in_single_precision(mean[strip.rows]) - darkest
         contrast = (
-            deviation32[rows.rows].astype(np.float64) / max_deviation
+            _in_single_precision(deviation[strip.rows]) / max_deviation
             + delta / _SAUVOLA_RANGE
         )
         level = base * (1.0 - k * (1.0 - contrast)) + darkest
-        ink[rows.rows] = _ink_within_bounds(
-            image[rows.rows], level, lower_bound, upper_bound
+        ink[strip.rows] = _ink_within_bounds(
+            image[strip.rows], level, lower_bound, upper_bound
         )
 
-    map_row_bands(
-        image.shape[0], 0, image.shape[1] * _WINDOW_BYTES_PER_PIXEL, threshold
-    )
+    map_row_strips(image.shape, _STRIP_BYTES_PER_PIXEL, threshold)
     return ink
 
 
@@ -352,39 +334,57 @@ def binarize_edge_div(
     Returns:
         NDArray[np.uint8]: New array, 0 for ink and 255 for background.
     """
-    img_float = image.astype(np.float64)
-
-    # Compute local mean using box filter
-    local_mean = _window_mean(image, window_size)
-
-    # Start with original values
-    result = img_float.copy()
-
-    if kep > 0.0:
-        # EdgePlus transformation
-        # edge = I / blur (shift = -0.5), mean value = 0.5
-        edge = (result + 1) / (local_mean + 1) - 0.5
-        # edgeplus = I * edge, mean value = 0.5 * mean(I)
-        edgeplus = img_float * edge
-        # Blend: k * edgeplus + (1 - k) * I
-        result = kep * edgeplus + (1.0 - kep) * img_float
-
-    if kbd > 0.0:
-        # BlurDiv transformation
-        # edgeinv = blur / I (shift = -0.5)
-        edgeinv = (local_mean + 1) / (result + 1) - 0.5
-        # edgenorm = edge * k + 1 * (1 - k)
-        edgenorm = kbd * edgeinv + (1.0 - kbd)
-        # Normalize: I / edgenorm
-        result = np.where(edgenorm > 0, img_float / edgenorm, img_float)
-
-    # Clip to valid range and convert back to uint8
-    # npd: ok the edge division needs float
-    result = np.clip(result, 0, 255).astype(np.uint8)
-
-    histogram = gray_histogram(result)
+    normalised = _edge_normalised(image, window_size, kep, kbd)
+    histogram = gray_histogram(normalised)
     threshold = int(np.clip(int(otsu_threshold(histogram) + delta), 0, _GRAY_LEVELS))
-    return np.where(result < threshold, np.uint8(0), np.uint8(255))
+    return _ink_below_level(normalised, threshold)
+
+
+def _edge_normalised(
+    image: NDArray[np.uint8], window_size: int, kep: float, kbd: float
+) -> NDArray[np.uint8]:
+    """Return ``image`` with its edges enhanced and its illumination evened out.
+
+    Args:
+        image (NDArray[np.uint8]): 2-D gray image. Not modified.
+        window_size (int): Side of the local window.
+        kep (float): Edge enhancement weight; see ``binarize_edge_div``.
+        kbd (float): Blur division weight; see ``binarize_edge_div``.
+
+    Returns:
+        NDArray[np.uint8]: New gray image of the same shape.
+    """
+    mean = _window_mean(image, window_size)
+    normalised = np.empty(image.shape, dtype=np.uint8)
+
+    def normalise(strip: RowBand) -> None:
+        img_float = image[strip.rows].astype(np.float64)
+        local_mean = mean[strip.rows]
+        result = img_float
+
+        if kep > 0.0:
+            # EdgePlus transformation
+            # edge = I / blur (shift = -0.5), mean value = 0.5
+            edge = (result + 1) / (local_mean + 1) - 0.5
+            # edgeplus = I * edge, mean value = 0.5 * mean(I)
+            edgeplus = img_float * edge
+            # Blend: k * edgeplus + (1 - k) * I
+            result = kep * edgeplus + (1.0 - kep) * img_float
+
+        if kbd > 0.0:
+            # BlurDiv transformation
+            # edgeinv = blur / I (shift = -0.5)
+            edgeinv = (local_mean + 1) / (result + 1) - 0.5
+            # edgenorm = edge * k + 1 * (1 - k)
+            edgenorm = kbd * edgeinv + (1.0 - kbd)
+            # Normalize: I / edgenorm
+            result = np.where(edgenorm > 0, img_float / edgenorm, img_float)
+
+        # npd: ok the edge division needs float
+        normalised[strip.rows] = np.clip(result, 0, 255).astype(np.uint8)
+
+    map_row_strips(image.shape, _STRIP_BYTES_PER_PIXEL, normalise)
+    return normalised
 
 
 def binarize_bradley(
@@ -411,9 +411,13 @@ def binarize_bradley(
     Returns:
         NDArray[np.uint8]: New array, 0 for ink and 255 for background.
     """
-    local_mean = _window_mean(image, window_size)
-    threshold = local_mean * (1.0 - k) if k < 1.0 else np.zeros_like(local_mean)
-    return _ink_below(image, threshold + delta)
+    threshold = _window_mean(image, window_size)
+    if k < 1.0:
+        threshold *= 1.0 - k
+    else:
+        threshold.fill(0.0)
+    threshold += delta
+    return _ink_below(image, threshold)
 
 
 def binarize_fox(
@@ -453,20 +457,32 @@ def binarize_fox(
     _require_window(window_size)
     if image.size == 0:
         return image.copy()
-    gray = image.astype(np.float64)
-    mean = _window_sum(gray, window_size) * _reciprocal_window_area(
-        image.shape, window_size
+    mean = _window_mean(image, window_size)
+    deviation = np.empty(image.shape, dtype=np.float64)
+
+    def measure(strip: RowBand) -> float:
+        difference = image[strip.rows] - mean[strip.rows]
+        deviation[strip.rows] = difference / (_GRAY_LEVELS - difference)
+        return float(deviation[strip.rows].max())
+
+    max_deviation = max(
+        *map_row_strips(image.shape, _STRIP_BYTES_PER_PIXEL, measure), 0.0
     )
-    difference = gray - mean
-    deviation = difference / (_GRAY_LEVELS - difference)
-    max_deviation = max(float(deviation.max()), 0.0)
     if max_deviation <= 0.0:
         max_deviation = 1.0
     darkest = float(image.min())
-    base = mean - darkest
-    contrast = deviation / max_deviation
-    threshold = base * (1.0 - k * 0.5 * (1.0 - (contrast + delta / _SAUVOLA_RANGE)))
-    return _ink_within_bounds(image, threshold + darkest, lower_bound, upper_bound)
+    ink = np.empty(image.shape, dtype=np.uint8)
+
+    def threshold(strip: RowBand) -> None:
+        base = mean[strip.rows] - darkest
+        contrast = deviation[strip.rows] / max_deviation
+        level = base * (1.0 - k * 0.5 * (1.0 - (contrast + delta / _SAUVOLA_RANGE)))
+        ink[strip.rows] = _ink_within_bounds(
+            image[strip.rows], level + darkest, lower_bound, upper_bound
+        )
+
+    map_row_strips(image.shape, _STRIP_BYTES_PER_PIXEL, threshold)
+    return ink
 
 
 def binarize_window(
@@ -507,18 +523,7 @@ def binarize_window(
     _require_window(window_size)
     if image.size == 0:
         return image.copy()
-    mean = np.empty(image.shape, dtype=np.float64)
-    deviation = np.empty(image.shape, dtype=np.float64)
-
-    def store(
-        rows: RowBand,
-        band_mean: NDArray[np.float64],
-        band_deviation: NDArray[np.float64],
-    ) -> None:
-        mean[rows.rows] = band_mean
-        deviation[rows.rows] = band_deviation
-
-    _map_window_statistics(image, window_size, store)
+    mean, deviation = _window_statistics(image, window_size)
     # Summed exactly: a 32-bit sum wraps on pages beyond about 16 megapixels.
     mean_full = float(int(image.sum(dtype=np.uint64)) // image.size)
     deviation_min = float(deviation.min())
@@ -526,24 +531,22 @@ def binarize_window(
 
     ink = np.empty(image.shape, dtype=np.uint8)
 
-    def threshold(rows: RowBand) -> None:
-        band_mean = mean[rows.rows]
-        band_deviation = deviation[rows.rows]
-        md = (band_mean + 1.0 - delta) / (mean_full + band_deviation + 1.0)
-        kdm = (mean_full + mean_full + 1.0) / (band_deviation + 1.0)
+    def threshold(strip: RowBand) -> None:
+        strip_mean = mean[strip.rows]
+        strip_deviation = deviation[strip.rows]
+        md = (strip_mean + 1.0 - delta) / (mean_full + strip_deviation + 1.0)
+        kdm = (mean_full + mean_full + 1.0) / (strip_deviation + 1.0)
         if deviation_range > 0.0:
-            kds = (band_deviation - deviation_min) / deviation_range
+            kds = (strip_deviation - deviation_min) / deviation_range
         else:
-            kds = np.ones_like(band_deviation)
+            kds = np.ones_like(strip_deviation)
         kd = 1.0 + kdm * kds
-        level = band_mean * (1.0 - k * _WINDOW_COEF_SCALE * md / kd)
-        ink[rows.rows] = _ink_within_bounds(
-            image[rows.rows], level, lower_bound, upper_bound
+        level = strip_mean * (1.0 - k * _WINDOW_COEF_SCALE * md / kd)
+        ink[strip.rows] = _ink_within_bounds(
+            image[strip.rows], level, lower_bound, upper_bound
         )
 
-    map_row_bands(
-        image.shape[0], 0, image.shape[1] * _WINDOW_BYTES_PER_PIXEL, threshold
-    )
+    map_row_strips(image.shape, _STRIP_BYTES_PER_PIXEL, threshold)
     return ink
 
 
@@ -585,20 +588,54 @@ def binarize_grad(
     _require_window(window_size)
     if image.size == 0:
         return image.copy()
-    mean = _window_mean(image, window_size) + _GRAD_ROUNDING + delta
-    # The cast to an integer level truncates toward zero.
-    local_mean = np.floor(np.clip(mean, 0.0, 255.0)).astype(np.uint8)
+    local_mean, page_level = _grad_levels(image, window_size, delta)
+    ink = np.empty(image.shape, dtype=np.uint8)
 
-    gradient = np.abs(local_mean.astype(np.int64) - image)
-    gradient_total = int(gradient.sum())
-    if gradient_total > 0:
-        weighted_total = int((gradient * image.astype(np.int64)).sum())
-        page_level = weighted_total / gradient_total
-    else:
-        page_level = _GRAD_FLAT_PAGE_LEVEL
+    def threshold(strip: RowBand) -> None:
+        level = page_level * (1.0 - k) + local_mean[strip.rows] * k
+        ink[strip.rows] = _ink_within_bounds(
+            image[strip.rows], level, lower_bound, upper_bound
+        )
 
-    threshold = page_level * (1.0 - k) + local_mean * k
-    return _ink_within_bounds(image, threshold, lower_bound, upper_bound)
+    map_row_strips(image.shape, _STRIP_BYTES_PER_PIXEL, threshold)
+    return ink
+
+
+def _grad_levels(
+    image: NDArray[np.uint8], window_size: int, delta: float
+) -> tuple[NDArray[np.uint8], float]:
+    """Local mean as a gray level, and the page level its gradient weights give.
+
+    Args:
+        image (NDArray[np.uint8]): 2-D gray image. Not modified.
+        window_size (int): Side of the local window.
+        delta (float): Shift of the local mean.
+
+    Returns:
+        tuple[NDArray[np.uint8], float]: The shifted local mean of every pixel,
+            and ``sum(pixel * g) / sum(g)`` with ``g = |pixel - local mean|``,
+            or ``_GRAD_FLAT_PAGE_LEVEL`` when ``g`` is zero everywhere.
+    """
+    mean = _window_mean(image, window_size)
+    local_mean = np.empty(image.shape, dtype=np.uint8)
+
+    def weigh(strip: RowBand) -> tuple[int, int]:
+        shifted = mean[strip.rows] + _GRAD_ROUNDING + delta
+        # The cast to an integer level truncates toward zero.
+        # npd: ok a strip of the mean, already float64
+        local_mean[strip.rows] = np.floor(np.clip(shifted, 0.0, 255.0)).astype(np.uint8)
+        pixels = image[strip.rows].astype(np.int64)
+        gradient = np.abs(local_mean[strip.rows] - pixels)
+        return (
+            int(gradient.sum(dtype=np.int64)),
+            int((gradient * pixels).sum(dtype=np.int64)),
+        )
+
+    totals = map_row_strips(image.shape, _STRIP_BYTES_PER_PIXEL, weigh)
+    gradient_total = sum(gradient for gradient, _ in totals)
+    if gradient_total == 0:
+        return local_mean, _GRAD_FLAT_PAGE_LEVEL
+    return local_mean, sum(weighted for _, weighted in totals) / gradient_total
 
 
 def _require_window(window_size: int) -> None:
@@ -614,8 +651,9 @@ def _ink_within_bounds(
     upper_bound: int,
 ) -> NDArray[np.uint8]:
     """Ink below ``lower_bound``, or at most ``upper_bound`` and below ``threshold``."""
-    ink = (image < lower_bound) | ((image <= upper_bound) & (image < threshold))
-    return np.where(ink, np.uint8(0), np.uint8(255))
+    return _black_where(
+        (image < lower_bound) | ((image <= upper_bound) & (image < threshold))
+    )
 
 
 def _ink_below(
@@ -623,61 +661,87 @@ def _ink_below(
     threshold: NDArray[np.floating],
 ) -> NDArray[np.uint8]:
     """Return 0 where ``image`` is strictly below ``threshold`` and 255 elsewhere."""
-    return np.where(image < threshold, np.uint8(0), np.uint8(255))
+    return _black_where(image < threshold)
 
 
-def _map_window_statistics[T](
-    image: NDArray[np.uint8],
-    window_size: WindowSize,
-    kernel: Callable[[RowBand, NDArray[np.float64], NDArray[np.float64]], T],
-) -> list[T]:
-    """Hand each band's window mean and deviation to ``kernel``.
+def _black_where(ink: NDArray[np.bool_]) -> NDArray[np.uint8]:
+    """Return 0 where ``ink`` is set and 255 elsewhere."""
+    # A set flag is the byte 1, and 0 - 1 wraps to 255 in uint8.
+    return ink.view(np.uint8) - np.uint8(1)
 
-    The window is clipped at the image border. Sums of whole numbers are exact
-    in any order, so a band that reads a window's height of rows beyond its own
-    gets the values of the whole image.
+
+def _in_single_precision(values: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Round to the nearest float32, as C++ stores Wolf's statistics."""
+    return values.astype(np.float32).astype(np.float64)
+
+
+def _window_statistics(
+    image: NDArray[np.uint8], window_size: WindowSize
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Mean and standard deviation over a window clipped at the image border.
 
     Args:
-        image (NDArray[np.uint8]): 2-D gray image.
+        image (NDArray[np.uint8]): 2-D gray image. Not modified.
         window_size (int | tuple[int, int]): Window side, or ``(width,
             height)``, in pixels.
-        kernel (Callable): Takes the band and its float64 mean and standard
-            deviation, both of the band's rows by the image's columns.
 
     Returns:
-        list[T]: The kernel's results in band order.
+        tuple[NDArray[np.float64], NDArray[np.float64]]: New arrays of the
+            image's shape, the mean and the deviation.
     """
-    rows, columns = image.shape
-    window_width, window_height = _window_shape(window_size)
-    row_extent = _window_extent(rows, window_height)
-    column_extent = _window_extent(columns, window_width)
+    gray = image.astype(np.float32)
+    mean = _window_sum(gray, window_size)
+    deviation = _window_sum(gray, window_size, squared=True)
+    del gray
+    row_extent, column_extent = _window_extents(image.shape, window_size)
 
-    def band(band_rows: RowBand) -> T:
-        gray = image[band_rows.padded].astype(np.float64)
-        inside = band_rows.inside
-        reciprocal = 1.0 / np.multiply.outer(row_extent[band_rows.rows], column_extent)
-        mean = _window_sum(gray, window_size)[inside] * reciprocal
-        squares = _window_sum(gray * gray, window_size)[inside]
-        variance = squares * reciprocal - mean * mean
-        return kernel(band_rows, mean, np.sqrt(np.abs(variance)))
+    def from_sums(strip: RowBand) -> None:
+        reciprocal = 1.0 / np.multiply.outer(row_extent[strip.rows], column_extent)
+        strip_mean = mean[strip.rows]
+        strip_mean *= reciprocal
+        variance = deviation[strip.rows]
+        variance *= reciprocal
+        variance -= strip_mean * strip_mean
+        np.sqrt(np.abs(variance, out=variance), out=variance)
 
-    return map_row_bands(rows, window_height, columns * _WINDOW_BYTES_PER_PIXEL, band)
-
-
-def _window_mean(image: NDArray[np.uint8], window_size: int) -> NDArray[np.float64]:
-    """Mean over a window clipped at the image border."""
-    gray = image.astype(np.float64)
-    return _window_sum(gray, window_size) * _reciprocal_window_area(
-        image.shape, window_size
-    )
+    map_row_strips(image.shape, _STRIP_BYTES_PER_PIXEL, from_sums)
+    return mean, deviation
 
 
-def _reciprocal_window_area(
-    shape: tuple[int, ...], window_size: int
+def _window_mean(
+    image: NDArray[np.uint8], window_size: WindowSize
 ) -> NDArray[np.float64]:
-    """One over the number of image pixels in the window around each pixel."""
-    return 1.0 / np.multiply.outer(
-        _window_extent(shape[0], window_size), _window_extent(shape[1], window_size)
+    """Mean over a window clipped at the image border; a new array."""
+    mean = _window_sum(image.astype(np.float32), window_size)
+    row_extent, column_extent = _window_extents(image.shape, window_size)
+
+    def from_sums(strip: RowBand) -> None:
+        mean[strip.rows] *= 1.0 / np.multiply.outer(
+            row_extent[strip.rows], column_extent
+        )
+
+    map_row_strips(image.shape, _STRIP_BYTES_PER_PIXEL, from_sums)
+    return mean
+
+
+def _window_extents(
+    shape: tuple[int, ...], window_size: WindowSize
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Rows and columns of the image that the window around each one covers.
+
+    Args:
+        shape (tuple[int, ...]): Image shape; rows first, then columns.
+        window_size (int | tuple[int, int]): Window side, or ``(width,
+            height)``, in pixels.
+
+    Returns:
+        tuple[NDArray[np.float64], NDArray[np.float64]]: Per row and per
+            column; their outer product is the window's pixel count.
+    """
+    window_width, window_height = _window_shape(window_size)
+    return (
+        _window_extent(shape[0], window_height),
+        _window_extent(shape[1], window_width),
     )
 
 
@@ -699,14 +763,20 @@ def _window_shape(window_size: WindowSize) -> tuple[int, int]:
 
 
 def _window_sum(
-    values: NDArray[np.float64], window_size: WindowSize
+    values: NDArray[np.float32], window_size: WindowSize, *, squared: bool = False
 ) -> NDArray[np.float64]:
-    """Sum over a window around each pixel, zero outside the image.
+    """Sum of the values, or of their squares, over a window around each pixel.
 
-    An even window reaches one pixel further before the centre than after,
-    as ``cv2.boxFilter``'s default anchor sits at ``size // 2``.
+    Pixels outside the image count as zero. An even window reaches one pixel
+    further before the centre than after, as OpenCV's default anchor sits at
+    ``size // 2``.
+
+    The values are float32 because OpenCV sums those in float64, where sums of
+    whole numbers are exact in any order. It sums a whole-number image in 32
+    bits, which the squares of a window overflow from 182 pixels square.
     """
-    summed = cv2.boxFilter(
+    box_filter = cv2.sqrBoxFilter if squared else cv2.boxFilter
+    summed = box_filter(
         values,
         cv2.CV_64F,
         _window_shape(window_size),
