@@ -195,28 +195,31 @@ def _extend_into_ink(
         ink (NDArray[np.bool_]): Where labels may spread.
 
     Returns:
-        NDArray[np.int32]: New label array.
+        NDArray[np.int32]: New labels; a view of a larger array when any spread.
     """
     sources = labels != 0
     open_ink = ink & ~sources
     if not sources.any() or not open_ink.any():
         return labels.copy()
 
+    # Sources with no open neighbour cannot take anything, so they are left out.
+    next_to_open = cv2.dilate(open_ink.view(np.uint8), np.ones((3, 3), np.uint8))
+    queue = np.flatnonzero(np.pad(sources & next_to_open.view(np.bool_), 1))
+    del sources, next_to_open
     # A frame of closed pixels keeps every neighbour index inside the arrays.
     height, width = labels.shape[0] + 2, labels.shape[1] + 2
+    reach = np.where(np.pad(open_ink, 1), np.int32(_UNREACHED), np.int32(0)).ravel()
+    del open_ink
     spread = _Spread(
         label=np.pad(labels, 1).ravel(),
-        reach=np.where(np.pad(open_ink, 1), np.int32(_UNREACHED), np.int32(0)).ravel(),
+        reach=reach,
         vector_x=np.zeros(height * width, dtype=np.int32),
         vector_y=np.zeros(height * width, dtype=np.int32),
         offsets=_NEIGHBOUR_DY.astype(np.int64) * width + _NEIGHBOUR_DX,
     )
-    # Sources with no open neighbour cannot take anything, so they are left out.
-    next_to_open = cv2.dilate(open_ink.view(np.uint8), np.ones((3, 3), np.uint8))
-    queue = np.flatnonzero(np.pad(sources & next_to_open.view(np.bool_), 1))
     while queue.size:
         queue = _spread_generation(queue, spread)
-    return spread.label.reshape(height, width)[1:-1, 1:-1].copy()
+    return spread.label.reshape(height, width)[1:-1, 1:-1]
 
 
 @dataclass(frozen=True)
