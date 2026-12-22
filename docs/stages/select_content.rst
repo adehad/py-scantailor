@@ -42,7 +42,10 @@ down to the image.
        A page with no content, such as a blank page or one with only the edge of the
        book, gets no content box: Margins centres it, and with **Fill margins** on
        Output leaves it white. A page that holds only its page number keeps the
-       number as its content.
+       number as its content. A solid mark at least 2.5 mm long that stays 8.5 mm
+       clear of the page edges and shadows stays in the box however far it is from
+       the text. That keeps a page number under a short page, and any other mark
+       of that size.
    * - **Manual**
      - Uses the box you drew by hand.
 
