@@ -32,9 +32,13 @@ _GRAY_FROM_BGRA = (
 # Bytes of float temporaries per pixel of a band: the float64 pixels, their two
 # box sums, the mean, variance, gain and filtered values, and the masks.
 _WIENER_BYTES_PER_PIXEL = 72
-# The float32 input and output of each axis pass and the float64 copy and
-# result that the separable filter works in.
-_SAVGOL_BYTES_PER_PIXEL = 48
+# Bytes per pixel of a band: the float32 sums, their two roundings and the mask
+# of the pixels where these differ.
+_SAVGOL_BYTES_PER_PIXEL = 7
+# Bands that fit a core's cache.
+_SAVGOL_BAND_BYTES = 1 << 20
+# Windows gathered at once, each as float64.
+_SAVGOL_WINDOWS_PER_CHUNK = 2048
 
 
 def gaussian_blur(
@@ -404,21 +408,131 @@ def savgol_filter_2d(
     if width > image.shape[1] or height > image.shape[0]:
         return image.copy()
 
+    top, left = height // 2, width // 2
+    bottom, right = height - top - 1, width - left - 1
+    rows, columns = image.shape
+
+    def smooth(block: NDArray[np.uint8]) -> NDArray[np.uint8]:
+        along_x = _savgol_axis(block.astype(np.float32), width, hor_degree, axis=1)
+        return _round_to_gray(_savgol_axis(along_x, height, vert_degree, axis=0))
+
     result = np.empty_like(image)
-
-    def band(rows: RowBand) -> None:
-        # Rows within half a window of the padded block's ends are evaluated
-        # off centre; a halo of a whole window keeps them out of the band.
-        smooth = _savgol_axis(
-            image[rows.padded].astype(np.float32), width, hor_degree, axis=1
-        )
-        smooth = _savgol_axis(smooth, height, vert_degree, axis=0)[rows.inside]
-        result[rows.rows] = np.clip(np.floor(smooth + 0.5), 0, 255).astype(np.uint8)
-
-    map_row_bands(
-        image.shape[0], height, image.shape[1] * _SAVGOL_BYTES_PER_PIXEL, band
+    _smooth_full_windows(
+        image,
+        _savgol_taps(width, hor_degree),
+        _savgol_taps(height, vert_degree),
+        result[top : rows - bottom, left : columns - right],
     )
+    result[:top] = smooth(image[:height])[:top]
+    result[rows - bottom :] = smooth(image[rows - height :])[top + 1 :]
+    result[:, :left] = smooth(image[:, :width])[:, :left]
+    result[:, columns - right :] = smooth(image[:, columns - width :])[:, left + 1 :]
     return result
+
+
+def _savgol_taps(window: int, degree: int) -> NDArray[np.float32]:
+    """Weights that evaluate the fitted polynomial at the window's centre."""
+    return _savgol_hat_matrix(window, degree)[window // 2].astype(np.float32)
+
+
+def _round_to_gray(values: NDArray[np.float32]) -> NDArray[np.uint8]:
+    """Round to the nearest gray level, halves up, and clip to 0..255."""
+    return np.clip(np.floor(values + 0.5), 0, 255).astype(np.uint8)
+
+
+def _smooth_full_windows(
+    image: NDArray[np.uint8],
+    hor_taps: NDArray[np.float32],
+    vert_taps: NDArray[np.float32],
+    result: NDArray[np.uint8],
+) -> None:
+    """Correlate every window that lies inside the image with the taps.
+
+    The rounded value is that of ``_correlate_windows``. A float32 filter finds
+    it for all pixels but those whose sum lies too close to a half to tell.
+
+    Args:
+        image (NDArray[np.uint8]): 2-D gray image, at least one window large.
+        hor_taps (NDArray[np.float32]): Weights along x.
+        vert_taps (NDArray[np.float32]): Weights along y.
+        result (NDArray[np.uint8]): Receives one gray level per window position.
+    """
+    height, width = vert_taps.size, hor_taps.size
+    top, left = height // 2, width // 2
+    windows = np.lib.stride_tricks.sliding_window_view(image, (height, width))
+    error = np.full(4, _float32_filter_error(hor_taps, vert_taps))
+
+    def band(positions: RowBand) -> None:
+        block = image[positions.first : positions.stop + height - 1]
+        # For an 8-bit output OpenCV may pick fixed-point sums, which the error
+        # bound does not describe.
+        sums = cv2.sepFilter2D(block, cv2.CV_32F, hor_taps, vert_taps)
+        sums = sums[
+            top : top + positions.stop - positions.first,
+            left : left + result.shape[1],
+        ]
+        gray = cv2.subtract(sums, error, dtype=cv2.CV_8U)
+        doubtful = np.flatnonzero(gray != cv2.add(sums, error, dtype=cv2.CV_8U))
+        for start in range(0, doubtful.size, _SAVGOL_WINDOWS_PER_CHUNK):
+            y, x = np.divmod(
+                doubtful[start : start + _SAVGOL_WINDOWS_PER_CHUNK], result.shape[1]
+            )
+            gray[y, x] = _round_to_gray(
+                _correlate_windows(windows[positions.first + y, x], hor_taps, vert_taps)
+            )
+        result[positions.rows] = gray
+
+    # A band is of window positions, so the rows it reads extend past its end only.
+    map_row_bands(
+        result.shape[0],
+        height - 1,
+        image.shape[1] * _SAVGOL_BYTES_PER_PIXEL,
+        band,
+        band_bytes=_SAVGOL_BAND_BYTES,
+    )
+
+
+def _correlate_windows(
+    windows: NDArray[np.uint8],
+    hor_taps: NDArray[np.float32],
+    vert_taps: NDArray[np.float32],
+) -> NDArray[np.float32]:
+    """Correlate (N, height, width) windows, rounding as ``_correlate_along`` does."""
+    along_x = windows.astype(np.float64) @ hor_taps.astype(np.float64)
+    along_y = along_x.astype(np.float32).astype(np.float64) @ vert_taps.astype(
+        np.float64
+    )
+    return along_y.astype(np.float32)
+
+
+def _float32_filter_error(
+    hor_taps: NDArray[np.float32], vert_taps: NDArray[np.float32]
+) -> float:
+    """Bound the gap between a float32 separable filter and ``_correlate_windows``.
+
+    Each float32 operation is off by at most 2**-24 of its result, and no
+    partial sum exceeds ``255 * sum(|hor_taps|) * sum(|vert_taps|)``. The longest
+    chain of rounded operations behind a pixel has ``width`` along x and
+    ``height + 1`` along y, whatever the order of the sum; one more adds or
+    subtracts the bound, and ``_correlate_windows`` and ``_round_to_gray``
+    round three times. Fused multiply-adds, on the CPUs that have them, only
+    leave roundings out.
+
+    The machine epsilon is 2**-23, twice the error of one operation. The bound
+    must stay above the real gap: OpenCV rounds halves to even where
+    ``_round_to_gray`` rounds them up, so an exact half has to come out as
+    doubtful. The factor also covers the products of errors.
+
+    Args:
+        hor_taps (NDArray[np.float32]): Weights along x.
+        vert_taps (NDArray[np.float32]): Weights along y.
+
+    Returns:
+        float: The bound in gray levels.
+    """
+    largest = 255.0 * float(np.abs(hor_taps).sum()) * float(np.abs(vert_taps).sum())
+    roundings = hor_taps.size + vert_taps.size + 5
+    return roundings * float(np.finfo(np.float32).eps) * largest
 
 
 def stretch_gray_range(
