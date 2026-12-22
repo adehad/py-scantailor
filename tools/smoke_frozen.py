@@ -1,9 +1,10 @@
-"""End-to-end smoke test of a frozen scantailor-cli.
+"""End-to-end smoke test of a frozen scantailor-cli and ScanTailor window.
 
 Renders a few sample pages, then drives the frozen executable through
 ``create``, ``run`` and ``export pdf`` and checks each JSON result, the page
-count of the PDF and the log file ``run --log-file`` wrote. Exits non-zero with
-a message on the first failure.
+count of the PDF and the log file ``run --log-file`` wrote. Creates a project
+from that PDF as well, and opens one in the window when its executable is in the
+same folder. Exits non-zero with a message on the first failure.
 
 Usage:
     python tools/smoke_frozen.py dist/ScanTailor/scantailor-cli
@@ -11,9 +12,11 @@ Usage:
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Final
 
@@ -22,10 +25,11 @@ from PIL import Image
 from sample_book import SAMPLE_DPI, render_sample_page
 
 # Single pages only, so page split leaves the count unchanged.
-SMOKE_PAGES: Final = ("01_single_page", "05_skewed", "08_pictures")
+SMOKE_PAGES: Final = ("01_single_page.png", "05_skewed.tif", "08_pictures.jpg")
 FROZEN_BANNER: Final = "frozen (PyInstaller)"
 SESSION_ENDED: Final = "| session ended"
 _COMMAND_TIMEOUT_SECONDS: Final = 600
+_WINDOW_TIMEOUT_SECONDS: Final = 120
 
 
 class SmokeFailure(Exception):
@@ -51,7 +55,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def write_pages(directory: Path) -> list[Path]:
-    """Render the smoke pages as PNG files.
+    """Render the smoke pages, each in the format of its suffix.
 
     Args:
         directory (Path): Folder to write the images into; created when missing.
@@ -62,8 +66,8 @@ def write_pages(directory: Path) -> list[Path]:
     directory.mkdir(parents=True, exist_ok=True)
     paths = []
     for name in SMOKE_PAGES:
-        path = directory / f"{name}.png"
-        Image.fromarray(render_sample_page(name).image).save(
+        path = directory / name
+        Image.fromarray(render_sample_page(path.stem).image).save(
             path, dpi=(SAMPLE_DPI, SAMPLE_DPI)
         )
         paths.append(path)
@@ -144,8 +148,64 @@ def check_log_file(path: Path) -> None:
     )
 
 
+def wait_until_opened(window: subprocess.Popen[bytes], logs: Path) -> str:
+    """Wait until the window logs that its project is open.
+
+    Args:
+        window (subprocess.Popen[bytes]): The running window.
+        logs (Path): The folder the window writes its log into.
+
+    Returns:
+        str: The log so far.
+
+    Raises:
+        SmokeFailure: The window exited, could not open the project or took too
+            long.
+    """
+    deadline = time.monotonic() + _WINDOW_TIMEOUT_SECONDS
+    while True:
+        exited = window.poll() is not None
+        # The window may be half way through writing a character.
+        log = "".join(
+            path.read_text("utf-8", errors="replace") for path in logs.glob("gui-*.log")
+        )
+        expect("Cannot open project" not in log, f"the project did not open:\n{log}")
+        expect(not exited, f"the window exited early:\n{log}")
+        if "Opened project" in log:
+            return log
+        expect(time.monotonic() < deadline, f"the window took too long:\n{log}")
+        time.sleep(0.2)
+
+
+def check_window(gui: Path, project: Path) -> None:
+    """Open a project in the frozen window, in German, and close it again.
+
+    Args:
+        gui (Path): The frozen window executable. A portable ``config`` folder
+            is put beside it for the settings and the log, and removed.
+        project (Path): The project to open.
+
+    Raises:
+        SmokeFailure: The window did not open the project, or did not load a
+            German catalogue.
+    """
+    config = gui.parent / "config"
+    config.mkdir()
+    try:
+        (config / "settings.json").write_text('{"language": "de"}', encoding="utf-8")
+        with subprocess.Popen([gui, project]) as window:
+            try:
+                log = wait_until_opened(window, config / "logs")
+            finally:
+                window.kill()
+    finally:
+        shutil.rmtree(config)
+    for catalogue in ("qtbase_de.qm", "scantailor_de.qm"):
+        expect(catalogue in log, f"the window did not load {catalogue}:\n{log}")
+
+
 def smoke(cli: Path, workers: int, work_dir: Path) -> None:
-    """Drive the frozen CLI through create, run and export pdf.
+    """Drive the frozen CLI, and the window beside it, through a small project.
 
     Args:
         cli (Path): The frozen executable.
@@ -186,6 +246,17 @@ def smoke(cli: Path, workers: int, work_dir: Path) -> None:
     with pikepdf.open(pdf) as document:
         pdf_pages = len(document.pages)
     expect(pdf_pages == len(pages), f"{pdf} has {pdf_pages} pages, not {len(pages)}")
+
+    imported = run_cli(cli, "create", pdf, work_dir / "imported.json")
+    expect(
+        imported["pages"] == len(pages),
+        f"create read {imported['pages']} pages from {pdf}, expected {len(pages)}",
+    )
+
+    # An AppImage started through its symlink has no window executable beside it.
+    gui = cli.with_name(f"ScanTailor{cli.suffix}")
+    if gui.is_file():
+        check_window(gui, project)
 
 
 def main(argv: list[str] | None = None) -> int:

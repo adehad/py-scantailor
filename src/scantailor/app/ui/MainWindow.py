@@ -2478,6 +2478,7 @@ class MainWindowManager:
             modified=dpi_fixed or not relinker.is_empty(),
         )
         self._remember_project(path)
+        _LOG.info(f"Opened project: {path}")
         return True
 
     def _fix_dpi_of_opened_project(self, project: Project) -> bool | None:

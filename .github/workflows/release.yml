@@ -16,7 +16,6 @@ permissions:
 env:
   PYTHONUNBUFFERED: "1"
   FORCE_COLOR: "1"
-  QT_QPA_PLATFORM: "offscreen"
 
 jobs:
   windows:
@@ -72,6 +71,8 @@ jobs:
     # The oldest runner image, so the bundled libraries ask for the oldest glibc.
     runs-on: ubuntu-22.04
     timeout-minutes: 90
+    env:
+      QT_QPA_PLATFORM: "offscreen"
     steps:
       - uses: actions/checkout@v5
         with:
@@ -91,7 +92,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libdbus-1-3 libfontconfig1 \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
-            libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+            libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+            xauth xvfb
 
       - name: Install dependencies
         run: pdm install --frozen-lockfile -G installer
@@ -103,7 +105,9 @@ jobs:
         run: pdm run exe
 
       - name: Smoke test a frozen batch run
-        run: pdm run python tools/smoke_frozen.py dist/ScanTailor/scantailor-cli
+        env:
+          QT_QPA_PLATFORM: "xcb"
+        run: xvfb-run -a pdm run python tools/smoke_frozen.py dist/ScanTailor/scantailor-cli
 
       - name: Archive
         id: archive
