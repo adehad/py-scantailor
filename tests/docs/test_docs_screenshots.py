@@ -379,7 +379,12 @@ def test_manual_screenshots_capture_every_named_shot(
     manager.current_page = page_named(manager, SPECKS)
     visit_stage(6)
     output_view().set_current_tab(ImageViewTab.DESPECKLING)
-    pump(3.0)
+    pump_until(
+        lambda: QtCore.QThreadPool.globalInstance().activeThreadCount() == 0,
+        _RENDER_TIMEOUT_S,
+        "the despeckling preview",
+    )
+    pump(0.5)
     save(manager.ui, "stage6_tab_despeckling")
     despeckle = options_child(QtWidgets.QSlider, "despeckleSlider")
     previous_level = despeckle.value()

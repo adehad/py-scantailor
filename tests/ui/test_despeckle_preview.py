@@ -8,6 +8,7 @@ from pytestqt.qtbot import QtBot
 from scantailor.app.ui.image_views.despeckle_preview import (
     SPECKLE_RGB,
     DespecklePreviewer,
+    DespeckleSource,
     despeckle_preview,
 )
 from scantailor.filters.output.despeckle import DespeckleLevel, DespeckleStrength
@@ -101,7 +102,7 @@ class TestPreviewer:
         previewer = DespecklePreviewer()
 
         with qtbot.waitSignal(previewer.preview_ready, timeout=10000) as signal:
-            previewer.request(_page(), DPI, DespeckleLevel.AGGRESSIVE)
+            previewer.request(DespeckleSource(_page(), DPI, DespeckleLevel.AGGRESSIVE))
 
         (preview,) = signal.args
         assert np.all(preview[SPECK] == SPECKLE_RGB)
@@ -111,8 +112,8 @@ class TestPreviewer:
         delivered: list[np.ndarray] = []
         previewer.preview_ready.connect(delivered.append)
 
-        previewer.request(_page(), DPI, DespeckleLevel.OFF)
-        previewer.request(_page(), DPI, DespeckleLevel.AGGRESSIVE)
+        previewer.request(DespeckleSource(_page(), DPI, DespeckleLevel.OFF))
+        previewer.request(DespeckleSource(_page(), DPI, DespeckleLevel.AGGRESSIVE))
         QThreadPool.globalInstance().waitForDone(10000)
         qtbot.waitUntil(lambda: bool(delivered), timeout=5000)
         flush_events()
@@ -127,6 +128,6 @@ class TestPreviewer:
         previewer = DespecklePreviewer()
 
         with qtbot.waitSignal(previewer.preview_ready, timeout=10000) as signal:
-            previewer.request(_page(), DPI, level)
+            previewer.request(DespeckleSource(_page(), DPI, level))
 
         assert signal.args[0].shape == (300, 300, 3)

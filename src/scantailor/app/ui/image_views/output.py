@@ -11,7 +11,7 @@ tabs, as in upstream, each tab has one job.
 import contextlib
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum, auto
 from itertools import pairwise
 from typing import cast
@@ -48,7 +48,10 @@ from scantailor.app.ui.image_views.base import (
     ImageViewBase,
     numpy_to_qimage,
 )
-from scantailor.app.ui.image_views.despeckle_preview import DespecklePreviewer
+from scantailor.app.ui.image_views.despeckle_preview import (
+    DespecklePreviewer,
+    DespeckleSource,
+)
 from scantailor.app.ui.image_views.dewarp_editor import DewarpEditor
 from scantailor.app.ui.image_views.page_grid import paint_page_grid
 from scantailor.app.ui.image_views.picture_mask_overlay import (
@@ -419,9 +422,9 @@ class OutputImageView(ImageViewBase):
         self._pickup_zone = -1
         self._despeckle = DespecklePreviewer(self)
         self._despeckle.preview_ready.connect(self._show_despeckle_preview)
-        self._despeckle_source: (
-            tuple[NDArray[np.uint8], int, NDArray[np.uint8] | None] | None
-        ) = None
+        self._despeckle_source: DespeckleSource | None = None
+        # What the despeckling tab's picture shows, or will once it is computed.
+        self._previewed_source: DespeckleSource | None = None
         self._picture_mask = PictureMaskOverlay(self, self.update)
         self._mask_zones_key: tuple[object, ...] = ()
         self.setMouseTracking(True)
@@ -654,6 +657,7 @@ class OutputImageView(ImageViewBase):
             self.default_status_tip = DEFAULT_STATUS_TIP
             self.default_status_tip_context = "ImageViewBase"
         self.set_status_tip("")
+        self._update_despeckle_preview()
         self._show_tab_image(tab)
         self._update_message()
         self._update_dewarp_note()
@@ -771,6 +775,9 @@ class OutputImageView(ImageViewBase):
     ) -> None:
         """Give the despeckling tab the page as it is before despeckling.
 
+        The preview is computed while the tab is the current one, or else when
+        it is next opened.
+
         Args:
             binary (NDArray[np.uint8] | None): Bilevel page, 0 is ink, not changed
                 afterwards by the caller; None removes the preview.
@@ -783,12 +790,11 @@ class OutputImageView(ImageViewBase):
         """
         if binary is None:
             self._despeckle_source = None
-            self.set_tab_image(ImageViewTab.DESPECKLING, None)
-            return
-        if page is not None and page.shape[:2] != binary.shape:
-            page = None
-        self._despeckle_source = (binary, dpi, page)
-        self._despeckle.request(binary, dpi, level, page)
+        else:
+            if page is not None and page.shape[:2] != binary.shape:
+                page = None
+            self._despeckle_source = DespeckleSource(binary, dpi, level, page)
+        self._update_despeckle_preview()
 
     def set_despeckle_level(self, level: DespeckleLevel | DespeckleStrength) -> None:
         """Preview another level on the page given to ``set_despeckle_source``.
@@ -798,8 +804,27 @@ class OutputImageView(ImageViewBase):
                 The level or in-between strength to preview.
         """
         if self._despeckle_source is not None:
-            binary, dpi, page = self._despeckle_source
-            self._despeckle.request(binary, dpi, level, page)
+            self._despeckle_source = replace(self._despeckle_source, level=level)
+            self._update_despeckle_preview()
+
+    def _update_despeckle_preview(self) -> None:
+        """Bring the despeckling tab's picture in line with its source.
+
+        On the current tab the picture stays until the new one is computed. On a
+        hidden tab an outdated picture goes at once, so opening the tab cannot
+        show it.
+        """
+        source, previewed = self._despeckle_source, self._previewed_source
+        if source is previewed:
+            return
+        if source is None or self._tab is not ImageViewTab.DESPECKLING:
+            self._previewed_source = None
+            self._despeckle.cancel()
+            self.set_tab_image(ImageViewTab.DESPECKLING, None)
+            return
+        self._previewed_source = source
+        if previewed is None or not source.gives_same_preview(previewed):
+            self._despeckle.request(source)
 
     def _show_despeckle_preview(self, preview: NDArray[np.uint8]) -> None:
         self.set_tab_image(ImageViewTab.DESPECKLING, preview)

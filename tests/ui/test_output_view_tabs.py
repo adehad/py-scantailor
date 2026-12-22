@@ -1,10 +1,14 @@
 """Upstream's tab set in the Output view: Output, zones, dewarping and despeckling."""
 
+import threading
+from collections.abc import Iterator
+
 import numpy as np
 import pytest
 from PySide6 import QtCore, QtGui, QtWidgets
 from pytestqt.qtbot import QtBot
 
+from scantailor.app.ui.image_views import despeckle_preview as preview_module
 from scantailor.app.ui.image_views.despeckle_preview import SPECKLE_RGB
 from scantailor.app.ui.image_views.output import (
     TAB_LABELS,
@@ -15,7 +19,7 @@ from scantailor.app.ui.image_views.output import (
 )
 from scantailor.core.models import Dpi
 from scantailor.core.transformation import ImageTransformation
-from scantailor.filters.output.despeckle import DespeckleLevel
+from scantailor.filters.output.despeckle import DespeckleLevel, DespeckleStrength
 from scantailor.filters.output.params import DistortionModelSpec
 from tests.ui.conftest import flush_events
 
@@ -404,6 +408,35 @@ class TestDewarpingTab:
         assert not dewarping._panning
 
 
+class _PreviewSpy:
+    """Computes real previews, noting each strength, once ``go`` is set."""
+
+    def __init__(self) -> None:
+        self.strengths: list[float] = []
+        self.go = threading.Event()
+        self.go.set()
+        self._compute = preview_module.despeckle_preview
+
+    def __call__(self, binary, dpi, level, page=None) -> np.ndarray:
+        self.strengths.append(level.to_factor())
+        assert self.go.wait(30)
+        return self._compute(binary, dpi, level, page)
+
+    def finish(self) -> None:
+        """Let the running previews end and deliver what they made."""
+        self.go.set()
+        assert QtCore.QThreadPool.globalInstance().waitForDone(30_000)
+        flush_events()
+
+
+@pytest.fixture
+def previews(monkeypatch: pytest.MonkeyPatch) -> Iterator[_PreviewSpy]:
+    spy = _PreviewSpy()
+    monkeypatch.setattr(preview_module, "despeckle_preview", spy)
+    yield spy
+    spy.finish()
+
+
 class TestDespecklingTab:
     SPECK = (slice(20, 22), slice(20, 22))
 
@@ -441,19 +474,6 @@ class TestDespecklingTab:
 
         qtbot.waitUntil(lambda: self._pixel(view, 20, 20) == (0, 0, 0), timeout=10000)
 
-    def test_the_output_tab_keeps_showing_the_output(
-        self, qtbot: QtBot, view: OutputImageView
-    ):
-        view.set_tabs(ALL_TABS, ImageViewTab.OUTPUT)
-
-        view.set_despeckle_source(self._binary(), 300, DespeckleLevel.AGGRESSIVE)
-        assert QtCore.QThreadPool.globalInstance().waitForDone(10000)
-        flush_events()
-
-        assert self._pixel(view, 20, 20) == (255, 255, 255)
-        view.set_current_tab(ImageViewTab.DESPECKLING)
-        assert self._pixel(view, 20, 20) == SPECKLE_RGB
-
     def test_removing_the_source_removes_the_preview(
         self, qtbot: QtBot, view: OutputImageView
     ):
@@ -469,3 +489,116 @@ class TestDespecklingTab:
         view.set_despeckle_level(DespeckleLevel.NORMAL)
 
         assert view.image is not None
+
+    def test_a_hidden_tab_computes_only_the_newest_preview_once_opened(
+        self, view: OutputImageView, previews: _PreviewSpy
+    ):
+        view.set_tabs(ALL_TABS, ImageViewTab.OUTPUT)
+        view.set_despeckle_source(self._binary(), 300, DespeckleLevel.OFF)
+        view.set_despeckle_level(DespeckleLevel.CAUTIOUS)
+        view.set_despeckle_level(DespeckleLevel.AGGRESSIVE)
+        previews.finish()
+        assert previews.strengths == []
+        assert self._pixel(view, 20, 20) == (255, 255, 255)
+
+        view.set_current_tab(ImageViewTab.DESPECKLING)
+        previews.finish()
+
+        assert previews.strengths == [3.0]
+        assert self._pixel(view, 20, 20) == SPECKLE_RGB
+
+    def test_reopening_the_tab_during_a_preview_waits_for_that_one(
+        self, view: OutputImageView, previews: _PreviewSpy
+    ):
+        previews.go.clear()
+        view.set_tabs(ALL_TABS, ImageViewTab.DESPECKLING)
+        view.set_despeckle_source(self._binary(), 300, DespeckleLevel.AGGRESSIVE)
+
+        view.set_current_tab(ImageViewTab.OUTPUT)
+        view.set_current_tab(ImageViewTab.DESPECKLING)
+        previews.finish()
+
+        assert previews.strengths == [3.0]
+        assert self._pixel(view, 20, 20) == SPECKLE_RGB
+
+    @pytest.mark.parametrize("finished", [True, False], ids=["shown", "running"])
+    def test_a_preview_outdated_behind_another_tab_is_never_shown(
+        self, view: OutputImageView, previews: _PreviewSpy, finished: bool
+    ):
+        previews.go.clear()
+        view.set_tabs(ALL_TABS, ImageViewTab.DESPECKLING)
+        view.set_despeckle_source(self._binary(), 300, DespeckleLevel.AGGRESSIVE)
+        if finished:
+            previews.finish()
+            previews.go.clear()
+        view.set_current_tab(ImageViewTab.OUTPUT)
+
+        view.set_despeckle_level(DespeckleLevel.OFF)
+        view.set_current_tab(ImageViewTab.DESPECKLING)
+
+        assert self._pixel(view, 20, 20) == (255, 255, 255)
+        previews.finish()
+        assert self._pixel(view, 20, 20) == (0, 0, 0)
+
+    def test_a_preview_still_running_when_its_page_goes_is_not_shown(
+        self, view: OutputImageView, previews: _PreviewSpy
+    ):
+        previews.go.clear()
+        view.set_tabs(ALL_TABS, ImageViewTab.DESPECKLING)
+        view.set_despeckle_source(self._binary(), 300, DespeckleLevel.AGGRESSIVE)
+
+        view.set_despeckle_source(None, 300, DespeckleLevel.OFF)
+        previews.finish()
+
+        assert self._pixel(view, 20, 20) == (255, 255, 255)
+
+    def test_the_render_of_a_previewed_level_needs_no_second_preview(
+        self, view: OutputImageView, previews: _PreviewSpy
+    ):
+        view.set_tabs(ALL_TABS, ImageViewTab.DESPECKLING)
+        binary = self._binary()
+        view.set_despeckle_source(binary, 300, DespeckleLevel.OFF, binary.copy())
+        view.set_despeckle_level(DespeckleLevel.AGGRESSIVE)
+        despeckled = binary.copy()
+        despeckled[self.SPECK] = 255
+
+        view.set_despeckle_source(
+            binary.copy(), 300, DespeckleStrength(3.0), despeckled
+        )
+        previews.finish()
+
+        assert sorted(previews.strengths) == [0.0, 3.0]
+        assert self._pixel(view, 20, 20) == SPECKLE_RGB
+
+    @pytest.mark.parametrize("changed", ["ink", "page"])
+    def test_a_render_that_changes_the_picture_is_previewed_on_the_open_tab(
+        self, view: OutputImageView, previews: _PreviewSpy, changed: str
+    ):
+        view.set_tabs(ALL_TABS, ImageViewTab.DESPECKLING)
+        images = {"ink": self._binary(), "page": _page()}
+        view.set_despeckle_source(
+            images["ink"], 300, DespeckleLevel.OFF, images["page"]
+        )
+        images[changed] = images[changed].copy()
+        images[changed][700, 500] = 0
+
+        view.set_despeckle_source(
+            images["ink"], 300, DespeckleLevel.OFF, images["page"]
+        )
+        previews.finish()
+
+        assert self._pixel(view, 500, 700) == (0, 0, 0)
+
+    def test_a_render_in_colour_replaces_the_preview_of_a_gray_page(
+        self, view: OutputImageView, previews: _PreviewSpy
+    ):
+        view.set_tabs(ALL_TABS, ImageViewTab.DESPECKLING)
+        gray = _page()
+        red = np.zeros((*gray.shape, 3), dtype=np.uint8)
+        red[..., 0] = 255
+        view.set_despeckle_source(self._binary(), 300, DespeckleLevel.OFF, gray)
+
+        view.set_despeckle_source(self._binary(), 300, DespeckleLevel.OFF, red)
+        previews.finish()
+
+        assert self._pixel(view, 5, 700) == (255, 0, 0)
