@@ -119,28 +119,26 @@ def despeckle(
     node_of_label = np.zeros(count, dtype=np.int32)
     node_of_label[small_labels] = np.arange(1, small_labels.size + 1, dtype=np.int32)
     node_of_label[0] = -1
-    cropped = binary[box]
     if dbg is not None:
         dbg.add(
             _visualized(_paste_nodes(binary.shape, box, node_of_label[labels], 0)),
             "big_components_unified",
         )
     if not is_big.any():
-        keep = np.zeros(small_labels.size + 1, dtype=bool)
-        return _paste(binary, box, _remove_unkept(cropped, node_of_label, labels, keep))
+        result = binary.copy()
+        cropped = result[box]
+        cropped[cropped == 0] = 255
+        return result
 
     node_pixels = np.empty(small_labels.size + 1, dtype=np.float64)
     node_pixels[0] = binary.size  # Never too small to be a target.
     node_pixels[1:] = stats[small_labels, cv2.CC_STAT_AREA]
 
-    nodes = _pad_with_background(
-        node_of_label,
-        labels,
-        binary.shape,
-        box,
-        _BORDER_RADII * thresholds.attach_radius,
-    )
     border = _BORDER_RADII * thresholds.attach_radius
+    nodes = _pad_with_background(node_of_label, labels, binary.shape, box, border)
+    # Measuring distances sets the memory peak of a page, and ``nodes`` holds
+    # all that is needed of the labels.
+    del labels, component_map
     everyone = np.ones(node_pixels.size, dtype=bool)
     lo, hi, sq_dist = _nearest_neighbour_distances(nodes, everyone, False, border)
     if dbg is not None:
@@ -169,9 +167,10 @@ def despeckle(
             node_pixels.size,
         )
 
-    del nodes
     keep = _reachable_from_big(lo, hi, sq_dist, node_pixels, thresholds)
-    return _paste(binary, box, _remove_unkept(cropped, node_of_label, labels, keep))
+    nodes_top, nodes_left = min(border, top), min(border, left)
+    own_nodes = nodes[nodes_top : nodes_top + height, nodes_left : nodes_left + width]
+    return _paste(binary, box, _remove_unkept(binary[box], own_nodes, keep))
 
 
 def _voronoi_cells(
@@ -304,17 +303,14 @@ def _pad_with_background(
 
 def _remove_unkept(
     binary: NDArray[np.uint8],
-    node_of_label: NDArray[np.int32],
-    labels: NDArray[np.int32],
+    nodes: NDArray[np.int32],
     keep: NDArray[np.bool_],
 ) -> NDArray[np.uint8]:
     """Return a copy of ``binary`` with the ink of unkept nodes painted white."""
-    # Background has node -1, which indexes the False appended at the end;
-    # background pixels are then marked kept so only ink is repainted.
-    keep_by_label = np.append(keep, False)[node_of_label]
-    keep_by_label[0] = True
+    # Background has node -1, which indexes the entry appended at the end.
+    is_unkept = np.append(~keep, False)
     result = binary.copy()
-    result[~keep_by_label[labels]] = 255
+    result[is_unkept[nodes]] = 255
     return result
 
 
