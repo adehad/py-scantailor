@@ -12,10 +12,10 @@ from numpy.typing import NDArray
 from scantailor.core.content_mask import render_page_at_dpi
 from scantailor.core.debug_images import DebugImages
 from scantailor.core.transformation import ImageTransformation
-from scantailor.imageproc.background_color import otsu_threshold
+from scantailor.imageproc.background_color import level_histogram, otsu_threshold
 from scantailor.imageproc.binarize import binarize_otsu
 from scantailor.imageproc.despeckle import despeckle
-from scantailor.imageproc.filters import bgr_to_gray, gray_histogram
+from scantailor.imageproc.filters import bgr_to_gray
 
 REFINING_DPI = 150
 _NORMAL_DESPECKLE_LEVEL = 2.0
@@ -81,12 +81,9 @@ def is_black_on_white_in_area(gray: NDArray[np.uint8], area: NDArray[np.bool_]) 
     if gray.shape != area.shape:
         msg = f"image of shape {gray.shape} and area of shape {area.shape} differ"
         raise ValueError(msg)
-    counted = gray[area]
-    if counted.size == 0:
-        return True
-    threshold = otsu_threshold(gray_histogram(counted))
-    dark = int(np.count_nonzero(counted < threshold))
-    return 2 * dark <= counted.size
+    histogram = level_histogram(gray, 0, area)
+    dark = int(histogram[: otsu_threshold(histogram)].sum())
+    return 2 * dark <= int(histogram.sum())
 
 
 def is_black_on_white_refining(
