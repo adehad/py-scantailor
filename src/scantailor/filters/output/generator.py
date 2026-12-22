@@ -359,6 +359,9 @@ def generate_output(
         image, params, render, layout, picture_zones, dbg
     )
     page = _PageGeometry.build(image, params, layout, drawn_zones, fill_zones)
+    # Python frees an array only once no frame refers to it, and the names
+    # here would keep the page as it was before dewarping to the end.
+    del image, layout
     if params.needs_dewarping() and dewarper is not None:
         page = _dewarp_page(page, params, render, dewarper, dbg)
 
@@ -371,10 +374,9 @@ def generate_output(
             )
         binary = None if steps is None else steps.ink
         keep = page.layout.keep if binary is None else None
-        # Python frees an array only once no frame refers to it. The steps from
-        # here on set a page's memory peak, and the page's own pixels and masks
-        # would only add to it.
-        del image, layout, page
+        # The steps from here on set a page's memory peak, and the page's own
+        # pixels and masks would only add to it.
+        del page
         if steps is not None:
             steps.gray = gray
         if binary is None:
