@@ -324,6 +324,12 @@ class _PageState:
             self._view = render_transformed(self.source, self.xform)
         return self._view
 
+    def take_view(self) -> NDArray[np.uint8]:
+        """Return ``view()`` and forget it, so the caller holds the only reference."""
+        view = self.view()
+        self._view = None
+        return view
+
     def _forget_views(self) -> None:
         """Drop every view rendered through the transformation, which changed."""
         self._view = None
@@ -1220,8 +1226,12 @@ def _process_output(
         sequence.output_filter.settings.set_post_deskew_angle(
             page_id, post_deskew_angle
         )
+    extras_page = view if options.keep_output_extras else None
+    # Black and white output frees the view before it binarises the page,
+    # which it can only do while no other reference to it is left.
+    del view
     result = generate_output(
-        view,
+        state.take_view(),
         params,
         dewarper=source,
         color_options=params.color_common,
@@ -1241,15 +1251,15 @@ def _process_output(
 
     extras = (
         OutputExtras(
-            page=view,
+            page=extras_page,
             despeckle_source=result.despeckle_source,
             despeckle_dpi=round(
                 min(params.output_dpi.horizontal, params.output_dpi.vertical)
             ),
-            picture_mask=_mask_on_page(result.picture_mask, view),
+            picture_mask=_mask_on_page(result.picture_mask, extras_page),
             dewarp_metrics=found.metrics,
         )
-        if options.keep_output_extras
+        if extras_page is not None
         else None
     )
     auto_zones = None

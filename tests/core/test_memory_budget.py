@@ -24,6 +24,7 @@ from scantailor.core.settings import BlackOnWhiteDetection
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.output.despeckle import DespeckleLevel
+from scantailor.filters.output.dewarping_options import DewarpingMode
 from scantailor.filters.select_content import content_finder
 
 _SLACK = 64 << 10
@@ -58,16 +59,23 @@ def _page_id(name: str = "budget.tif") -> PageId:
     return PageId(image_id=ImageId(file_path=Path(name)), sub_page=SubPage.SINGLE_PAGE)
 
 
-def _stages(page: PageId, mode: ColorMode, despeckle: DespeckleLevel) -> StageSequence:
+def _stages(
+    page: PageId,
+    mode: ColorMode,
+    despeckle: DespeckleLevel,
+    dewarping: DewarpingMode = DewarpingMode.OFF,
+) -> StageSequence:
     stages = StageSequence()
     output = stages.output_filter
+    params = output.get_params(page)
     output.set_params(
         page,
-        output.get_params(page).model_copy(
+        params.model_copy(
             update={
                 "color_mode": mode,
                 "despeckle_level": despeckle,
                 "output_dpi": Dpi.uniform(300),
+                "dewarping": params.dewarping.model_copy(update={"mode": dewarping}),
             }
         ),
     )
@@ -76,23 +84,27 @@ def _stages(page: PageId, mode: ColorMode, despeckle: DespeckleLevel) -> StageSe
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    ("mode", "despeckle"),
+    ("mode", "despeckle", "dewarping"),
     [
-        (ColorMode.BLACK_AND_WHITE, DespeckleLevel.CAUTIOUS),
-        (ColorMode.BLACK_AND_WHITE, DespeckleLevel.AGGRESSIVE),
-        (ColorMode.MIXED, DespeckleLevel.CAUTIOUS),
-        (ColorMode.MIXED, DespeckleLevel.AGGRESSIVE),
+        (ColorMode.BLACK_AND_WHITE, DespeckleLevel.CAUTIOUS, DewarpingMode.OFF),
+        (ColorMode.BLACK_AND_WHITE, DespeckleLevel.AGGRESSIVE, DewarpingMode.OFF),
+        (ColorMode.BLACK_AND_WHITE, DespeckleLevel.CAUTIOUS, DewarpingMode.AUTO),
+        (ColorMode.MIXED, DespeckleLevel.CAUTIOUS, DewarpingMode.OFF),
+        (ColorMode.MIXED, DespeckleLevel.AGGRESSIVE, DewarpingMode.OFF),
         # Colour output skips despeckling, so one level covers it.
-        (ColorMode.COLOR_GRAYSCALE, DespeckleLevel.CAUTIOUS),
+        (ColorMode.COLOR_GRAYSCALE, DespeckleLevel.CAUTIOUS, DewarpingMode.OFF),
     ],
 )
 def test_a_page_through_every_stage_stays_within_its_modes_bytes_per_pixel(
-    one_opencv_thread: None, mode: ColorMode, despeckle: DespeckleLevel
+    one_opencv_thread: None,
+    mode: ColorMode,
+    despeckle: DespeckleLevel,
+    dewarping: DewarpingMode,
 ) -> None:
     height, width = 2400, 1800
     image = _book_page(height, width)
     page = _page_id()
-    stages = _stages(page, mode, despeckle)
+    stages = _stages(page, mode, despeckle, dewarping)
 
     tracemalloc.start()
     try:

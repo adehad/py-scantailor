@@ -272,10 +272,25 @@ def generate_output(
     if params.needs_dewarping() and dewarper is not None:
         page = _dewarp_page(page, params, render, dewarper, dbg)
 
+    fill_masks, was_dewarped = page.fill_zones, page.was_dewarped
     if params.color_mode == ColorMode.BLACK_AND_WHITE:
-        result = _generate_binary_output(
-            page.image, params, render, page.layout, keep_despeckle_source, dbg
+        gray, ink_colors = _binarization_gray(
+            page.image, params, render, page.layout, dbg
         )
+        keep = page.layout.keep
+        # Python frees an array only once no frame refers to it. The steps from
+        # here on set a page's memory peak, and the page's own pixels and masks
+        # would only add to it.
+        del image, layout, page
+        binary = _binarized_and_cropped(gray, keep, params, render, dbg)
+        del gray, keep
+        if render.morphological_smoothing:
+            binary = _morphological_smooth(binary, dbg)
+        # Despeckling stays the last step that changes which pixels are ink.
+        source = binary.copy() if keep_despeckle_source else None
+        binary = _despeckle(binary, params.despeckle_strength, params.output_dpi, dbg)
+        result = _binary_result(binary, ink_colors, params, render, dbg)
+        result.despeckle_source = source
     elif params.color_mode == ColorMode.COLOR_GRAYSCALE:
         result = _generate_grayscale_output(
             page.image, params, render, page.layout, dbg
@@ -292,15 +307,15 @@ def generate_output(
             dbg,
         )
 
-    if page.fill_zones:
-        result = _apply_fill_zones(result, page.fill_zones)
+    if fill_masks:
+        result = _apply_fill_zones(result, fill_masks)
     if dbg is not None:
         _record_filled(result, params, render, dbg)
     if render.posterize and not render.need_binarization:
         result.image = _posterize(result.image, color_options)
         if dbg is not None:
             dbg.add(result.image, "posterized")
-    result.was_dewarped = page.was_dewarped
+    result.was_dewarped = was_dewarped
     result.auto_picture_zones = auto_zones
     if render.split_output and result.picture_mask is not None:
         result.split = _split_layers(result, params, render)
@@ -620,27 +635,40 @@ def _apply_post_deskew(
     return np.asarray(rotated, dtype=np.uint8)
 
 
-def _generate_binary_output(
+@dataclass(frozen=True)
+class _InkColors:
+    """What colour segmentation paints a binarised page's ink from.
+
+    Attributes:
+        page: Colour page from ``_segmentation_source``.
+        layout: Page and fill areas of that page.
+    """
+
+    page: NDArray[np.uint8]
+    layout: _PageLayout
+
+
+def _binarization_gray(
     image: NDArray[np.uint8],
     params: Params,
     render: RenderParams,
     layout: _PageLayout,
-    keep_despeckle_source: bool = False,
     dbg: DebugImages | None = None,
-) -> OutputResult:
-    """Generate black and white output.
+) -> tuple[NDArray[np.uint8], _InkColors | None]:
+    """Prepare the gray page that binarisation thresholds.
 
     Args:
         image (numpy.ndarray of numpy.uint8): Input image, 2-D gray or BGR(A).
         params (scantailor.filters.output.params.Params): Output parameters.
         render (RenderParams): Flags derived from ``params``.
         layout (_PageLayout): Page and fill areas.
-        keep_despeckle_source (bool): Keep the page before despeckling in the
-            result.
-        dbg (DebugImages | None): Receives each step's image.
+        dbg (DebugImages | None): Receives the gray page before Wiener filtering.
 
     Returns:
-        OutputResult: Binary image (uint8, 0 or 255) of the input's height and width.
+        tuple[numpy.ndarray of numpy.uint8, _InkColors | None]: The gray page
+            in black-on-white polarity, illumination normalised when ``render``
+            asks and Wiener filtered, and what the ink takes its colours from,
+            None without colour segmentation.
     """
     if not params.black_on_white:
         image = _invert_polarity(image)
@@ -651,31 +679,64 @@ def _generate_binary_output(
         dbg.add(gray, "maybeNormalized")
     gray = _wiener_gray(gray, params.color_common)
     color_page = _segmentation_source(image, gray, params, render)
+    return gray, None if color_page is None else _InkColors(color_page, layout)
 
+
+def _binarized_and_cropped(
+    gray: NDArray[np.uint8],
+    keep: NDArray[np.bool_] | None,
+    params: Params,
+    render: RenderParams,
+    dbg: DebugImages | None = None,
+) -> NDArray[np.uint8]:
+    """Binarise a gray page and fill what lies outside the kept area.
+
+    Args:
+        gray (numpy.ndarray of numpy.uint8): Page from ``_binarization_gray``.
+        keep (numpy.ndarray of bool | None): True where pixels are kept; None
+            keeps them all.
+        params (scantailor.filters.output.params.Params): Output parameters.
+        render (RenderParams): Flags derived from ``params``.
+        dbg (DebugImages | None): Receives each step's image.
+
+    Returns:
+        numpy.ndarray of numpy.uint8: Binary page, 0 is ink and 255 background.
+    """
     binary = _binarize_page(gray, params, render, dbg)
-
-    if layout.keep is not None:
+    if keep is not None:
         margin = 0 if params.color_common.filling_color == FillingColor.BLACK else 255
-        binary = fill_masked(binary, ~layout.keep, margin)
+        binary = fill_masked(binary, ~keep, margin)
     if dbg is not None:
         dbg.add(binary, "binarized_and_cropped")
+    return binary
 
-    if render.morphological_smoothing:
-        binary = _morphological_smooth(binary, dbg)
 
-    # Despeckling stays the last step that changes which pixels are ink.
-    source = binary.copy() if keep_despeckle_source else None
-    if params.despeckle_strength > 0.0:
-        binary = _despeckle(binary, params.despeckle_strength, params.output_dpi, dbg)
+def _binary_result(
+    binary: NDArray[np.uint8],
+    ink_colors: _InkColors | None,
+    params: Params,
+    render: RenderParams,
+    dbg: DebugImages | None = None,
+) -> OutputResult:
+    """Give a despeckled binary page its final polarity or colours.
 
-    if color_page is not None:
-        result = _colored_binary_output(color_page, binary, params, render, layout, dbg)
-    else:
-        if not params.black_on_white:
-            binary = 255 - binary
-        result = OutputResult(image=binary, is_binary=True)
-    result.despeckle_source = source
-    return result
+    Args:
+        binary (numpy.ndarray of numpy.uint8): Binary page, 0 is ink. Not modified.
+        ink_colors (_InkColors | None): What the ink takes its colours from;
+            None for plain black and white.
+        params (scantailor.filters.output.params.Params): Output parameters.
+        render (RenderParams): Flags derived from ``params``.
+        dbg (DebugImages | None): Receives the coloured page's steps.
+
+    Returns:
+        OutputResult: The page, binary unless ``ink_colors`` colour it.
+    """
+    if ink_colors is None:
+        image = binary if params.black_on_white else 255 - binary
+        return OutputResult(image=image, is_binary=True)
+    return _colored_binary_output(
+        ink_colors.page, binary, params, render, ink_colors.layout, dbg
+    )
 
 
 def _segmentation_source(

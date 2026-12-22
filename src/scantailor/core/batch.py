@@ -424,12 +424,13 @@ def pool_size(max_workers: int | None) -> int:
     return workers
 
 
-# Ceiling on the memory Python allocates while one page goes through every
-# stage at one OpenCV thread, in bytes per source pixel, over every despeckle
-# level of each mode. Smaller pages cost more per pixel, since the row bands of
-# despeckle and the filters have a fixed height; these hold from 2400 x 1800 up.
+# Most memory Python allocates while one page goes through every stage at one
+# OpenCV thread, in bytes per source pixel, with the default binarisation and
+# over every despeckle level of each mode. Smaller pages cost more per pixel,
+# since the row bands of despeckle and the filters have a fixed height; these
+# hold from 2400 x 1800 up.
 PAGE_BYTES_PER_PIXEL: dict[ColorMode, float] = {
-    ColorMode.BLACK_AND_WHITE: 28.0,
+    ColorMode.BLACK_AND_WHITE: 26.0,
     ColorMode.COLOR_GRAYSCALE: 16.0,
     ColorMode.MIXED: 38.0,
 }
