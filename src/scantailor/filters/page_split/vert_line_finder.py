@@ -120,8 +120,7 @@ def find_lines(
             and after short ones are removed, the Hough space and the lines
             found.
         at_valley_bottoms (bool): Move each line to the darkest column of the
-            shadow it lies on, where a spread's spine is. Off, lines stay on the
-            shadow's flank, where a single page ends.
+            shadow it lies on, instead of leaving it on the flank.
 
     Returns:
         list[tuple[tuple[float, float], tuple[float, float]]]:

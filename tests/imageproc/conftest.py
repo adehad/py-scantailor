@@ -18,7 +18,7 @@ def band_height(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
 
     def cut_at(height: int) -> None:
         def fixed(
-            rows: int, halo: int, bytes_per_row: int, band_bytes: int | None = None
+            rows: int, halo: int, bytes_per_row: int, *, band_bytes: int | None = None
         ) -> list[row_bands.RowBand]:
             step = height if height > 0 else max(rows, 1)
             edges = [*range(0, rows, step), rows] if rows else [0, 0]

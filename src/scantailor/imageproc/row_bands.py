@@ -6,9 +6,9 @@ halo on each side. Cutting the image into bands bounds the memory of the
 kernel's float or label temporaries to one band per thread instead of the whole
 page.
 
-Band edges depend only on the image height, the halo and the kernel's bytes per
-row, never on the thread count, so a kernel run on one thread and on eight
-cuts the same bands and gives the same pixels.
+Band edges depend only on the image height, the halo, the kernel's bytes per row
+and the bytes a band may take, never on the thread count, so a kernel run on one
+thread and on eight cuts the same bands and gives the same pixels.
 """
 
 import itertools
@@ -62,7 +62,7 @@ class RowBand:
 
 
 def row_bands(
-    rows: int, halo: int, bytes_per_row: int, band_bytes: int | None = None
+    rows: int, halo: int, bytes_per_row: int, *, band_bytes: int | None = None
 ) -> list[RowBand]:
     """Cut ``rows`` into bands sized by memory, each at least eight halos tall.
 
@@ -115,7 +115,7 @@ def map_row_bands[T](
     Returns:
         list[T]: The kernel's results in band order.
     """
-    bands = row_bands(rows, halo, bytes_per_row, band_bytes)
+    bands = row_bands(rows, halo, bytes_per_row, band_bytes=band_bytes)
     workers = min(len(bands), max(1, cv2.getNumThreads()), _MAX_THREADS)
     if workers == 1:
         return [kernel(band) for band in bands]

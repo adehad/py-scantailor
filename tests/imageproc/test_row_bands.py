@@ -9,12 +9,14 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from scantailor.filters.output.generator import _EDGE_SMOOTHING_PATTERNS
 from scantailor.imageproc import row_bands
 from scantailor.imageproc.binarize import (
     binarize_sauvola,
     binarize_window,
     binarize_wolf,
 )
+from scantailor.imageproc.binary_morphology import hit_miss_replace
 from scantailor.imageproc.despeckle import despeckle
 from scantailor.imageproc.filters import savgol_filter_2d, wiener_filter
 from scantailor.imageproc.row_bands import RowBand
@@ -60,6 +62,12 @@ KERNELS: dict[str, tuple[Kernel, Callable[[int, int], NDArray[np.uint8]]]] = {
     "wolf 301": (lambda page: binarize_wolf(page, 301, 0.5, -3.0), _gray_page),
     "window 25": (lambda page: binarize_window(page, 25, 0.33), _gray_page),
     "window 2": (lambda page: binarize_window(page, 2, 0.2, 5.0), _gray_page),
+    "hit miss 3x3": (
+        lambda page: hit_miss_replace(page == 0, _EDGE_SMOOTHING_PATTERNS[0]).view(
+            np.uint8
+        ),
+        _speckled_page,
+    ),
 }
 
 
@@ -70,9 +78,9 @@ def band_counts(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     cut = row_bands.row_bands
 
     def counting(
-        rows: int, halo: int, bytes_per_row: int, band_bytes: int | None = None
+        rows: int, halo: int, bytes_per_row: int, *, band_bytes: int | None = None
     ) -> list[RowBand]:
-        bands = cut(rows, halo, bytes_per_row, band_bytes)
+        bands = cut(rows, halo, bytes_per_row, band_bytes=band_bytes)
         counts.append(len(bands))
         return bands
 
@@ -164,6 +172,13 @@ class TestRowBands:
             (band.stop - band.first) * 10_000 <= 2 * row_bands._BAND_BYTES
             for band in wide
         )
+
+    def test_a_smaller_band_target_cuts_more_bands(self):
+        rows = row_bands.map_row_bands(
+            10_000, 1, 1_000, lambda band: band.stop - band.first, band_bytes=1 << 20
+        )
+
+        assert len(rows) > 1
 
     def test_a_band_is_never_shorter_than_eight_halos_unless_the_image_is(self) -> None:
         bands = row_bands.row_bands(10_000, 100, 1 << 30)

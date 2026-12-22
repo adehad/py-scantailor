@@ -140,10 +140,7 @@ def hit_miss_replace(
         fits = np.ones((band.stop - band.first, span[1]), dtype=np.bool_)
         for y, x, cell in cells[:_WHOLE_IMAGE_CELLS]:
             under = padded[y + band.first : y + band.stop, x : x + span[1]]
-            if cell in "X-":
-                np.logical_and(fits, under, out=fits)
-            else:
-                np.greater(fits, under, out=fits)
+            fits &= under if cell in "X-" else ~under
         top, left = np.divmod(np.flatnonzero(fits), span[1])
         return (top + band.first) * stride + left
 

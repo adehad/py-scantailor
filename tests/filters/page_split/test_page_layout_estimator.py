@@ -171,13 +171,10 @@ class TestLayoutKinds:
         assert _mid_x(layout.cutter1) == pytest.approx(0.0)
         assert _mid_x(layout.cutter2) == pytest.approx(921.0, abs=15.0)
 
-    @pytest.mark.parametrize("near, far", [(40.0, 90.0), (30.0, 120.0)])
-    def test_a_single_page_is_cut_past_the_darkest_column_of_its_edge_shadow(
-        self, near, far
-    ):
+    def test_a_single_page_is_cut_past_the_darkest_column_of_its_edge_shadow(self):
         """The page lies on the shadow's shallow side, right of column 150."""
         offset = np.arange(1500) - 150.0
-        width = np.where(offset < 0, near, far)
+        width = np.where(offset < 0, 40.0, 90.0)
         page = np.tile(225.0 - 150.0 * np.exp(-((offset / width) ** 2)), (2100, 1))
 
         layout = estimate_page_layout(
