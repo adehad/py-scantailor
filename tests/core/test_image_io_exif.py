@@ -1,10 +1,13 @@
 """Tests for EXIF orientation handling in scantailor.core.image_io."""
 
+import io
+import struct
+import zlib
 from pathlib import Path
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, PngImagePlugin
 
 from scantailor.core.image_io import ImageLoadError, list_image_pages, load_image
 from scantailor.core.models import Dpi, ImageId
@@ -189,6 +192,89 @@ def test_bilevel_group4_tiff_with_orientation_loads_upright(tmp_path: Path) -> N
 
     expected = np.where(np.rot90(stored, -1), 255, 0)
     assert np.array_equal(pixels, expected.astype(np.uint8))
+
+
+def _png_chunk(kind: bytes, data: bytes) -> bytes:
+    checksum = struct.pack(">I", zlib.crc32(kind + data))
+    return struct.pack(">I", len(data)) + kind + data + checksum
+
+
+def _write_png(path: Path, chunk: bytes, before: bytes) -> None:
+    """Write the stored pixels as a PNG with ``chunk`` right before another chunk."""
+    buffer = io.BytesIO()
+    Image.fromarray(_stored_pixels()).save(buffer, format="png")
+    png = buffer.getvalue()
+    at = png.index(before) - 4
+    path.write_bytes(png[:at] + chunk + png[at:])
+
+
+_EXIF_TURNED = Image.Exif()
+_EXIF_TURNED[_EXIF_ORIENTATION_TAG] = 6
+_RAW_PROFILE = f"\nexif\n      32\n{_EXIF_TURNED.tobytes().hex()}\n".encode()
+
+
+_EXIF_CHUNK = _png_chunk(b"eXIf", _EXIF_TURNED.tobytes().removeprefix(b"Exif\0\0"))
+
+
+@pytest.mark.parametrize(
+    ("chunk", "before"),
+    [
+        pytest.param(_EXIF_CHUNK, b"IDAT", id="exif"),
+        pytest.param(_EXIF_CHUNK, b"IEND", id="exif-after-the-pixels"),
+        pytest.param(
+            _png_chunk(
+                b"iTXt", b'XML:com.adobe.xmp\0\0\0\0\0<x tiff:Orientation="6"/>'
+            ),
+            b"IDAT",
+            id="xmp",
+        ),
+        pytest.param(
+            _png_chunk(
+                b"zTXt", b"Raw profile type exif\0\0" + zlib.compress(_RAW_PROFILE)
+            ),
+            b"IDAT",
+            id="raw-profile",
+        ),
+    ],
+)
+def test_png_orientation_is_applied_wherever_it_is_stored(
+    tmp_path: Path, chunk: bytes, before: bytes
+) -> None:
+    path = tmp_path / "photo.png"
+    _write_png(path, chunk, before)
+
+    [(image_id, metadata)] = list_image_pages(path)
+    pixels, _ = load_image(image_id)
+
+    assert (metadata.width, metadata.height) == (_HEIGHT, _WIDTH)
+    assert np.array_equal(pixels, _upright(_stored_pixels(), 6))
+
+
+def test_png_with_a_damaged_exif_chunk_keeps_its_stored_orientation(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "photo.png"
+    _write_png(path, _png_chunk(b"eXIf", b"not a TIFF header"), b"IEND")
+
+    [(_, metadata)] = list_image_pages(path)
+
+    assert (metadata.width, metadata.height) == (_WIDTH, _HEIGHT)
+
+
+def test_listing_a_png_without_exif_does_not_decode_its_pixels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "scan.png"
+    _write_png(path, _png_chunk(b"tEXt", b"date:create\0today"), b"IEND")
+    decoded: list[Image.Image] = []
+    monkeypatch.setattr(
+        PngImagePlugin.PngImageFile, "load", lambda self: decoded.append(self)
+    )
+
+    [(_, metadata)] = list_image_pages(path)
+
+    assert (metadata.width, metadata.height) == (_WIDTH, _HEIGHT)
+    assert decoded == []
 
 
 @pytest.mark.filterwarnings("ignore:Corrupt EXIF")

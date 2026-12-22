@@ -157,8 +157,17 @@ _ORIENTATION_TRANSPOSE: Final = {
 _AXIS_SWAPPING_ORIENTATIONS: Final = frozenset({5, 6, 7, 8})
 
 
-_TIFF_ORIENTATIONS_ATTRIBUTE: Final = "_scantailor_tiff_orientations"
+# Orientation of each frame, set on an opened image when the scan of its file
+# found them.
+_ORIENTATIONS_ATTRIBUTE: Final = "_scantailor_orientations"
 _TIFF_MAX_IFDS: Final = 1_000_000
+_PNG_SIGNATURE: Final = b"\x89PNG\r\n\x1a\n"
+_PNG_TEXT_CHUNKS: Final = frozenset({b"tEXt", b"zTXt", b"iTXt"})
+_PNG_CRC_SIZE: Final = 4
+# Keywords of the PNG texts Pillow looks for an orientation in.
+_PNG_ORIENTATION_KEYWORDS: Final = frozenset(
+    {b"exif", b"Raw profile type exif", b"XML:com.adobe.xmp", b"xmp"}
+)
 
 
 class _OrientationMaskedFile(io.RawIOBase):
@@ -255,12 +264,35 @@ def _scan_tiff_orientations(file: BinaryIO) -> tuple[list[int], dict[int, bytes]
     return orientations, patches
 
 
+def _is_png_without_orientation(file: BinaryIO) -> bool:
+    """Tell whether a file is a PNG with no chunk that can hold an orientation.
+
+    Such a chunk may follow the pixels, so Pillow decodes a PNG before it
+    answers that there is no EXIF. Only chunk headers and text keywords are
+    read here.
+    """
+    if file.read(len(_PNG_SIGNATURE)) != _PNG_SIGNATURE:
+        return False
+    longest_keyword = max(map(len, _PNG_ORIENTATION_KEYWORDS))
+    while len(header := file.read(8)) == 8:
+        length, kind = struct.unpack(">I4s", header)
+        if kind == b"eXIf":
+            return False
+        data_start = file.tell()
+        if kind in _PNG_TEXT_CHUNKS:
+            keyword = file.read(min(length, longest_keyword + 1)).split(b"\0")[0]
+            if keyword in _PNG_ORIENTATION_KEYWORDS:
+                return False
+        file.seek(data_start + length + _PNG_CRC_SIZE)
+    return True
+
+
 def _exif_orientation(image: Image.Image) -> int:
     """Return the EXIF orientation (1 to 8) of the current frame; 1 if unusable."""
-    tiff_orientations = getattr(image, _TIFF_ORIENTATIONS_ATTRIBUTE, None)
-    if tiff_orientations is not None:
+    orientations = getattr(image, _ORIENTATIONS_ATTRIBUTE, None)
+    if orientations is not None:
         frame = getattr(image, "tell", lambda: 0)()
-        return tiff_orientations[frame] if frame < len(tiff_orientations) else 1
+        return orientations[frame] if frame < len(orientations) else 1
     try:
         value = image.getexif().get(_TAG_ORIENTATION, 1)
     except OSError, SyntaxError, ValueError, TypeError:
@@ -295,6 +327,9 @@ def _open(path: Path) -> Iterator[Image.Image]:
     with file:
         orientations, patches = _scan_tiff_orientations(file)
         file.seek(0)
+        if _is_png_without_orientation(file):
+            orientations = [1]
+        file.seek(0)
         source: BinaryIO = file
         if patches:
             source = io.BufferedReader(_OrientationMaskedFile(file, patches))
@@ -306,8 +341,8 @@ def _open(path: Path) -> Iterator[Image.Image]:
             ) from exc
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
             raise ImageLoadError(f"Cannot read image {path}: {exc}") from exc
-        if image.format == "TIFF" and orientations:
-            setattr(image, _TIFF_ORIENTATIONS_ATTRIBUTE, orientations)
+        if image.format in ("TIFF", "PNG") and orientations:
+            setattr(image, _ORIENTATIONS_ATTRIBUTE, orientations)
         with image:
             yield image
 
