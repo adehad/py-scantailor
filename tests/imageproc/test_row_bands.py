@@ -69,8 +69,10 @@ def band_counts(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     counts: list[int] = []
     cut = row_bands.row_bands
 
-    def counting(rows: int, halo: int, bytes_per_row: int) -> list[RowBand]:
-        bands = cut(rows, halo, bytes_per_row)
+    def counting(
+        rows: int, halo: int, bytes_per_row: int, band_bytes: int | None = None
+    ) -> list[RowBand]:
+        bands = cut(rows, halo, bytes_per_row, band_bytes)
         counts.append(len(bands))
         return bands
 
