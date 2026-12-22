@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
-from scantailor.imageproc.row_bands import RowBand, map_row_bands
+from scantailor.imageproc.row_bands import RowBand, map_row_bands, map_row_strips
 
 _VARIANCE_EPSILON = 1e-6
 # Added before truncating to 8 bits so that a value that is an integer up to
@@ -35,6 +35,8 @@ _WIENER_BYTES_PER_PIXEL = 72
 # Bytes per pixel of a band: the float32 sums, their two roundings and the mask
 # of the pixels where these differ.
 _SAVGOL_BYTES_PER_PIXEL = 7
+# Float32 temporaries per pixel of rescaling three colour channels.
+_RESCALE_BYTES_PER_PIXEL = 56
 # Bands that fit a core's cache.
 _SAVGOL_BAND_BYTES = 1 << 20
 # Windows gathered at once, each as float64.
@@ -282,16 +284,21 @@ def wiener_color_filter(
 
     gray = bgr_to_gray(image)
     smooth = wiener_filter(gray, (width, height), 255.0 * coef)
-    scale = (smooth.astype(np.float32) + 1.0) / (gray.astype(np.float32) + 1.0)
-    delta = smooth.astype(np.float32) - gray.astype(np.float32) * scale
-
     result = image.copy()
-    if image.ndim == 2:
-        result[:] = _apply_scale(image, scale, delta)
-    else:
-        result[..., :3] = _apply_scale(
-            image[..., :3], scale[..., None], delta[..., None]
-        )
+
+    def rescale(strip: RowBand) -> None:
+        before = gray[strip.rows].astype(np.float32)
+        after = smooth[strip.rows].astype(np.float32)
+        scale = (after + 1.0) / (before + 1.0)
+        delta = after - before * scale
+        if image.ndim == 2:
+            result[strip.rows] = _apply_scale(image[strip.rows], scale, delta)
+        else:
+            result[strip.rows, :, :3] = _apply_scale(
+                image[strip.rows, :, :3], scale[..., None], delta[..., None]
+            )
+
+    map_row_strips(image.shape, _RESCALE_BYTES_PER_PIXEL, rescale)
     return result
 
 
