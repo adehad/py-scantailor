@@ -16,8 +16,9 @@ the oriented source image through the accumulated transformation, either to
 give a later stage something to detect on or to produce the result.
 """
 
+import pickle
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass, field, replace
 
 import numpy as np
@@ -55,7 +56,11 @@ from scantailor.filters.deskew.dependencies import Dependencies as DeskewDepende
 from scantailor.filters.deskew.filter import Filter as DeskewFilter
 from scantailor.filters.deskew.params import Params as DeskewParams
 from scantailor.filters.output.dewarping_options import DewarpingMode
-from scantailor.filters.output.generator import DewarperSource, OutputResult
+from scantailor.filters.output.generator import (
+    DewarperSource,
+    OutputResult,
+    OutputSteps,
+)
 from scantailor.filters.output.params import (
     AutoPictureZones,
     DistortionModelSpec,
@@ -152,6 +157,17 @@ class PipelineResult:
 
 
 @dataclass
+class OutputMemo:
+    """The steps of the last Output render, for the page on screen.
+
+    Overlapping renders can share one, because each replaces ``last`` as a whole
+    and none changes a record that is there.
+    """
+
+    last: OutputSteps | None = None
+
+
+@dataclass
 class PipelineOptions:
     """Options for pipeline execution.
 
@@ -183,6 +199,10 @@ class PipelineOptions:
             place of ``rotate_orthogonal``, so that a caller can hand out a
             turned copy it keeps. It must return what ``rotate_orthogonal``
             would, read-only.
+        output_memo: Where Output takes over steps from and leaves its own,
+            which then stay in memory; None does neither.
+        source_key: Names the pixels of the image by value. Without it
+            ``output_memo`` is ignored.
     """
 
     start_stage: FilterStage = FilterStage.FIX_ORIENTATION
@@ -200,6 +220,8 @@ class PipelineOptions:
     orient: (
         Callable[[NDArray[np.uint8], OrthogonalDegrees], NDArray[np.uint8]] | None
     ) = None
+    output_memo: OutputMemo | None = None
+    source_key: Hashable = None
 
     def debug_images_for(self, stage: FilterStage) -> DebugImages | None:
         """Return where ``stage`` records its intermediate images, or None."""
@@ -244,6 +266,7 @@ class _PageState:
             (full_height, full_width) if turned else (full_width, full_height)
         )
         self._decoded_dpi = dpi
+        self._rotation_degrees = rotation_degrees
         self._source_dpi = transformation_dpi(dpi, rotation_degrees)
         self._view: NDArray[np.uint8] | None = None
         self._detection_views: dict[
@@ -292,6 +315,7 @@ class _PageState:
                 ``rotation_degrees``.
             rotation_degrees (int): Orthogonal rotation applied to the pixels.
         """
+        self._rotation_degrees = rotation_degrees
         self._source_dpi = transformation_dpi(self._decoded_dpi, rotation_degrees)
         width, height = self._decoded_size
         self.full_size = (height, width) if rotation_degrees % 180 else (width, height)
@@ -303,6 +327,13 @@ class _PageState:
         self._source_gray = None
         self._black_on_white = None
         self._polarity_recorded = False
+
+    def geometry(self) -> bytes:
+        """Return everything the state holds except pixels, by value."""
+        pixels = {"source", "_source_gray", "_view", "_detection_views"}
+        measured = {"_outside_masks", "_black_on_white", "_polarity_recorded"}
+        skipped = pixels | measured
+        return pickle.dumps({k: v for k, v in vars(self).items() if k not in skipped})
 
     @property
     def source_gray(self) -> NDArray[np.uint8]:
@@ -329,6 +360,15 @@ class _PageState:
         view = self.view()
         self._view = None
         return view
+
+    def adopt_polarity(self, black_on_white: bool | None) -> None:
+        """Take over a polarity measured on the same pixels and geometry."""
+        self._black_on_white = black_on_white
+
+    def share_with(self, steps: OutputSteps) -> None:
+        """Take over the view ``steps`` holds, and leave the view and polarity there."""
+        self._view = steps.view
+        steps.view, steps.black_on_white = self.view(), self._black_on_white
 
     def _forget_views(self) -> None:
         """Drop every view rendered through the transformation, which changed."""
@@ -1183,6 +1223,16 @@ def _process_output(
     """
     from scantailor.filters.output.generator import generate_output
 
+    memo = options.output_memo
+    # A run that records debug images has to go through every step.
+    if options.source_key is None or options.debug_images is not None:
+        memo = None
+    inputs = (page_id, options.source_key, options.dewarper, state.geometry())
+    kept = None if memo is None else memo.last
+    if kept is not None and kept.inputs != inputs:
+        kept = None
+    if kept is not None:
+        state.adopt_polarity(kept.black_on_white)
     params = _settled_polarity(state, page_id, sequence, options)
 
     metadata: dict = {
@@ -1198,6 +1248,10 @@ def _process_output(
         return metadata, None, None, None, None, None
 
     state.scale_to_dpi(params.output_dpi)
+    steps = None
+    if memo is not None:
+        steps = OutputSteps(inputs, params) if kept is None else kept.start(params)
+        state.share_with(steps)
     view = state.view()
     polygon = state.content_polygon_source
     content_polygon = (
@@ -1242,7 +1296,12 @@ def _process_output(
         source_outline=source_outline,
         keep_despeckle_source=options.keep_output_extras,
         dbg=options.debug_images_for(FilterStage.OUTPUT),
+        steps=steps,
     )
+    if memo is not None and steps is not None:
+        steps.freeze()
+        # Rendering settles the angle that levels a dewarped page.
+        steps.params, memo.last = params, steps
 
     metadata["is_binary"] = result.is_binary
     metadata["was_dewarped"] = result.was_dewarped

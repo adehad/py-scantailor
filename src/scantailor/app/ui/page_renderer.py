@@ -148,6 +148,7 @@ def render_page_with_model(
     should_cancel: Callable[[], bool] | None = None,
     on_source: Callable[[LoadedPage], None] | None = None,
     debug_images: DebugImages | None = None,
+    output_memo: pipeline.OutputMemo | None = None,
 ) -> tuple[NDArray[np.uint8], DistortionModelSpec | None]:
     """Render a page like ``render_page`` and return the dewarping model it built.
 
@@ -173,6 +174,8 @@ def render_page_with_model(
             decoded source before the pipeline runs; it must not modify it.
         debug_images (DebugImages | None): Receives the intermediate images of
             ``end_stage``.
+        output_memo (pipeline.OutputMemo | None): Lets Output start from the
+            page's last render; only for the page on screen.
 
     Returns:
         tuple[NDArray[np.uint8], DistortionModelSpec | None]: The display image
@@ -182,10 +185,14 @@ def render_page_with_model(
     Raises:
         ImageLoadError: If the source image cannot be decoded.
     """
+    source_key = _source_key(page_id.image_id, dpi_overrides)
     if sources is None:
         page = load_page(page_id.image_id, dpi_overrides)
     else:
         page = sources.load(page_id.image_id, dpi_overrides, keep=keep_source)
+    if source_key != _source_key(page_id.image_id, dpi_overrides):
+        # The file changed meanwhile, so the key may not name these pixels.
+        output_memo = None
     if on_source is not None:
         on_source(page)
     options = pipeline.PipelineOptions(
@@ -198,6 +205,8 @@ def render_page_with_model(
         debug_images=debug_images,
         # Thumbnails of other pages must not push out the page on screen.
         orient=sources.oriented if sources is not None and keep_source else None,
+        output_memo=output_memo,
+        source_key=source_key,
     )
     if _detect_on_shrunk_page(
         page, page_id, sequence, options, dpi_overrides, sources, keep_source
@@ -683,6 +692,7 @@ class _RenderTask(QtCore.QRunnable):
         finished: Callable[[_RenderTask], None],
         extras: bool = False,
         debug: bool = False,
+        output_memo: pipeline.OutputMemo | None = None,
     ) -> None:
         super().__init__()
         self.setAutoDelete(True)
@@ -700,6 +710,7 @@ class _RenderTask(QtCore.QRunnable):
         self._finished = weakref.WeakMethod(finished)
         self._extras = extras
         self._debug = debug
+        self._output_memo = output_memo
         self.image: NDArray[np.uint8] | None = None
 
     def run(self) -> None:
@@ -751,6 +762,7 @@ class _RenderTask(QtCore.QRunnable):
                 on_extras=self._report_extras if self._extras else None,
                 should_cancel=self.cancelled.is_set,
                 debug_images=debug_images,
+                output_memo=self._output_memo,
             )
         except pipeline.PipelineCancelled:
             return
@@ -830,6 +842,7 @@ class PageRenderer(QtCore.QObject):
         self._kept: tuple[PageId, FilterStage, Hashable, NDArray[np.uint8]] | None = (
             None
         )
+        self._output_memo: tuple[PageId, pipeline.OutputMemo] | None = None
         self._idle = threading.Event()
         self._idle.set()
 
@@ -869,7 +882,13 @@ class PageRenderer(QtCore.QObject):
             debug (bool): True to record the intermediate images of ``stage``
                 and report them through ``debug_images_found``.
         """
+        memo = self._output_memo
+        if stage != FilterStage.OUTPUT or debug:
+            memo = None
+        elif memo is None or memo[0] != page_id:
+            memo = (page_id, pipeline.OutputMemo())
         self.cancel()
+        self._output_memo = memo
         task = _RenderTask(
             self._generation,
             page_id,
@@ -882,6 +901,7 @@ class PageRenderer(QtCore.QObject):
             self._on_task_finished,
             extras,
             debug,
+            None if memo is None else memo[1],
         )
         with self._state:
             self._task = task
@@ -913,7 +933,8 @@ class PageRenderer(QtCore.QObject):
         return kept[3]
 
     def cancel(self) -> None:
-        """Drop the pending render, if any, and the image a tagged render kept."""
+        """Drop the pending render, if any, and all that earlier renders kept."""
+        self._output_memo = None
         with self._state:
             task, self._task = self._task, None
             self._kept = None

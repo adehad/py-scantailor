@@ -4,7 +4,7 @@ This module provides functions for generating final output images
 with binarization, despeckling, dewarping, and other processing.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 
@@ -100,6 +100,79 @@ _EDGE_SMOOTHING_PATTERNS = (
 )
 _BILEVEL_GRAY_SPLIT = 128
 _COLOR_CHANNELS = 3
+
+# Settings that do not change the ink before despeckling, nor the gray page and
+# picture mask before binarising. Leaving one out only costs a recomputation,
+# while listing one that matters shows the user a stale page.
+_UNREAD_BEFORE_DESPECKLING = {"despeckle_level": True, "despeckle_factor": True}
+_UNREAD_BEFORE_BINARISING = {
+    **_UNREAD_BEFORE_DESPECKLING,
+    "binarization": {
+        "method",
+        "threshold_adjustment",
+        "window_size",
+        "sauvola_coef",
+        "wolf_coef",
+        "wolf_lower_bound",
+        "wolf_upper_bound",
+        "bradley_coef",
+        "edge_div_kep",
+        "edge_div_kbd",
+        "morphological_smoothing",
+    },
+}
+
+
+@dataclass
+class OutputSteps:
+    """What a render works out on the way, for a later render to start from.
+
+    Attributes:
+        inputs: Names the page, its pixels and its geometry by value.
+        params: The output parameters.
+        black_on_white: The measured polarity; None when it was not needed.
+        view: The page at output resolution, before Output changes it.
+        gray: Black and white output only: the gray page that is binarised.
+        picture: Mixed output only: the detected picture mask.
+        ink: The binary page before despeckling, 0 is ink.
+    """
+
+    inputs: Hashable
+    params: Params
+    black_on_white: bool | None = None
+    view: NDArray[np.uint8] | None = None
+    gray: NDArray[np.uint8] | None = None
+    picture: NDArray[np.bool_] | None = None
+    ink: NDArray[np.uint8] | None = None
+
+    def start(self, params: Params) -> OutputSteps:
+        """Return the steps a render of the same inputs with ``params`` can skip.
+
+        Args:
+            params (scantailor.filters.output.params.Params): Output parameters.
+
+        Returns:
+            OutputSteps: A new record without the results that would differ.
+        """
+
+        def same(unread: dict) -> bool:
+            mine, theirs = self.params, params
+            return mine.model_dump(exclude=unread) == theirs.model_dump(exclude=unread)
+
+        steps = replace(self, params=params)
+        if self.params.output_dpi != params.output_dpi:
+            steps.view = None
+        if not same(_UNREAD_BEFORE_BINARISING):
+            steps.gray = steps.picture = None
+        if not same(_UNREAD_BEFORE_DESPECKLING):
+            steps.ink = None
+        return steps
+
+    def freeze(self) -> None:
+        """Make the arrays read-only, because later renders share them."""
+        for array in (self.view, self.gray, self.picture, self.ink):
+            if array is not None:
+                array.flags.writeable = False
 
 
 @dataclass
@@ -207,6 +280,7 @@ def generate_output(
     keep_despeckle_source: bool = False,
     source_outline: Polygon | None = None,
     dbg: DebugImages | None = None,
+    steps: OutputSteps | None = None,
 ) -> OutputResult:
     """Generate the output image according to parameters.
 
@@ -248,6 +322,8 @@ def generate_output(
             ``image`` is all source.
         dbg (DebugImages | None): Receives the intermediate images of the
             generation, the illumination estimate and the despeckling.
+        steps (OutputSteps | None): Results to take over where they are set, and
+            the place to leave this render's. They stay in memory with it.
 
     Returns:
         OutputResult with the processed image.
@@ -274,20 +350,28 @@ def generate_output(
 
     fill_masks, was_dewarped = page.fill_zones, page.was_dewarped
     if params.color_mode == ColorMode.BLACK_AND_WHITE:
-        gray, ink_colors = _binarization_gray(
-            page.image, params, render, page.layout, dbg
-        )
-        keep = page.layout.keep
+        gray, ink_colors = None if steps is None else steps.gray, None
+        if gray is None or render.color_segmentation:
+            gray, ink_colors = _binarization_gray(
+                page.image, params, render, page.layout, dbg
+            )
+        binary = None if steps is None else steps.ink
+        keep = page.layout.keep if binary is None else None
         # Python frees an array only once no frame refers to it. The steps from
         # here on set a page's memory peak, and the page's own pixels and masks
         # would only add to it.
         del image, layout, page
-        binary = _binarized_and_cropped(gray, keep, params, render, dbg)
-        del gray, keep
-        if render.morphological_smoothing:
-            binary = _morphological_smooth(binary, dbg)
+        if steps is not None:
+            steps.gray = gray
+        if binary is None:
+            binary = _binarized_and_cropped(gray, keep, params, dbg)
+            del gray, keep
+            if render.morphological_smoothing:
+                binary = _morphological_smooth(binary, dbg)
+        if steps is not None:
+            steps.ink = binary
         # Despeckling stays the last step that changes which pixels are ink.
-        source = binary.copy() if keep_despeckle_source else None
+        source = binary if keep_despeckle_source else None
         binary = _despeckle(binary, params.despeckle_strength, params.output_dpi, dbg)
         result = _binary_result(binary, ink_colors, params, render, dbg)
         result.despeckle_source = source
@@ -305,6 +389,7 @@ def generate_output(
             page.picture_layers,
             keep_despeckle_source,
             dbg,
+            steps,
         )
 
     if fill_masks:
@@ -666,9 +751,9 @@ def _binarization_gray(
 
     Returns:
         tuple[numpy.ndarray of numpy.uint8, _InkColors | None]: The gray page
-            in black-on-white polarity, illumination normalised when ``render``
-            asks and Wiener filtered, and what the ink takes its colours from,
-            None without colour segmentation.
+            in black-on-white polarity, illumination normalised, Wiener filtered
+            and smoothed as ``params`` ask, and what the ink takes its colours
+            from, None without colour segmentation.
     """
     if not params.black_on_white:
         image = _invert_polarity(image)
@@ -679,6 +764,7 @@ def _binarization_gray(
         dbg.add(gray, "maybeNormalized")
     gray = _wiener_gray(gray, params.color_common)
     color_page = _segmentation_source(image, gray, params, render)
+    gray = _smoothed(gray, params, render, dbg)
     return gray, None if color_page is None else _InkColors(color_page, layout)
 
 
@@ -686,7 +772,6 @@ def _binarized_and_cropped(
     gray: NDArray[np.uint8],
     keep: NDArray[np.bool_] | None,
     params: Params,
-    render: RenderParams,
     dbg: DebugImages | None = None,
 ) -> NDArray[np.uint8]:
     """Binarise a gray page and fill what lies outside the kept area.
@@ -696,13 +781,12 @@ def _binarized_and_cropped(
         keep (numpy.ndarray of bool | None): True where pixels are kept; None
             keeps them all.
         params (scantailor.filters.output.params.Params): Output parameters.
-        render (RenderParams): Flags derived from ``params``.
-        dbg (DebugImages | None): Receives each step's image.
+        dbg (DebugImages | None): Receives the binary page.
 
     Returns:
         numpy.ndarray of numpy.uint8: Binary page, 0 is ink and 255 background.
     """
-    binary = _binarize_page(gray, params, render, dbg)
+    binary = _binarize(gray, params.binarization)
     if keep is not None:
         margin = 0 if params.color_common.filling_color == FillingColor.BLACK else 255
         binary = fill_masked(binary, ~keep, margin)
@@ -869,6 +953,7 @@ def _generate_mixed_output(
     picture_layers: PictureLayers,
     keep_despeckle_source: bool = False,
     dbg: DebugImages | None = None,
+    steps: OutputSteps | None = None,
 ) -> OutputResult:
     """Generate mixed output: pictures keep their grays or colours, text is binarised.
 
@@ -887,6 +972,7 @@ def _generate_mixed_output(
         keep_despeckle_source (bool): Keep the text before despeckling in the
             result.
         dbg (DebugImages | None): Receives each step's image.
+        steps (OutputSteps | None): As for ``generate_output``.
 
     Returns:
         OutputResult: New uint8 array with the shape of the input. Text pixels
@@ -910,20 +996,30 @@ def _generate_mixed_output(
             else _with_brightness(image, normalized_gray),
             "maybeNormalized",
         )
-    text_gray = _wiener_gray(
-        raw_gray if normalized_gray is None else normalized_gray, color_options
-    )
 
     dpi = params.output_dpi
     dpi_pair = (dpi.horizontal, dpi.vertical)
-    binary = _binarize_page(text_gray, params, render, dbg)
-    if layout.keep is not None:
-        binary = fill_masked(binary, ~layout.keep, 255)
-    if dbg is not None:
-        dbg.add(binary, "binarized_and_cropped")
-    if render.morphological_smoothing:
-        binary = _morphological_smooth(binary, dbg)
-    picture = detect_picture_mask(text_gray, dpi_pair, params.picture_shape, dbg)
+    binary, picture = (None, None) if steps is None else (steps.ink, steps.picture)
+    if binary is None or picture is None:
+        text_gray = _wiener_gray(
+            raw_gray if normalized_gray is None else normalized_gray, color_options
+        )
+        if binary is None:
+            smoothed = _smoothed(text_gray, params, render, dbg)
+            binary = _binarize(smoothed, params.binarization)
+            del smoothed
+            if layout.keep is not None:
+                binary = fill_masked(binary, ~layout.keep, 255)
+            if dbg is not None:
+                dbg.add(binary, "binarized_and_cropped")
+            if render.morphological_smoothing:
+                binary = _morphological_smooth(binary, dbg)
+        if picture is None:
+            picture = detect_picture_mask(
+                text_gray, dpi_pair, params.picture_shape, dbg
+            )
+    if steps is not None:
+        steps.ink, steps.picture = binary, picture
     if dbg is not None:
         dbg.add(~picture, "bwMask")
 
@@ -1113,18 +1209,18 @@ def _smooth_gray(gray: NDArray[np.uint8], dpi: Dpi) -> NDArray[np.uint8]:
     return savgol_filter_2d(gray, window, degree, degree)
 
 
-def _binarize_page(
+def _smoothed(
     gray: NDArray[np.uint8],
     params: Params,
     render: RenderParams,
     dbg: DebugImages | None = None,
 ) -> NDArray[np.uint8]:
-    """Smooth if asked and binarise a gray page; 0 is ink."""
+    """Smooth a gray page for binarisation if asked, else return it as is."""
     if render.savitzky_golay_smoothing:
         gray = _smooth_gray(gray, params.output_dpi)
         if dbg is not None:
             dbg.add(gray, "smoothed")
-    return _binarize(gray, params.binarization)
+    return gray
 
 
 def _posterize(
