@@ -1,5 +1,6 @@
 """Horizontal shadows are removed before Deskew measures the skew."""
 
+import tracemalloc
 from pathlib import Path
 
 import numpy as np
@@ -171,3 +172,24 @@ def test_halving_marks_ink_where_two_of_four_sources_are_ink(
 
     assert halved.dtype == np.uint8
     np.testing.assert_array_equal(halved, expected)
+
+
+def test_a_page_dark_under_a_shadow_is_cleaned_within_7_bytes_a_pixel(
+    one_opencv_thread,
+):
+    """The labels take four bytes a pixel; the shadow's own labels would add as many."""
+    page = np.full((1600, 1200), 255, dtype=np.uint8)
+    page[100:1500, 50:1150] = 0
+    remove_horizontal_shadows(page[:200, :300], DPI_300)
+
+    tracemalloc.start()
+    try:
+        before, _ = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        cleaned = remove_horizontal_shadows(page, DPI_300)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert (cleaned == 255).all()
+    assert peak - before <= 7 * page.size
