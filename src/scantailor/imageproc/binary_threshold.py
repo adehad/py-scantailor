@@ -7,7 +7,7 @@ same scan lands on the same pixels.
 import numpy as np
 from numpy.typing import NDArray
 
-from scantailor.imageproc.filters import qgray
+from scantailor.imageproc.filters import gray_histogram, qgray
 
 _GRAY_LEVELS = 256
 
@@ -45,7 +45,7 @@ def otsu_threshold(gray: NDArray[np.uint8]) -> int:
     Returns:
         int: The threshold; a pixel is black when its level is below it.
     """
-    histogram = np.bincount(gray.ravel(), minlength=_GRAY_LEVELS)
+    histogram = gray_histogram(gray)
     pixels_by_threshold = np.cumsum(histogram)
     moment_by_threshold = np.cumsum(histogram * np.arange(_GRAY_LEVELS, dtype=np.int64))
     total_pixels = int(pixels_by_threshold[-1])
