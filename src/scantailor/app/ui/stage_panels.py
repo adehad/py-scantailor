@@ -41,7 +41,6 @@ from scantailor.app.ui.options_widgets import (
     page_split,
     select_content,
 )
-from scantailor.app.ui.page_renderer import bgr_to_rgb
 from scantailor.app.ui.source_cache import SourceCache
 from scantailor.app.ui.widgets.help_icon import install_help_icons
 from scantailor.core.black_on_white_estimator import is_black_on_white
@@ -1028,7 +1027,7 @@ class StagePanels(QtCore.QObject):
         if extras is not self._fed_extras:
             self._fed_extras = extras
             self._fed_model = None
-            page = bgr_to_rgb(extras.page)
+            page = numpy_to_qimage(extras.page, bgr=True)
             shown = None if view._fit_mode else _ViewState.of(view)
             view.set_tab_image(ImageViewTab.DEWARPING, page)
             view.set_tab_image(ImageViewTab.PICTURE_ZONES, page)

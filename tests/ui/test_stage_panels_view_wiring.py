@@ -183,6 +183,28 @@ class TestFillZonesTabPicture:
         assert ImageViewTab.FILL_ZONES not in view._tab_images
 
 
+def test_the_dewarping_and_picture_zone_tabs_draw_from_the_renders_own_page():
+    panels = _panels(FilterStage.OUTPUT)
+    view = panels.view
+    assert isinstance(view, OutputImageView)
+    panels._stage_image = np.full((HEIGHT, WIDTH), 200, dtype=np.uint8)
+    view.set_image(panels._stage_image)
+    xform = ImageTransformation.from_size(WIDTH, HEIGHT, Dpi.uniform(300))
+
+    for blue in (10, 20):  # The second render finds Dewarping open.
+        page = np.full((HEIGHT, WIDTH, 3), (blue, 50, 90), dtype=np.uint8)
+        panels.set_output_extras(OutputExtras(page, None, 300))
+        panels._feed_output_tabs(view, OutputParams(), xform, np.ones(2))
+
+        dewarping, picture_zones = ImageViewTab.DEWARPING, ImageViewTab.PICTURE_ZONES
+        for tab in (dewarping, picture_zones, dewarping):
+            view.set_current_tab(tab)
+            assert view.image is not None
+            assert view.image.pixelColor(5, 5).getRgb()[:3] == (90, 50, blue)
+            shown = np.frombuffer(view.image.constBits(), np.uint8)
+            assert np.shares_memory(shown, page)
+
+
 class TestFillZonesOnDewarpedOutput:
     """Zones are stored on the page and drawn on the output, as upstream does."""
 
