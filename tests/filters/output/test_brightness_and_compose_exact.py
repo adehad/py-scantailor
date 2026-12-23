@@ -108,8 +108,8 @@ def _reference_compose(
     return result
 
 
-# OpenCV takes an array of 4 x 1 for a scalar.
-@pytest.mark.parametrize("size", [(41, 29), (4, 1), (1, 1)])
+# OpenCV takes an array of 4 x 1 for a scalar. The largest page takes several strips.
+@pytest.mark.parametrize("size", [(41, 29), (4, 1), (1, 1), (1000, 800)])
 @pytest.mark.parametrize("channels", [None, 3, 4], ids=["gray", "bgr", "bgra"])
 def test_composed_text_over_a_picture_matches_the_masked_assignment(channels, size):
     """Text pixels become 0 or 255 in each colour channel; alpha and the rest keep."""

@@ -9,6 +9,7 @@ mixed output.
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import reduce
 
 import cv2
 import numpy as np
@@ -29,6 +30,7 @@ from scantailor.imageproc.pictures import (
     find_picture_rectangles,
 )
 from scantailor.imageproc.posterizer import posterize
+from scantailor.imageproc.row_bands import RowBand, map_row_strips
 
 from .binarization import ColorSegmenterOptions
 from .color_options import ColorCommonOptions, PosterizationOptions
@@ -38,6 +40,9 @@ from .render_params import RenderParams
 
 _PURE_WHITE = 255
 _COLOR_CHANNELS = 3
+# Bytes per pixel of a strip while pure black and white are sought: the split
+# channels, their extremes and the masks.
+_RESERVE_BYTES_PER_PIXEL = 8
 
 
 def detect_picture_mask(
@@ -276,11 +281,18 @@ def _reserve_black_and_white(
     That keeps pictures free of the two levels the text part uses.
     """
     result = image.copy()
-    # The ranges take any alpha.
-    black = cv2.inRange(image, (0, 0, 0, 0), (0, 0, 0, 255))
-    white = cv2.inRange(image, (255, 255, 255, 0), (255, 255, 255, 255))
-    _shift_colors(result, 1, region & (black != 0))
-    _shift_colors(result, -1, region & (white != 0))
+
+    def reserve(strip: RowBand) -> None:
+        # Alpha does not count.
+        colors = cv2.split(image[strip.rows])[:_COLOR_CHANNELS]
+        black = reduce(cv2.max, colors) == 0
+        white = reduce(cv2.min, colors) == _PURE_WHITE
+        for levels, found in ((1, black), (-1, white)):
+            found &= region[strip.rows]
+            if found.any():
+                _shift_colors(result[strip.rows], levels, found)
+
+    map_row_strips(image.shape, _RESERVE_BYTES_PER_PIXEL, reserve)
     return result
 
 

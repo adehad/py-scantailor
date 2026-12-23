@@ -133,7 +133,9 @@ def remap_with_maps(
             bg = (background_color, background_color, background_color)
         else:
             bg = background_color[:3]
-        dst = np.full((dst_height, dst_width, 3), bg, dtype=np.uint8)
+        # NumPy copies whole rows faster than it repeats a few bytes per pixel.
+        row = np.full((dst_width, 3), bg, dtype=np.uint8)
+        dst = np.full((dst_height, dst_width, 3), row)
     elif src.ndim == 3 and src.shape[2] == 4:
         # RGBA/BGRA
         if isinstance(background_color, int):
@@ -142,7 +144,8 @@ def remap_with_maps(
             bg = (*background_color, 255)
         else:
             bg = background_color
-        dst = np.full((dst_height, dst_width, 4), bg, dtype=np.uint8)
+        row = np.full((dst_width, 4), bg, dtype=np.uint8)
+        dst = np.full((dst_height, dst_width, 4), row)
     else:
         raise ValueError(f"Unsupported image format with shape {src.shape}")
 

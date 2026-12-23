@@ -857,7 +857,7 @@ def _colour_image(bgr: NDArray[np.uint8], *, palette: bool) -> Image.Image:
     """
     indexed = to_indexed(bgr, _MAX_PALETTE_COLOURS) if palette else None
     if indexed is None:
-        return Image.fromarray(np.ascontiguousarray(bgr[..., ::-1]), mode="RGB")
+        return Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), mode="RGB")
     colours, indices = indexed
     if np.all(colours == colours[:, :1]):
         return Image.fromarray(np.ascontiguousarray(bgr[..., 0]), mode="L")
@@ -921,8 +921,8 @@ def write_image(
         )
         compression = _PILLOW_COMPRESSION[chosen.color]
     elif pixels.dtype == np.uint8 and pixels.ndim == 3 and pixels.shape[2] == 4:
-        bgra_to_rgba = pixels[..., [2, 1, 0, 3]]
-        image = Image.fromarray(np.ascontiguousarray(bgra_to_rgba), mode="RGBA")
+        rgba = cv2.cvtColor(pixels, cv2.COLOR_BGRA2RGBA)
+        image = Image.fromarray(rgba, mode="RGBA")
         compression = _PILLOW_COMPRESSION[chosen.color]
         if compression == _PILLOW_COMPRESSION[TiffCompression.JPEG]:
             # libtiff's JPEG codec has no place for an alpha sample.
