@@ -24,6 +24,8 @@ unset PYTEST_XDIST_AUTO_NUM_WORKERS          # back to one per core
 
 An explicit `-n N` on the command line wins over the variable.
 
+Use the smallest input that fails without the code under test. Estimate memory before testing extreme sizes, windows or DPIs, because workers share the machine's RAM.
+
 ## Locale
 
 `--qt-locale=sv_SE` makes a Qt locale the default for the whole run, as a user's system locale would. Tests compare the numbers a widget shows, read back with `tests/ui/locale_numbers.py`, not the formatted text, so they pass under any locale. Run the UI tests under a decimal-comma locale after changing how a label or a test formats numbers:
