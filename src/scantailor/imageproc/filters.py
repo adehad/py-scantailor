@@ -29,14 +29,15 @@ _GRAY_FROM_BGR = (
 _GRAY_FROM_BGRA = (
     np.array([[_LUMA_B, _LUMA_G, _LUMA_R, 0, -15.5]], dtype=np.float32) / _LUMA_SCALE
 )
-# Bytes of float temporaries per pixel of a band: the float64 pixels, their two
-# box sums, the mean, variance, gain and filtered values, and the masks.
-_WIENER_BYTES_PER_PIXEL = 72
+# Bytes of float64 temporaries per pixel of a band: the pixels, the mean, the
+# variance, the gain, the filtered values and one product, and two masks.
+_WIENER_BYTES_PER_PIXEL = 50
+# A band of 16 MiB is some 160 rows of a page 2000 pixels wide, which keeps the
+# window's rows that a band reads twice under a tenth of it.
+_WIENER_BAND_BYTES = 16 << 20
 # Bytes per pixel of a band: the float32 sums, their two roundings and the mask
 # of the pixels where these differ.
 _SAVGOL_BYTES_PER_PIXEL = 7
-# Float32 temporaries per pixel of rescaling three colour channels.
-_RESCALE_BYTES_PER_PIXEL = 56
 # The int16 shift and one channel's sum, per pixel of a strip.
 _BRIGHTNESS_BYTES_PER_PIXEL = 4
 # Bands that fit a core's cache.
@@ -224,46 +225,83 @@ def wiener_filter(
     if image.size == 0:
         return image.copy()
 
+    noise_variance = noise_sigma * noise_sigma
+    result = np.empty_like(image)
+
+    def band(rows: RowBand) -> None:
+        result[rows.rows] = _wiener_rows(
+            image[rows.padded], rows, image.shape, (width, height), noise_variance
+        )
+
+    map_row_bands(
+        image.shape[0],
+        height,
+        image.shape[1] * _WIENER_BYTES_PER_PIXEL,
+        band,
+        band_bytes=_WIENER_BAND_BYTES,
+    )
+    return result
+
+
+def _wiener_rows(
+    padded_gray: NDArray[np.uint8],
+    rows: RowBand,
+    shape: tuple[int, ...],
+    window: tuple[int, int],
+    noise_variance: float,
+) -> NDArray[np.uint8]:
+    """Wiener filter the rows of one band of a gray image.
+
+    Box sums of whole numbers are exact, so a band that reads a window's height
+    of rows beyond its own gives the whole image's values.
+
+    Args:
+        padded_gray (NDArray[np.uint8]): The band's rows with their halo,
+            ``rows.padded`` of the image.
+        rows (RowBand): The band.
+        shape (tuple[int, ...]): Shape of the whole image, rows first.
+        window (tuple[int, int]): Window (width, height).
+        noise_variance (float): Noise variance in squared gray levels.
+
+    Returns:
+        NDArray[np.uint8]: The filtered rows ``rows.rows``.
+    """
+    width, height = window
     box = {
         "ksize": (width, height),
         "anchor": (width // 2, height // 2),
         "normalize": False,
         "borderType": cv2.BORDER_CONSTANT,
     }
-    row_area = _samples_in_window(image.shape[0], height)
-    column_area = _samples_in_window(image.shape[1], width)
-    noise_variance = noise_sigma * noise_sigma
-    result = np.empty_like(image)
-
-    def band(rows: RowBand) -> None:
-        # Box sums of whole numbers are exact, so a band that reads a window's
-        # height of rows beyond its own gives the whole image's values.
-        padded = image[rows.padded].astype(np.float64)
-        pixels = padded[rows.inside]
-        area = row_area[rows.rows, None] * column_area
-        mean = cv2.boxFilter(padded, cv2.CV_64F, **box)[rows.inside] / area
-        squares = cv2.boxFilter(padded * padded, cv2.CV_64F, **box)[rows.inside]
-        variance = squares / area - mean * mean
-        active = variance > _VARIANCE_EPSILON
-        gain = np.maximum(variance - noise_variance, 0.0) / np.where(
-            active, variance, 1.0
-        )
-        filtered = np.clip(
-            mean + (pixels - mean) * gain + _TRUNCATION_GUARD, 0.0, 255.0
-        )
-        # npd: ok the Wiener gain needs float64
-        result[rows.rows] = np.where(active, filtered, pixels).astype(np.uint8)
-
-    map_row_bands(
-        image.shape[0], height, image.shape[1] * _WIENER_BYTES_PER_PIXEL, band
+    area = _samples_in_window(shape[0], height)[rows.rows, None] * _samples_in_window(
+        shape[1], width
     )
-    return result
+    padded = padded_gray.astype(np.float64)
+    pixels = padded[rows.inside]
+    mean = cv2.boxFilter(padded, cv2.CV_64F, **box)[rows.inside]
+    mean /= area
+    variance = cv2.boxFilter(padded * padded, cv2.CV_64F, **box)[rows.inside]
+    variance /= area
+    variance -= mean * mean
+    flat = variance <= _VARIANCE_EPSILON
+    gain = variance - noise_variance
+    np.maximum(gain, 0.0, out=gain)
+    variance[flat] = 1.0
+    gain /= variance
+    filtered = pixels - mean
+    filtered *= gain
+    filtered += mean
+    filtered += _TRUNCATION_GUARD
+    np.clip(filtered, 0.0, 255.0, out=filtered)
+    np.copyto(filtered, pixels, where=flat)
+    return filtered.astype(np.uint8)  # npd: ok the Wiener gain needs float64
 
 
 def wiener_color_filter(
     image: NDArray[np.uint8],
     window_size: int | tuple[int, int] = 5,
     coef: float = 0.0,
+    brightness: NDArray[np.uint8] | None = None,
 ) -> NDArray[np.uint8]:
     """Denoise the brightness of a gray or colour image and keep its hues.
 
@@ -275,32 +313,52 @@ def wiener_color_filter(
             modified; an alpha channel is passed through.
         window_size (int | tuple[int, int]): Window as one side or (width, height).
         coef (float): Noise strength from 0 to 1 (sigma is 255 * coef). Zero or
-            less returns an unchanged copy.
+            less filters nothing.
+        brightness (NDArray[np.uint8] | None): Luma to give the image first, as
+            ``replace_brightness`` does, a band at a time, so that no page at
+            that brightness is held; None filters the image as it is.
 
     Returns:
         NDArray[np.uint8]: New image of the same shape.
     """
     width, height = _window_shape(window_size)
-    if coef <= 0.0 or image.size == 0:
+    if image.size == 0:
         return image.copy()
+    if coef <= 0.0:
+        if brightness is None:
+            return image.copy()
+        return replace_brightness(image, brightness)
 
-    gray = bgr_to_gray(image)
-    smooth = wiener_filter(gray, (width, height), 255.0 * coef)
+    noise_sigma = 255.0 * coef
+    noise_variance = noise_sigma * noise_sigma
     result = image.copy()
 
-    def rescale(strip: RowBand) -> None:
-        before = gray[strip.rows].astype(np.float32)
-        after = smooth[strip.rows].astype(np.float32)
+    def band(rows: RowBand) -> None:
+        pixels = image[rows.padded]
+        if brightness is not None:
+            pixels = _rows_at_brightness(pixels, brightness[rows.padded])
+        gray = bgr_to_gray(pixels)
+        after = _wiener_rows(
+            gray, rows, image.shape, (width, height), noise_variance
+        ).astype(np.float32)
+        before = gray[rows.inside].astype(np.float32)
         scale = (after + 1.0) / (before + 1.0)
         delta = after - before * scale
+        pixels = pixels[rows.inside]
         if image.ndim == 2:
-            result[strip.rows] = _apply_scale(image[strip.rows], scale, delta)
+            result[rows.rows] = _apply_scale(pixels, scale, delta)
         else:
-            result[strip.rows, :, :3] = _apply_scale(
-                image[strip.rows, :, :3], scale[..., None], delta[..., None]
+            result[rows.rows, :, :3] = _apply_scale(
+                pixels[..., :3], scale[..., None], delta[..., None]
             )
 
-    map_row_strips(image.shape, _RESCALE_BYTES_PER_PIXEL, rescale)
+    map_row_bands(
+        image.shape[0],
+        height,
+        image.shape[1] * _WIENER_BYTES_PER_PIXEL,
+        band,
+        band_bytes=_WIENER_BAND_BYTES,
+    )
     return result
 
 
@@ -336,6 +394,17 @@ def replace_brightness(
     return result
 
 
+def _rows_at_brightness(
+    pixels: NDArray[np.uint8], brightness: NDArray[np.uint8]
+) -> NDArray[np.uint8]:
+    """``replace_brightness`` of a few rows, without a copy for gray rows."""
+    if pixels.ndim == 2:
+        return brightness
+    lit = pixels.copy()
+    _write_at_brightness(pixels, brightness, lit)
+    return lit
+
+
 def _write_at_brightness(
     pixels: NDArray[np.uint8],
     brightness: NDArray[np.uint8],
@@ -364,9 +433,12 @@ def _apply_scale(
     delta: NDArray[np.float32],
 ) -> NDArray[np.uint8]:
     """Return ``channels * scale + delta`` clipped to 0..255 and rounded."""
-    value = channels.astype(np.float32) * scale + delta
-    # npd: ok the per-pixel scale is fractional
-    return (np.clip(value, 0.0, 255.0) + 0.5).astype(np.uint8)
+    value = channels.astype(np.float32)
+    value *= scale
+    value += delta
+    np.clip(value, 0.0, 255.0, out=value)
+    value += 0.5
+    return value.astype(np.uint8)  # npd: ok the per-pixel scale is fractional
 
 
 def _savgol_hat_matrix(window: int, degree: int) -> NDArray[np.float64]:
