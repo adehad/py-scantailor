@@ -14,13 +14,20 @@ from scantailor.core.batch import (
     _PageJob,
     _PhaseConfig,
     _render_page,
+    apply_stage_params,
     collect_effective_stage_params,
     collect_stage_defaults,
+    collect_stage_params,
 )
 from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
-from scantailor.core.pipeline import PipelineOptions, hand_over, process_page
-from scantailor.core.stage_sequence import StageSequence
+from scantailor.core.pipeline import (
+    PipelineOptions,
+    detect_geometry,
+    hand_over,
+    process_page,
+)
+from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.output import generator
 from scantailor.filters.output.dewarping_options import DewarpingMode
 
@@ -93,9 +100,9 @@ def test_a_scan_handed_over_gives_the_same_page_and_is_then_refused(
     assert given.metadata == kept.metadata
     state = states[-1]
     assert geometry_bytes[0] < 4096
-    with pytest.raises(RuntimeError, match="dropped"):
+    with pytest.raises(RuntimeError, match="freed"):
         _ = state.source
-    with pytest.raises(RuntimeError, match="dropped"):
+    with pytest.raises(RuntimeError, match="freed"):
         _ = state.source_gray
 
 
@@ -134,3 +141,73 @@ def test_a_batch_worker_frees_its_scan_before_output_works_on_the_page(
     _render_page(_PageJob(page, config, tmp_path / "out" / "a.tif"))
 
     assert alive_in_output == [False]
+
+
+def test_a_batch_worker_frees_its_scan_in_the_geometry_pass_once_it_has_the_gray(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "a.tif"
+    write_image(source, _text_page(), Dpi.uniform(300))
+    page = _page_id(source)
+    stages = _stages(page, DewarpingMode.OFF)
+    config = _PhaseConfig(
+        token=uuid.uuid4().hex,
+        stage_params=batch._dump_entries(collect_stage_params(stages, [page])),
+        defaults=collect_stage_defaults(stages),
+        default_dpi=300,
+        end_stage=FilterStage.PAGE_LAYOUT,
+    )
+    scans = []
+    load_page = batch.load_page
+
+    def loading(*args, **kwargs):
+        loaded = load_page(*args, **kwargs)
+        scans.append(weakref.ref(loaded.pixels))
+        return loaded
+
+    alive_at = {}
+    process_stage = pipeline._process_stage
+
+    def recording(state, page_id, sequence, stage, options, detect):
+        alive_at[stage] = scans[-1]() is not None
+        return process_stage(state, page_id, sequence, stage, options, detect)
+
+    monkeypatch.setattr(batch, "load_page", loading)
+    monkeypatch.setattr(pipeline, "_process_stage", recording)
+
+    params, _ = batch._detect_page(_PageJob(page, config))
+
+    assert alive_at[FilterStage.FIX_ORIENTATION]
+    assert not alive_at[FilterStage.PAGE_SPLIT]
+    kept = _stages(page, DewarpingMode.OFF)
+    scan = load_page(page.image_id, None, min_dpi=pipeline.DETECTION_DPI)
+    options = PipelineOptions(dpi=scan.resolution(), end_stage=config.end_stage)
+    detect_geometry(scan.pixels, page, kept, options, full_size=scan.full_size)
+    apply_stage_params(stages, batch._load_entries(params))
+    assert collect_effective_stage_params(
+        stages, [page]
+    ) == collect_effective_stage_params(kept, [page])
+
+
+def test_a_scan_handed_over_is_still_there_to_render_a_stage_before_output():
+    page = _page_id()
+    options = PipelineOptions(dpi=300.0, end_stage=FilterStage.SELECT_CONTENT)
+    kept = process_page(_text_page(), page, _stages(page, DewarpingMode.OFF), options)
+
+    given = process_page(
+        hand_over(_text_page()), page, _stages(page, DewarpingMode.OFF), options
+    )
+
+    assert np.array_equal(given.image, kept.image)
+
+
+def test_a_scan_handed_over_still_reaches_output_in_a_run_that_does_not_render():
+    page = _page_id()
+    options = PipelineOptions(dpi=300.0, render_image=False)
+    kept = process_page(_text_page(), page, _stages(page, DewarpingMode.OFF), options)
+
+    given = process_page(
+        hand_over(_text_page()), page, _stages(page, DewarpingMode.OFF), options
+    )
+
+    assert np.array_equal(given.image, kept.image)

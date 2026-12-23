@@ -187,7 +187,8 @@ class PipelineOptions:
             the pipeline.
         render_image: False when a run that ends before Output is only wanted
             for its parameters and transformation; ``PipelineResult.image`` is
-            then the source instead of a resampled view.
+            then the source instead of a resampled view, or the source's gray
+            when the source was handed over.
         black_on_white_detection: Whether Deskew and Select Content invert a
             page of light content on a dark background before detecting on it,
             and whether Output takes that polarity.
@@ -307,15 +308,21 @@ class _PageState:
             RuntimeError: If ``drop_source`` let go of them.
         """
         if self._source is None:
-            msg = "the page's source was dropped once Output had its view"
+            msg = "the page's source was handed over and has been freed"
             raise RuntimeError(msg)
         return self._source
+
+    @property
+    def has_source(self) -> bool:
+        """Whether ``source`` is still held."""
+        return self._source is not None
 
     def drop_source(self, keep_gray: bool = False) -> None:
         """Free the source, if it is this state's alone, and what was made from it.
 
-        The view must have been rendered, since nothing can render it after.
-        A source that the caller still holds stays as it is.
+        Nothing can render a view of the page after, so every view still
+        wanted must exist by then. A source that the caller still holds stays
+        as it is.
 
         Args:
             keep_gray (bool): Keep ``source_gray``, for a step that still reads it.
@@ -600,7 +607,8 @@ def process_page(
     Args:
         image: Input image to process, which stays the caller's and is only
             read; or the function ``hand_over`` made of it, in which case
-            Output frees the image as soon as it has resampled it.
+            Output frees the image as soon as it has resampled it, and a run
+            that renders nothing as soon as it has the image's gray.
         page_id: The page ID for parameter lookup.
         sequence: The stage sequence with configured filters.
         options: Pipeline execution options.
@@ -764,7 +772,8 @@ def _run_stages(
         sequence: The stage sequence.
         options: Pipeline options.
         detect_from: First stage allowed to run detection.
-        render: If False, skip resampling; the result image is the source.
+        render: If False, skip resampling; the result image is the source,
+            or its gray when the source was handed over.
         full_size: Width and height of the decoded image ``image`` was shrunk
             from; None when ``image`` is that image. Only a run that stops
             before Output and does not render can take a shrunk image.
@@ -792,6 +801,9 @@ def _run_stages(
     dewarp_metrics: DewarpMetrics | None = None
     auto_zones: AutoPictureZones | None = None
 
+    # The stages that only detect read the gray alone; a rendered view and
+    # Output read the colour source.
+    only_detects = not render and options.end_stage < FilterStage.OUTPUT
     with logger.contextualize(page=page_name(page_id)):
         for stage in FilterStage:
             if stage > options.end_stage:
@@ -821,6 +833,8 @@ def _run_stages(
                     stage_meta = _process_stage(
                         state, page_id, sequence, stage, options, detect
                     )
+                if only_detects and stage == FilterStage.FIX_ORIENTATION:
+                    state.drop_source(keep_gray=True)
                 if stage < options.start_stage:
                     continue
                 if not render or stage == options.end_stage:
@@ -832,8 +846,12 @@ def _run_stages(
                 metadata[stage.name] = stage_meta
 
     if output_image is None:
-        skip_pixels = options.detect_only or not render
-        output_image = state.source if skip_pixels else state.view()
+        if render and not options.detect_only:
+            output_image = state.view()
+        elif state.has_source:
+            output_image = state.source
+        else:
+            output_image = state.source_gray
 
     return PipelineResult(
         image=output_image,
@@ -1697,7 +1715,7 @@ def fix_aggregate_page_size(
 
 
 def detect_geometry(
-    image: NDArray[np.uint8],
+    image: NDArray[np.uint8] | Callable[[], NDArray[np.uint8]],
     page_id: PageId,
     sequence: StageSequence,
     options: PipelineOptions,
@@ -1710,7 +1728,9 @@ def detect_geometry(
     image, within the difference the shrinking makes to the pixels.
 
     Args:
-        image (NDArray[np.uint8]): The decoded image, before Fix Orientation.
+        image (NDArray[np.uint8] | Callable[[], NDArray[np.uint8]]): The
+            decoded image, before Fix Orientation, or the function
+            ``hand_over`` made of it; see ``process_page``.
         page_id (PageId): The page.
         sequence (StageSequence): Stages that store the page's parameters.
         options (PipelineOptions): ``dpi`` is the full-size image's resolution;
