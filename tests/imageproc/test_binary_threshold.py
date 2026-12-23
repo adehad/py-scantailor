@@ -1,5 +1,7 @@
 """Gray conversion and Otsu threshold used by page split detection."""
 
+import tracemalloc
+
 import numpy as np
 import pytest
 
@@ -72,3 +74,14 @@ class TestOtsuThreshold:
 
     def test_a_single_tone_gives_zero(self) -> None:
         assert otsu_threshold(np.full((4, 4), 128, dtype=np.uint8)) == 0
+
+    def test_a_page_and_a_region_of_it_are_counted_within_2_bytes_a_pixel(self) -> None:
+        page = np.random.default_rng(2).integers(0, 256, (1500, 1000), dtype=np.uint8)
+
+        for gray in (page, page[:, 100:900]):
+            tracemalloc.start()
+            otsu_threshold(gray)
+            peak = tracemalloc.get_traced_memory()[1]
+            tracemalloc.stop()
+
+            assert peak <= 2 * gray.size
