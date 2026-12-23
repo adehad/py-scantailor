@@ -150,6 +150,45 @@ def test_multipage_tiff_page_selection_and_enumeration(tmp_path: Path) -> None:
         assert meta.height == 9 + image_id.page
 
 
+def test_pages_of_other_modes_before_and_after_a_palette_page_load_as_themselves(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "mixed.tif"
+    palette = Image.new("P", (12, 10), 0)
+    palette.putpalette([255, 0, 0] * 256)
+    frames = [
+        Image.new("L", (12, 10), 100),
+        palette,
+        Image.new("RGB", (12, 10), (1, 2, 3)),
+        Image.new("1", (12, 10), 1),
+        Image.fromarray(np.full((10, 12), 65535, dtype=np.uint16)),
+    ]
+    frames[0].save(path, save_all=True, append_images=frames[1:])
+
+    loaded = [
+        load_image(ImageId(file_path=path, page=page))[0][0, 0].tolist()
+        for page in range(1, 6)
+    ]
+
+    assert loaded == [100, [0, 0, 255], [3, 2, 1], 255, 255]
+
+
+@pytest.mark.parametrize("kept_bytes", [200, 300])
+def test_a_multipage_tiff_cut_inside_a_page_directory_raises_a_load_error(
+    tmp_path: Path, kept_bytes: int
+) -> None:
+    """Pillow reports the two directories of this 512-byte file differently."""
+    path = tmp_path / "cut.tif"
+    frames = [Image.new("L", (12, 10), level) for level in (10, 20)]
+    frames[0].save(path, save_all=True, append_images=frames[1:])
+    path.write_bytes(path.read_bytes()[:kept_bytes])
+
+    with pytest.raises(ImageLoadError):
+        list_image_pages(path)
+    with pytest.raises(ImageLoadError):
+        load_image(ImageId(file_path=path, page=1))
+
+
 def test_single_page_file_enumerates_as_page_zero(tmp_path: Path) -> None:
     path = tmp_path / "s.png"
     write_image(path, _gray())

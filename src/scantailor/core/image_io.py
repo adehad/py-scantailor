@@ -347,16 +347,43 @@ def _open(path: Path) -> Iterator[Image.Image]:
             yield image
 
 
+# What Pillow raises on a damaged file, besides DecompressionBombError. A
+# truncated TIFF directory surfaces as a TypeError.
+_DAMAGED_FILE_ERRORS: Final = (OSError, SyntaxError, EOFError, ValueError, TypeError)
+
+
+def _frame_count(image: Image.Image, path: Path) -> int:
+    """Count the frames of an opened image.
+
+    Raises:
+        ImageLoadError: If a frame's header is damaged.
+    """
+    try:
+        return getattr(image, "n_frames", 1)
+    except _DAMAGED_FILE_ERRORS as exc:
+        raise ImageLoadError(f"Cannot read the pages of {path}: {exc}") from exc
+
+
+def _seek_frame(image: Image.Image, frame: int) -> None:
+    """Make ``frame`` the current one, in its own mode.
+
+    Pillow walks every frame to count them and keeps the palette of the last
+    one that had any, which it would then put on a frame without one.
+    """
+    image.seek(frame)
+    if image.mode not in ("P", "PA"):
+        image.palette = None
+
+
 def _select_page(image: Image.Image, path: Path, zero_based_page: int) -> None:
-    frames = getattr(image, "n_frames", 1)
+    frames = _frame_count(image, path)
     if image.format != "TIFF" and zero_based_page != 0:
         raise ImageLoadError(f"{path}: only TIFF files support multiple pages")
     if not 0 <= zero_based_page < frames:
         raise ImageLoadError(
             f"{path}: page {zero_based_page + 1} out of range (1..{frames})"
         )
-    if zero_based_page:
-        image.seek(zero_based_page)
+    _seek_frame(image, zero_based_page)
 
 
 def list_image_pages(path: Path) -> list[tuple[ImageId, ImageMetadata]]:
@@ -378,7 +405,7 @@ def list_image_pages(path: Path) -> list[tuple[ImageId, ImageMetadata]]:
     """
     path = Path(path)
     with _open(path) as image:
-        frames = getattr(image, "n_frames", 1)
+        frames = _frame_count(image, path)
         if frames <= 1:
             return [(ImageId(file_path=path, page=0), _metadata_of(image))]
         pages: list[tuple[ImageId, ImageMetadata]] = []
@@ -386,7 +413,7 @@ def list_image_pages(path: Path) -> list[tuple[ImageId, ImageMetadata]]:
             try:
                 image.seek(index)
                 metadata = _metadata_of(image)
-            except (OSError, SyntaxError, EOFError, ValueError) as exc:
+            except _DAMAGED_FILE_ERRORS as exc:
                 raise ImageLoadError(
                     f"Cannot read page {index + 1} of {path}: {exc}"
                 ) from exc
@@ -503,8 +530,8 @@ def load_image(
     """
     path = Path(image_id.file_path)
     with _open(path) as image:
-        _select_page(image, path, image_id.zero_based_page())
         try:
+            _select_page(image, path, image_id.zero_based_page())
             metadata = _metadata_of(image)
             if dpi is not None and not dpi.is_null():
                 metadata = metadata.model_copy(update={"dpi": dpi})
@@ -513,13 +540,7 @@ def load_image(
             image.load()
             pixels = _to_array(_upright(image))
             pixels = shrink_decoded(pixels, factor // drafted)
-        except (
-            OSError,
-            SyntaxError,
-            EOFError,
-            ValueError,
-            Image.DecompressionBombError,
-        ) as exc:
+        except (*_DAMAGED_FILE_ERRORS, Image.DecompressionBombError) as exc:
             raise ImageLoadError(f"Cannot decode {path}: {exc}") from exc
     logger.debug(
         "Loaded {} page {}: {}x{} as {}x{}",
