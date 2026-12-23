@@ -20,7 +20,7 @@ import math
 import os
 import struct
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -144,15 +144,21 @@ def _dpi_of(image: Image.Image) -> Dpi:
     return _dpi_from_pair(*(_dpi_value(v) for v in dpi[:2]))
 
 
-# EXIF orientation value to the transpose that makes the stored pixels upright.
-_ORIENTATION_TRANSPOSE: Final = {
-    2: Image.Transpose.FLIP_LEFT_RIGHT,
-    3: Image.Transpose.ROTATE_180,
-    4: Image.Transpose.FLIP_TOP_BOTTOM,
-    5: Image.Transpose.TRANSPOSE,
-    6: Image.Transpose.ROTATE_270,
-    7: Image.Transpose.TRANSVERSE,
-    8: Image.Transpose.ROTATE_90,
+def _transverse(pixels: NDArray[np.uint8]) -> NDArray[np.uint8]:
+    """Mirror pixels across their anti-diagonal, holding one new copy."""
+    turned = cv2.transpose(pixels)
+    return np.asarray(cv2.flip(turned, -1, dst=turned), dtype=np.uint8)
+
+
+# EXIF orientation value to the turn that makes the stored pixels upright.
+_ORIENTATION_TURN: Final[dict[int, Callable[[NDArray[np.uint8]], NDArray]]] = {
+    2: lambda pixels: cv2.flip(pixels, 1),
+    3: lambda pixels: cv2.rotate(pixels, cv2.ROTATE_180),
+    4: lambda pixels: cv2.flip(pixels, 0),
+    5: cv2.transpose,
+    6: lambda pixels: cv2.rotate(pixels, cv2.ROTATE_90_CLOCKWISE),
+    7: _transverse,
+    8: lambda pixels: cv2.rotate(pixels, cv2.ROTATE_90_COUNTERCLOCKWISE),
 }
 _AXIS_SWAPPING_ORIENTATIONS: Final = frozenset({5, 6, 7, 8})
 
@@ -160,6 +166,10 @@ _AXIS_SWAPPING_ORIENTATIONS: Final = frozenset({5, 6, 7, 8})
 # Orientation of each frame, set on an opened image when the scan of its file
 # found them.
 _ORIENTATIONS_ATTRIBUTE: Final = "_scantailor_orientations"
+# Pillow holds a pixel in at most four bytes, which is what it takes for RGB.
+_PILLOW_BYTES_PER_PIXEL: Final = 4
+# Pillow's pixels of one strip that is converted at a time.
+_CONVERTED_STRIP_BYTES: Final = 1 << 20
 _TIFF_MAX_IFDS: Final = 1_000_000
 _PNG_SIGNATURE: Final = b"\x89PNG\r\n\x1a\n"
 _PNG_TEXT_CHUNKS: Final = frozenset({b"tEXt", b"zTXt", b"iTXt"})
@@ -300,10 +310,20 @@ def _exif_orientation(image: Image.Image) -> int:
     return value if isinstance(value, int) and 1 <= value <= 8 else 1
 
 
-def _upright(image: Image.Image) -> Image.Image:
-    """Return the image with its EXIF orientation applied to the pixels."""
-    transpose = _ORIENTATION_TRANSPOSE.get(_exif_orientation(image))
-    return image if transpose is None else image.transpose(transpose)
+def _upright(pixels: NDArray[np.uint8], orientation: int) -> NDArray[np.uint8]:
+    """Return decoded pixels with an EXIF orientation applied to them.
+
+    Args:
+        pixels (NDArray[np.uint8]): The page as stored, ``(H, W)`` or
+            ``(H, W, 3)``. Only read.
+        orientation (int): EXIF orientation, 1 to 8.
+
+    Returns:
+        NDArray[np.uint8]: ``pixels`` itself for orientation 1, else a new
+            array with the page upright.
+    """
+    turn = _ORIENTATION_TURN.get(orientation)
+    return pixels if turn is None else np.asarray(turn(pixels), dtype=np.uint8)
 
 
 def _metadata_of(image: Image.Image) -> ImageMetadata:
@@ -433,31 +453,52 @@ def _has_gray_palette(image: Image.Image) -> bool:
     )
 
 
-def _float_to_gray(samples: NDArray[np.float32]) -> NDArray[np.uint8]:
+def _strips(image: Image.Image) -> Iterator[tuple[int, Image.Image]]:
+    """Yield a decoded image as strips of rows, each with its top row.
+
+    Pillow keeps its own copy of the pixels, four bytes each in colour, and
+    hands them out as a second one. Asking for a strip at a time leaves that
+    second copy a strip tall.
+    """
+    width, height = image.size
+    rows = max(1, _CONVERTED_STRIP_BYTES // (_PILLOW_BYTES_PER_PIXEL * width))
+    for top in range(0, height, rows):
+        yield top, image.crop((0, top, width, min(height, top + rows)))
+
+
+def _float_range(image: Image.Image) -> tuple[float, float]:
+    """Return the samples that a floating-point page maps to black and to white.
+
+    Samples within 0 to 1 map 0 to black and 1 to white, as they do on a page
+    with no finite sample. Any other range is stretched from its lowest to its
+    highest finite sample, since such a file carries no scale of its own.
+    """
+    low, high = np.inf, -np.inf
+    for _, strip in _strips(image):
+        samples = np.asarray(strip, dtype=np.float32)
+        finite = np.isfinite(samples)
+        low = min(low, float(samples.min(where=finite, initial=np.inf)))
+        high = max(high, float(samples.max(where=finite, initial=-np.inf)))
+    if not low <= high or (0.0 <= low and high <= 1.0):
+        return 0.0, 1.0
+    return low, high
+
+
+def _float_to_gray(
+    samples: NDArray[np.float32], low: float, high: float
+) -> NDArray[np.uint8]:
     """Scale floating-point grey samples to 8 bits.
 
-    Samples within 0 to 1 map 0 to black and 1 to white. Any other range is
-    stretched from its lowest to its highest finite sample, since such a file
-    carries no scale of its own. NaN counts as the lowest sample, infinities as
-    the ends of the range.
-
-    The scaling works in place, so the peak memory is ``samples`` plus a byte
-    per pixel for the finite mask and another for the result.
+    NaN counts as the lowest sample, infinities as the ends of the range.
 
     Args:
         samples (NDArray[np.float32]): 2-D grey samples, overwritten.
+        low (float): Sample that becomes black; see ``_float_range``.
+        high (float): Sample that becomes white.
 
     Returns:
-        NDArray[np.uint8]: The page, 2-D.
+        NDArray[np.uint8]: The samples, 2-D.
     """
-    finite = np.isfinite(samples)
-    low = float(samples.min(where=finite, initial=np.inf))
-    high = float(samples.max(where=finite, initial=-np.inf))
-    del finite
-    if not low <= high:
-        low = high = 0.0
-    if 0.0 <= low and high <= 1.0:
-        low, high = 0.0, 1.0
     np.nan_to_num(samples, copy=False, nan=low, posinf=high, neginf=low)
     if high <= low:
         return np.zeros(samples.shape, dtype=np.uint8)
@@ -471,6 +512,36 @@ def _float_to_gray(samples: NDArray[np.float32]) -> NDArray[np.uint8]:
 
 
 def _to_array(image: Image.Image) -> NDArray[np.uint8]:
+    """Convert a decoded image to gray or BGR pixels, a strip of rows at a time.
+
+    Besides Pillow's copy of the page, only the result and one strip are held.
+    """
+    float_range = _float_range(image) if image.mode == "F" else None
+    gray_palette = image.mode in ("P", "PA") and _has_gray_palette(image)
+    pixels: NDArray[np.uint8] | None = None
+    for top, strip in _strips(image):
+        if float_range is None:
+            converted = _strip_to_array(strip, gray_palette)
+        else:
+            samples = np.array(strip, dtype=np.float32)
+            converted = _float_to_gray(samples, *float_range)
+        if pixels is None:
+            pixels = np.empty((image.height, *converted.shape[1:]), dtype=np.uint8)
+        pixels[top : top + len(converted)] = converted
+    assert pixels is not None
+    return pixels
+
+
+def _strip_to_array(image: Image.Image, gray_palette: bool) -> NDArray[np.uint8]:
+    """Convert a few rows of an image to gray or BGR pixels.
+
+    Args:
+        image (Image.Image): Rows of the page, in any mode but ``F``.
+        gray_palette (bool): Whether the page has a palette of grays only.
+
+    Returns:
+        NDArray[np.uint8]: ``(rows, W)`` gray or ``(rows, W, 3)`` BGR.
+    """
     mode = image.mode
     if mode in ("I;16", "I;16L", "I;16B", "I"):
         # Mode I is signed 32-bit; negative samples would wrap as unsigned.
@@ -479,15 +550,11 @@ def _to_array(image: Image.Image) -> NDArray[np.uint8]:
         samples += 32767
         samples //= _MAX_SAMPLE_16
         return samples.astype(np.uint8)  # npd: ok 65535 * 255 needs 32 bits
-    if mode == "F":
-        return _float_to_gray(np.array(image, dtype=np.float32))
-    if mode in ("1", "L", "LA"):
-        return np.asarray(image.convert("L"), dtype=np.uint8)
-    if mode in ("P", "PA") and _has_gray_palette(image):
+    if mode in ("1", "L", "LA") or gray_palette:
         return np.asarray(image.convert("L"), dtype=np.uint8)
     rgb = image if mode == "RGB" else image.convert("RGB")
-    bgr = cv2.cvtColor(np.asarray(rgb, dtype=np.uint8), cv2.COLOR_RGB2BGR)
-    return np.asarray(bgr, dtype=np.uint8)
+    bgr = np.frombuffer(rgb.tobytes("raw", "BGR"), dtype=np.uint8)
+    return bgr.reshape(rgb.height, rgb.width, 3)
 
 
 def load_image(
@@ -538,10 +605,14 @@ def load_image(
             factor = shrink_factor(metadata.dpi, min_dpi, unknown_dpi)
             drafted = _draft(image, factor)
             image.load()
-            pixels = _to_array(_upright(image))
-            pixels = shrink_decoded(pixels, factor // drafted)
+            orientation = _exif_orientation(image)
+            pixels = _to_array(image)
         except (*_DAMAGED_FILE_ERRORS, Image.DecompressionBombError) as exc:
             raise ImageLoadError(f"Cannot decode {path}: {exc}") from exc
+    # Pillow's copy lives as long as the image does, and turning the page makes
+    # another.
+    del image
+    pixels = shrink_decoded(_upright(pixels, orientation), factor // drafted)
     logger.debug(
         "Loaded {} page {}: {}x{} as {}x{}",
         path,

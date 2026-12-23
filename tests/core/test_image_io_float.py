@@ -6,6 +6,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
+from scantailor.core import image_io
 from scantailor.core.image_io import load_image
 from scantailor.core.models import ImageId
 
@@ -68,12 +69,14 @@ def test_a_flat_page_outside_0_to_1_loads_without_dividing_by_zero(
     assert np.all(loaded == 0)
 
 
-def test_a_page_with_no_finite_sample_loads_black(tmp_path: Path) -> None:
-    samples = np.full((4, 4), np.nan, dtype=np.float32)
+def test_a_page_with_no_finite_sample_takes_only_plus_infinity_as_white(
+    tmp_path: Path,
+) -> None:
+    samples = np.array([[np.nan, np.inf, -np.inf]], dtype=np.float32)
 
     loaded, _ = load_image(_float_tiff(tmp_path, samples))
 
-    assert np.all(loaded == 0)
+    assert loaded.tolist() == [[0, 255, 0]]
 
 
 def test_samples_near_the_float32_limits_stretch_without_overflow(
@@ -84,3 +87,15 @@ def test_samples_near_the_float32_limits_stretch_without_overflow(
     loaded, _ = load_image(_float_tiff(tmp_path, samples))
 
     assert loaded.tolist() == [[0, 128, 255]]
+
+
+def test_the_range_of_a_page_decoded_in_strips_spans_all_of_them(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The lowest sample is in the first strip of rows and the highest in the last."""
+    monkeypatch.setattr(image_io, "_CONVERTED_STRIP_BYTES", 1)
+    samples = np.repeat(np.array([[0.0], [5.0], [10.0]], dtype=np.float32), 4, axis=1)
+
+    loaded, _ = load_image(_float_tiff(tmp_path, samples))
+
+    assert loaded[:, 0].tolist() == [0, 128, 255]
