@@ -363,6 +363,8 @@ _DESPECKLE = {"despeckle_level": "aggressive"}
 _THRESHOLD = {"binarization.method": "sauvola"}
 _DEPTH = {"depth_perception": 2.5}
 _FILL_ZONES = {"fill_zones": _OTHER_VALUES["fill_zones"]}
+_PICTURE_ZONES = {"picture_zones": (_PICTURE_ZONE,)}
+_AUTO_ZONES = {name: _RECTANGULAR[name] for name in _RECTANGULAR if name not in _MIXED}
 _NEW_INK = ["_binarize", "_morphological_smooth", "despeckle_image"]
 _NEW_GRAY_AND_INK = ["_wiener_gray", "_smooth_gray", *_NEW_INK]
 
@@ -382,6 +384,15 @@ _NEW_GRAY_AND_INK = ["_wiener_gray", "_smooth_gray", *_NEW_INK]
             "marginal",
             _DEPTH,
             ["find_post_deskew_angle", _NORMALIZE, _WARP, *_NEW_GRAY_AND_INK],
+        ),
+        ("bw", "off", _FILL_ZONES, []),
+        ("bw", "auto", _FILL_ZONES, [_WARP]),
+        ("mixed", "off", _PICTURE_ZONES, [_NORMALIZE]),
+        (
+            "mixed",
+            "off",
+            _AUTO_ZONES,
+            [_NORMALIZE, "_wiener_gray", "detect_picture_mask"],
         ),
         ("mixed", "off", _DESPECKLE, [_NORMALIZE, "despeckle_image"]),
         ("mixed", "off", _THRESHOLD, [_NORMALIZE, *_NEW_GRAY_AND_INK]),
@@ -472,12 +483,18 @@ def test_a_render_that_cannot_use_kept_steps_neither_reads_nor_replaces_them(
     assert memo.last is kept
 
 
-def test_kept_arrays_cannot_be_written_to():
+@pytest.mark.parametrize(
+    ("mode", "names"),
+    [
+        ("bw", ("view", "gray", "keep", "ink", "despeckled")),
+        ("mixed", ("view", "picture", "ink", "despeckled")),
+    ],
+)
+def test_kept_arrays_cannot_be_written_to(mode, names):
     memo = OutputMemo()
 
-    result = _render(_stages(), memo)
+    _render(_stages(color_mode=mode), memo)
 
-    assert memo.last is not None and result.output_extras is not None
-    steps = memo.last
-    for array in (steps.gray, steps.keep, steps.ink, result.output_extras.page):
+    for name in names:
+        array = getattr(memo.last, name)
         assert array is not None and not array.flags.writeable
