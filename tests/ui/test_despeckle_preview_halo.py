@@ -83,6 +83,27 @@ class TestHalo:
         assert tuple(preview[5, 5]) == (255, 178, 178)
         assert np.all(preview[BAR] == 0)
 
+    def test_an_even_tint_leaves_black_alone_but_not_near_black(self):
+        output = np.full((HEIGHT, WIDTH, 3), 255, dtype=np.uint8)
+        output[220:280, 20:120] = 0
+        output[220:280, 120:200] = (0, 0, 10)
+        blank = np.full((HEIGHT, WIDTH), 255, dtype=np.uint8)
+
+        preview = despeckle_preview(blank, DPI, DespeckleLevel.AGGRESSIVE, output)
+
+        assert tuple(preview[250, 70]) == (0, 0, 0)
+        assert tuple(preview[250, 160]) == (76, 0, 7)
+
+    def test_the_tint_near_a_speck_leaves_black_alone_but_not_near_black(self):
+        output = np.full((HEIGHT, WIDTH, 3), 255, dtype=np.uint8)
+        black, near_black = (25, 20), (16, 20)
+        output[black], output[near_black] = 0, (0, 0, 10)
+
+        preview = despeckle_preview(_binary(), DPI, DespeckleLevel.AGGRESSIVE, output)
+
+        assert tuple(preview[black]) == (0, 0, 0)
+        assert preview[near_black][0] > 100
+
     def test_the_off_level_does_not_tint_anything(self):
         preview = despeckle_preview(_binary(), DPI, DespeckleLevel.OFF)
 

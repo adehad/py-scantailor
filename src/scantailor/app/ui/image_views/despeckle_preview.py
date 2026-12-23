@@ -53,45 +53,71 @@ def despeckle_preview(
             black, ink that goes red with a red tint that fades with distance,
             and the rest as on the page.
     """
-    ink = binary == _INK
-    shown = _rgb_copy(page, binary.shape)
-    shown[ink] = 0
+    shown = _rgb_with_ink(page, binary)
     if not level.is_enabled():
         return shown
     kept = despeckle(binary, dpi, level.to_factor())
-    specks = ink & (kept != _INK)
-    _tint_around(shown, specks, dpi)
-    shown[specks] = SPECKLE_RGB
+    specks = (binary == _INK) & (kept != _INK)
+    del kept
+    if specks.any():
+        _tint_around(shown, specks, dpi)
+        shown[specks] = SPECKLE_RGB
+    else:
+        _tint_evenly(shown)
     return shown
 
 
-def _rgb_copy(
-    page: NDArray[np.uint8] | None, shape: tuple[int, ...]
+def _rgb_with_ink(
+    page: NDArray[np.uint8] | None, binary: NDArray[np.uint8]
 ) -> NDArray[np.uint8]:
+    """Return the page, white when None, in RGB with the ink of ``binary`` black."""
     if page is None:
-        return np.full((*shape, 3), _BACKGROUND, dtype=np.uint8)
-    if page.ndim == 2:
-        return np.repeat(page[:, :, None], 3, axis=2)
-    return np.ascontiguousarray(page[:, :, :3]).copy()
+        page = np.full(binary.shape, _BACKGROUND, dtype=np.uint8)
+    elif page.ndim == 3:
+        page = np.ascontiguousarray(page[:, :, :3])
+    # A cv2 mask selects what is nonzero, here the background; the rest is 0.
+    shown = cv2.bitwise_and(page, page, mask=binary)
+    if shown.ndim == 2:
+        shown = cv2.cvtColor(shown, cv2.COLOR_GRAY2RGB)
+    return np.asarray(shown, dtype=np.uint8)
+
+
+def _blended_with_red(
+    pixels: NDArray[np.uint8], alpha: NDArray[np.float32]
+) -> NDArray[np.uint8]:
+    """Blend ``(N, 3)`` RGB pixels with red, each at its own opacity."""
+    weight = alpha[:, None]
+    red = np.array(SPECKLE_RGB, dtype=np.float32)
+    # npd: ok callers pass a table or only the tinted pixels
+    return (pixels * (1.0 - weight) + red * weight).astype(np.uint8)
+
+
+def _black_mask(image: NDArray[np.uint8]) -> NDArray[np.uint8]:
+    """Return 255 where an RGB image is black and 0 elsewhere."""
+    return np.asarray(cv2.inRange(image, (0, 0, 0), (0, 0, 0)), dtype=np.uint8)
+
+
+def _tint_evenly(image: NDArray[np.uint8]) -> None:
+    """Blend red into every pixel of an RGB image that is not black."""
+    levels = np.repeat(np.arange(256, dtype=np.uint8)[:, None], 3, axis=1)
+    alpha = np.full(256, _NO_SPECKS_ALPHA, dtype=np.float32)
+    table = _blended_with_red(levels, alpha)[None]
+    tinted = cv2.LUT(image, table)
+    cv2.copyTo(tinted, cv2.bitwise_not(_black_mask(image)), image)
 
 
 def _tint_around(image: NDArray[np.uint8], specks: NDArray[np.bool_], dpi: int) -> None:
     """Blend red into the pixels near specks, leaving black pixels alone."""
-    if specks.any():
-        radius = _HALO_RADIUS_AT_600_DPI * dpi / _REFERENCE_DPI
-        away_from_specks = np.where(specks, np.uint8(0), np.uint8(1))
-        distance = cv2.distanceTransform(
-            away_from_specks, cv2.DIST_L2, cv2.DIST_MASK_PRECISE
-        )
-        alpha = _HALO_PEAK_ALPHA * (1.0 - np.square(distance) / (radius * radius))
-    else:
-        alpha = np.full(specks.shape, _NO_SPECKS_ALPHA, dtype=np.float32)
-    black = ~image.any(axis=2)
-    tinted = (alpha > 0) & ~specks & ~black
-    weight = alpha[tinted][:, None]
-    red = np.array(SPECKLE_RGB, dtype=np.float32)
-    # npd: ok blends only the tinted pixels
-    image[tinted] = (image[tinted] * (1.0 - weight) + red * weight).astype(np.uint8)
+    radius = _HALO_RADIUS_AT_600_DPI * dpi / _REFERENCE_DPI
+    away_from_specks = np.where(specks, np.uint8(0), np.uint8(1))
+    distance = cv2.distanceTransform(
+        away_from_specks, cv2.DIST_L2, cv2.DIST_MASK_PRECISE
+    )
+    del away_from_specks
+    tinted = (distance < radius) & (_black_mask(image) == 0)
+    alpha = _HALO_PEAK_ALPHA * (1.0 - np.square(distance[tinted]) / (radius * radius))
+    del distance
+    image[tinted] = _blended_with_red(image[tinted], alpha)
 
 
 @dataclass(frozen=True, eq=False)
