@@ -20,7 +20,7 @@ from scantailor.filters.output.mixed import (
 )
 from scantailor.filters.output.params import PictureZoneSpec
 from scantailor.filters.output.render_params import RenderParams
-from scantailor.imageproc.filters import wiener_color_filter
+from scantailor.imageproc.filters import replace_brightness, wiener_color_filter
 
 _SHAPE = (40, 60)
 _WIENER = ColorCommonOptions(wiener_coef=0.6, wiener_window_size=5)
@@ -48,48 +48,49 @@ class TestBuildMixedLayer:
         return _noisy_page(1)
 
     @pytest.fixture
-    def normalized(self):
-        return np.clip(_noisy_page(1).astype(int) + 20, 0, 255).astype(np.uint8)
+    def brightness(self):
+        return np.random.default_rng(2).integers(60, 200, _SHAPE, dtype=np.uint8)
 
     @pytest.mark.parametrize("bin_norm", [False, True])
     def test_colour_normalisation_off_gives_the_untouched_original(
-        self, original, bin_norm
+        self, original, brightness, bin_norm
     ):
-        """The normalised page is not even made."""
         render = _render(binarize=True, color_norm=False, bin_norm=bin_norm)
-        layer = build_mixed_layer(original, pytest.fail, render, _WIENER)
-        np.testing.assert_array_equal(layer, original)
+        layer = build_mixed_layer(original, brightness, render, _WIENER)
+        assert layer is original
 
     def test_both_normalisations_on_gives_the_filtered_normalised_page(
-        self, original, normalized
+        self, original, brightness
     ):
         render = _render(binarize=True, color_norm=True, bin_norm=True)
-        layer = build_mixed_layer(original, lambda: normalized, render, _WIENER)
+        layer = build_mixed_layer(original, brightness, render, _WIENER)
+        normalized = replace_brightness(original, brightness)
         np.testing.assert_array_equal(layer, wiener_color_filter(normalized, 5, 0.6))
         assert not np.array_equal(layer, normalized)
 
     def test_only_colour_normalisation_on_filters_the_original(
-        self, original, normalized
+        self, original, brightness
     ):
         render = _render(binarize=True, color_norm=True, bin_norm=False)
-        layer = build_mixed_layer(original, lambda: normalized, render, _WIENER)
+        layer = build_mixed_layer(original, brightness, render, _WIENER)
         np.testing.assert_array_equal(layer, wiener_color_filter(original, 5, 0.6))
 
     def test_without_binarisation_the_layer_is_always_filtered(
-        self, original, normalized
+        self, original, brightness
     ):
         plain = build_mixed_layer(
             original,
-            lambda: normalized,
+            brightness,
             _render(binarize=False, color_norm=False, bin_norm=False),
             _WIENER,
         )
         flat = build_mixed_layer(
             original,
-            lambda: normalized,
+            brightness,
             _render(binarize=False, color_norm=False, bin_norm=True),
             _WIENER,
         )
+        normalized = replace_brightness(original, brightness)
         np.testing.assert_array_equal(plain, wiener_color_filter(original, 5, 0.6))
         np.testing.assert_array_equal(flat, wiener_color_filter(normalized, 5, 0.6))
 
@@ -98,12 +99,12 @@ class TestBuildMixedLayer:
         with pytest.raises(ValueError, match="normalized"):
             build_mixed_layer(original, None, render, _WIENER)
 
-    def test_inputs_are_not_modified(self, original, normalized):
-        before = original.copy(), normalized.copy()
+    def test_inputs_are_not_modified(self, original, brightness):
+        before = original.copy(), brightness.copy()
         render = _render(binarize=True, color_norm=True, bin_norm=True)
-        build_mixed_layer(original, lambda: normalized, render, _WIENER)
+        build_mixed_layer(original, brightness, render, _WIENER)
         np.testing.assert_array_equal(original, before[0])
-        np.testing.assert_array_equal(normalized, before[1])
+        np.testing.assert_array_equal(brightness, before[1])
 
 
 class TestBackgroundLightness:

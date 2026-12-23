@@ -6,7 +6,6 @@ with binarization, despeckling, dewarping, and other processing.
 
 from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass, replace
-from functools import partial
 from typing import Self
 
 import cv2
@@ -53,6 +52,7 @@ from scantailor.imageproc.filters import (
     wiener_filter,
 )
 from scantailor.imageproc.posterizer import posterize
+from scantailor.imageproc.row_bands import RowBand, map_row_strips
 
 from .binarization import BinarizationMethod, BinarizationOptions
 from .color_mode import ColorMode
@@ -113,6 +113,9 @@ _EDGE_SMOOTHING_PATTERNS = (
 )
 _BILEVEL_GRAY_SPLIT = 128
 _COLOR_CHANNELS = 3
+# Bytes per pixel a strip of a mixed page takes while its text is drawn: the
+# composed strip and the masks of each colour change.
+_COMPOSE_BYTES_PER_PIXEL = 9
 
 # Settings that do not change the ink after despeckling, the ink before it, the
 # gray page and picture mask before binarising, the skew left after dewarping,
@@ -474,17 +477,15 @@ def generate_output(
         )
         del page
     else:
-        assert page.picture_layers is not None
-        result = _generate_mixed_output(
-            page.image,
-            params,
-            render,
-            page.layout,
-            page.picture_layers,
-            keep_despeckle_source,
-            dbg,
-            steps,
+        parts = _mixed_parts(page, params, render, dbg, steps)
+        layout = replace(page.layout, normalized=None)
+        # Despeckling sets the memory peak, as above.
+        del page
+        result = _composed_mixed(
+            parts, params, render, layout, keep_despeckle_source, dbg, steps
         )
+        del parts
+        _finish_mixed(result.image, params, render, layout)
 
     if fill_masks:
         result = _apply_fill_zones(result, fill_masks)
@@ -1129,67 +1130,104 @@ def _generate_grayscale_output(
     return OutputResult(image=result, is_binary=False)
 
 
-def _generate_mixed_output(
-    image: NDArray[np.uint8],
+@dataclass(frozen=True)
+class _MixedParts:
+    """What a mixed page is composed from.
+
+    Attributes:
+        layer: Picture layer from ``build_mixed_layer``. Only read it.
+        binary: The whole page binarised, pictures included, 0 is ink; not
+            despeckled.
+        text_region: True where the output is binarised.
+    """
+
+    layer: NDArray[np.uint8]
+    binary: NDArray[np.uint8]
+    text_region: NDArray[np.bool_]
+
+
+def _mixed_parts(
+    page: _PageGeometry,
     params: Params,
     render: RenderParams,
-    layout: _PageLayout,
-    picture_layers: PictureLayers,
-    keep_despeckle_source: bool = False,
     dbg: DebugImages | None = None,
     steps: OutputSteps | None = None,
-) -> OutputResult:
-    """Generate mixed output: pictures keep their grays or colours, text is binarised.
+) -> _MixedParts:
+    """Binarise a mixed page and find its pictures.
 
     Picture regions come from free-form detection (see ``PictureShapeOptions``)
     and from picture zones, whose layers add to, remove from or invert the
     detected picture mask; rectangular detection arrives as auto zones.
-    Everything outside the kept area is filled with white, or with black when
-    the filling colour says so.
 
     Args:
-        image (numpy.ndarray of numpy.uint8): Input image, 2-D gray or BGR(A).
+        page (_PageGeometry): The page with its rasterised picture zones.
         params (scantailor.filters.output.params.Params): Output parameters.
         render (RenderParams): Flags derived from ``params``.
-        layout (_PageLayout): Page and fill areas.
-        picture_layers (PictureLayers): Rasterised picture zones.
-        keep_despeckle_source (bool): Keep the text before despeckling in the
-            result.
         dbg (DebugImages | None): Receives each step's image.
         steps (OutputSteps | None): As for ``generate_output``.
 
     Returns:
-        OutputResult: New uint8 array with the shape of the input. Text pixels
-            are 0 or 255 in every channel and picture pixels are never pure
-            black or white.
+        _MixedParts: The parts, in black-on-white polarity.
     """
+    assert page.picture_layers is not None
     color_options = params.color_common
+    image, layout = page.image, page.layout
     if not params.black_on_white:
         image = _invert_polarity(image)
 
-    raw_gray = bgr_to_gray(image)
-    normalized_gray = (
-        _normalized_gray(raw_gray, layout, dbg)
-        if render.normalize_illumination
-        else None
-    )
+    gray = bgr_to_gray(image)
+    if render.normalize_illumination:
+        gray = _normalized_gray(gray, layout, dbg)
     if dbg is not None:
         dbg.add(
-            image
-            if normalized_gray is None
-            else replace_brightness(image, normalized_gray),
+            replace_brightness(image, gray) if render.normalize_illumination else image,
             "maybeNormalized",
         )
 
-    dpi = params.output_dpi
-    dpi_pair = (dpi.horizontal, dpi.vertical)
+    binary, picture = _binary_and_pictures(gray, params, render, layout, dbg, steps)
+    if dbg is not None:
+        dbg.add(~picture, "bwMask")
+    text_region = apply_picture_layers(~picture, binary == 0, page.picture_layers)
+    del picture
+    if layout.keep is not None:
+        text_region |= draw_outside(layout.keep)
+    if dbg is not None:
+        dbg.add(text_region, "bwMask with zones")
+    layer = build_mixed_layer(
+        image, gray if render.normalize_illumination else None, render, color_options
+    )
+    return _MixedParts(layer, binary, text_region)
+
+
+def _binary_and_pictures(
+    gray: NDArray[np.uint8],
+    params: Params,
+    render: RenderParams,
+    layout: _PageLayout,
+    dbg: DebugImages | None,
+    steps: OutputSteps | None,
+) -> tuple[NDArray[np.uint8], NDArray[np.bool_]]:
+    """Binarise a mixed page's gray and detect its pictures, or take both over.
+
+    Args:
+        gray (numpy.ndarray of numpy.uint8): Gray page, illumination normalised
+            if ``render`` says so. Not modified.
+        params (scantailor.filters.output.params.Params): Output parameters.
+        render (RenderParams): Flags derived from ``params``.
+        layout (_PageLayout): Page and fill areas.
+        dbg (DebugImages | None): Receives each step's image.
+        steps (OutputSteps | None): As for ``generate_output``.
+
+    Returns:
+        tuple[numpy.ndarray of numpy.uint8, numpy.ndarray of numpy.bool]: The
+            page before despeckling, 0 is ink, and True where a picture was
+            detected.
+    """
     # A kept picture mask stays packed while the page is binarised again, where
     # memory peaks.
     binary, packed = (None, None) if steps is None else (steps.ink, steps.picture)
     if binary is None or packed is None:
-        text_gray = _wiener_gray(
-            raw_gray if normalized_gray is None else normalized_gray, color_options
-        )
+        text_gray = _wiener_gray(gray, params.color_common)
         if binary is None:
             smoothed = _smoothed(text_gray, params, render, dbg)
             binary = _binarize(smoothed, params.binarization)
@@ -1201,63 +1239,85 @@ def _generate_mixed_output(
             if render.morphological_smoothing:
                 binary = _morphological_smooth(binary, dbg)
         if packed is None:
+            dpi = params.output_dpi
             picture = detect_picture_mask(
-                text_gray, dpi_pair, params.picture_shape, dbg
+                text_gray, (dpi.horizontal, dpi.vertical), params.picture_shape, dbg
             )
             packed = np.packbits(picture, axis=1)
             del picture
-        del text_gray
     if steps is not None:
         steps.ink, steps.picture = binary, packed
-    picture = _unpacked(packed, image.shape[1])
-    if dbg is not None:
-        dbg.add(~picture, "bwMask")
+    return binary, _unpacked(packed, gray.shape[1])
 
-    raw_ink: NDArray[np.bool_] = binary == 0
-    text_region, _ = apply_picture_layers(~picture, raw_ink, picture_layers)
-    del picture
-    if layout.keep is not None:
-        text_region |= draw_outside(layout.keep)
-    if dbg is not None:
-        dbg.add(text_region, "bwMask with zones")
 
-    normalize = (
-        None
-        if normalized_gray is None
-        else partial(replace_brightness, image, normalized_gray)
-    )
-    layer = build_mixed_layer(image, normalize, render, color_options)
-    ink: NDArray[np.bool_] | None = None
+def _composed_mixed(
+    parts: _MixedParts,
+    params: Params,
+    render: RenderParams,
+    layout: _PageLayout,
+    keep_despeckle_source: bool = False,
+    dbg: DebugImages | None = None,
+    steps: OutputSteps | None = None,
+) -> OutputResult:
+    """Put the despeckled text of a mixed page over its pictures.
+
+    Args:
+        parts (_MixedParts): The page's parts.
+        params (scantailor.filters.output.params.Params): Output parameters.
+        render (RenderParams): Flags derived from ``params``.
+        layout (_PageLayout): Page area, for the background colour.
+        keep_despeckle_source (bool): Keep the text before despeckling in the
+            result.
+        dbg (DebugImages | None): Receives the coloured ink and the page.
+        steps (OutputSteps | None): As for ``generate_output``.
+
+    Returns:
+        OutputResult: The page in black-on-white polarity, its margins not
+            filled yet. The image is a new array.
+    """
+    text_region = parts.text_region
+    if not render.need_binarization:
+        return OutputResult(image=parts.layer.copy(), picture_mask=~text_region)
     source: NDArray[np.uint8] | None = None
-    if render.need_binarization:
-        ink = raw_ink
-        if keep_despeckle_source:
-            source = np.where(raw_ink & text_region, np.uint8(0), np.uint8(255))
-        if params.despeckle_strength > 0.0:
-            ink = _despeckle(binary, params, dbg, steps) == 0
-        result = _compose_text(
-            layer, ink, text_region, params, render, layout, dpi_pair, dbg
-        )
-        if dbg is not None:
-            dbg.add(result, "combined")
-    else:
-        result = layer.copy()
-
-    if layout.keep is not None:
-        result = fill_masked(
-            result,
-            draw_outside(layout.keep),
-            _mixed_margin_color(result, params, render, layout),
-        )
-    if not params.black_on_white:
-        result = _invert_polarity(result)
+    if keep_despeckle_source:
+        raw_ink: NDArray[np.bool_] = parts.binary == 0
+        source = np.where(raw_ink & text_region, np.uint8(0), np.uint8(255))
+        del raw_ink
+    ink = _despeckle(parts.binary, params, dbg, steps) == 0
+    image = _compose_text(parts.layer, ink, text_region, params, render, layout, dbg)
+    if dbg is not None:
+        dbg.add(image, "combined")
+    ink &= text_region
     return OutputResult(
-        image=result,
-        is_binary=False,
+        image=image,
         picture_mask=~text_region,
-        ink_mask=None if ink is None else ink & text_region,
+        ink_mask=ink,
         despeckle_source=source,
     )
+
+
+def _finish_mixed(
+    image: NDArray[np.uint8],
+    params: Params,
+    render: RenderParams,
+    layout: _PageLayout,
+) -> None:
+    """Fill a composed mixed page's margins and give it its polarity, in place.
+
+    Everything outside the kept area is filled with white, or with black when
+    the filling colour says so.
+
+    Args:
+        image (numpy.ndarray of numpy.uint8): Page from ``_composed_mixed``.
+        params (scantailor.filters.output.params.Params): Output parameters.
+        render (RenderParams): Flags derived from ``params``.
+        layout (_PageLayout): Page and fill areas.
+    """
+    if layout.keep is not None:
+        color = _mixed_margin_color(image, params, render, layout)
+        paint_masked(image, draw_outside(layout.keep), color)
+    if not params.black_on_white:
+        _invert_in_place(image)
 
 
 def _compose_text(
@@ -1267,7 +1327,6 @@ def _compose_text(
     params: Params,
     render: RenderParams,
     layout: _PageLayout,
-    dpi: tuple[int, int],
     dbg: DebugImages | None = None,
 ) -> NDArray[np.uint8]:
     """Put the page's ink, black or coloured, over the picture layer.
@@ -1281,29 +1340,38 @@ def _compose_text(
         params (scantailor.filters.output.params.Params): Output parameters.
         render (RenderParams): Flags derived from ``params``.
         layout (_PageLayout): Page area, for the background colour.
-        dpi (tuple[int, int]): Horizontal and vertical output resolution.
         dbg (DebugImages | None): Receives the coloured ink.
 
     Returns:
-        numpy.ndarray of numpy.uint8: The composed page.
+        numpy.ndarray of numpy.uint8: The composed page, a new array.
     """
     colored = None
     if render.color_segmentation:
+        dpi = params.output_dpi
         colored = colorize_ink(
             layer,
             ink,
-            dpi,
+            (dpi.horizontal, dpi.vertical),
             params.binarization.color_segmenter,
             params.color_common.posterization if render.posterize else None,
             dominant_background_color(layer, layout.draw_page()),
         )
         if dbg is not None:
             dbg.add(colored, "segmented")
-    if render.original_background:
-        return compose_over_original(layer, ink, colored)
-    if colored is None:
-        return compose_mixed(layer, text_region, ink)
-    return compose_mixed_colored(layer, text_region, colored)
+    composed = np.empty_like(layer)
+
+    def compose(strip: RowBand) -> None:
+        rows = strip.rows
+        text = None if colored is None else colored[rows]
+        if render.original_background:
+            composed[rows] = compose_over_original(layer[rows], ink[rows], text)
+        elif text is None:
+            composed[rows] = compose_mixed(layer[rows], text_region[rows], ink[rows])
+        else:
+            composed[rows] = compose_mixed_colored(layer[rows], text_region[rows], text)
+
+    map_row_strips(layer.shape, _COMPOSE_BYTES_PER_PIXEL, compose)
+    return composed
 
 
 def _mixed_margin_color(
