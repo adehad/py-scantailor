@@ -278,7 +278,7 @@ class TestWorkPerSpeck:
         assert many_calls <= few_calls * 1.05
 
 
-def test_a_page_dense_with_dots_despeckles_within_52_bytes_a_pixel(one_opencv_thread):
+def test_a_page_dense_with_dots_despeckles_within_46_bytes_a_pixel(one_opencv_thread):
     """On a halftone the lookups by label set the peak."""
     rows, columns = np.mgrid[0:900, 0:1200]
     page = np.where((rows % 6 < 4) & (columns % 6 < 4), np.uint8(0), np.uint8(255))
@@ -294,7 +294,7 @@ def test_a_page_dense_with_dots_despeckles_within_52_bytes_a_pixel(one_opencv_th
     finally:
         tracemalloc.stop()
 
-    assert peak - before <= 52 * page.size
+    assert peak - before <= 46 * page.size
 
 
 def test_a_dense_page_at_600_dpi_is_despeckled_in_bands_within_24_bytes_a_pixel(
