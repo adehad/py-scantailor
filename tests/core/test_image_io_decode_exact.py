@@ -1,5 +1,7 @@
 """Decoding 16-bit, 32-bit and colour images gives the documented 8-bit pixels."""
 
+import tracemalloc
+
 import numpy as np
 import pytest
 from numpy.typing import NDArray
@@ -64,3 +66,22 @@ def test_a_colour_palette_decodes_to_bgr() -> None:
 
     expected = np.asarray(image.convert("RGB"))[..., ::-1]
     np.testing.assert_array_equal(_to_array(image), expected)
+
+
+def test_a_page_of_many_strips_decodes_whole_and_is_held_once_besides_pillows_copy():
+    """Pillow hands its pixels out as a copy; a page-sized one would add 4.5 MB."""
+    rgb = _RNG.integers(0, 256, (1500, 1000, 3), dtype=np.uint8)
+    image = Image.fromarray(rgb)
+    pixel_count = 1500 * 1000
+
+    tracemalloc.start()
+    try:
+        before, _ = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        decoded = _to_array(image)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    np.testing.assert_array_equal(decoded, rgb[..., ::-1])
+    assert peak - before <= 3 * pixel_count + (3 << 20)

@@ -2,6 +2,7 @@
 
 import io
 import struct
+import weakref
 import zlib
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import numpy as np
 import pytest
 from PIL import Image, PngImagePlugin
 
+from scantailor.core import image_io
 from scantailor.core.image_io import ImageLoadError, list_image_pages, load_image
 from scantailor.core.models import Dpi, ImageId
 
@@ -284,3 +286,28 @@ def test_unreadable_file_still_raises_image_load_error(tmp_path: Path) -> None:
 
     with pytest.raises(ImageLoadError):
         load_image(ImageId(file_path=path))
+
+
+def test_pillows_copy_of_a_turned_page_is_freed_before_the_page_is_turned(
+    tmp_path: Path, monkeypatch
+) -> None:
+    path = tmp_path / "photo.tif"
+    _write_tiff(path, 6, (300, 300))
+    opened = []
+    alive_while_turning = []
+    to_array, upright = image_io._to_array, image_io._upright
+
+    def converting(image):
+        opened.append(weakref.ref(image))
+        return to_array(image)
+
+    def turning(pixels, orientation):
+        alive_while_turning.append(opened[0]() is not None)
+        return upright(pixels, orientation)
+
+    monkeypatch.setattr(image_io, "_to_array", converting)
+    monkeypatch.setattr(image_io, "_upright", turning)
+
+    load_image(ImageId(file_path=path))
+
+    assert alive_while_turning == [False]
