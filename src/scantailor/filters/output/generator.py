@@ -76,6 +76,7 @@ from .raster import (
     draw_outside,
     encloses_no_pixel,
     fill_masked,
+    paint_masked,
     polygon_mask,
 )
 from .render_params import RenderParams
@@ -395,6 +396,7 @@ def generate_output(
         result = _generate_grayscale_output(
             page.image, params, render, page.layout, dbg
         )
+        del page
     else:
         assert page.picture_layers is not None
         result = _generate_mixed_output(
@@ -931,6 +933,7 @@ def _generate_grayscale_output(
         OutputResult: New uint8 array with the shape of the input.
     """
     color_options = params.color_common
+    page = image
     if not params.black_on_white:
         image = _invert_polarity(image)
     result = image
@@ -939,16 +942,22 @@ def _generate_grayscale_output(
         result = _with_brightness(image, brightness)
     if dbg is not None:
         dbg.add(result, "maybeNormalized")
-    result = wiener_color_filter(
-        result, color_options.wiener_window_size, color_options.wiener_coef
-    )
+    if color_options.wiener_coef > 0.0:
+        result = wiener_color_filter(
+            result, color_options.wiener_window_size, color_options.wiener_coef
+        )
+    del image
 
-    if layout.keep is not None:
-        fill = _margin_color(result, params, layout)
-        result = fill_masked(result, draw_outside(layout.keep), fill)
+    # The margin colour is read before the page is copied, since reading it
+    # takes three masks of the page.
+    fill = None if layout.keep is None else _margin_color(result, params, layout)
+    if result is page:
+        result = page.copy()
+    if layout.keep is not None and fill is not None:
+        paint_masked(result, draw_outside(layout.keep), fill)
 
     if not params.black_on_white:
-        result = _invert_polarity(result)
+        _invert_in_place(result)
 
     return OutputResult(image=result, is_binary=False)
 
@@ -1250,11 +1259,14 @@ def _posterize(
 def _invert_polarity(image: NDArray[np.uint8]) -> NDArray[np.uint8]:
     """Return a copy with gray levels or colour channels inverted; alpha is kept."""
     inverted = image.copy()
-    if image.ndim == 2:
-        inverted[:] = 255 - image
-    else:
-        inverted[..., :3] = 255 - image[..., :3]
+    _invert_in_place(inverted)
     return inverted
+
+
+def _invert_in_place(image: NDArray[np.uint8]) -> None:
+    """Invert the gray levels or colour channels of an image; alpha is kept."""
+    levels = image if image.ndim == 2 else image[..., :3]
+    np.subtract(np.uint8(255), levels, out=levels)
 
 
 # Luma weights (R, G, B) in 1/32 units.

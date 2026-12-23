@@ -433,9 +433,10 @@ def pool_size(max_workers: int | None) -> int:
 # the filters have a fixed height; these hold for scans from 2400 x 1800 up, at
 # 300 dpi and finer.
 #
-# What needs more than its price: posterising, mixed output that is split and
-# dewarped over the original background, and colour output with both equalised
-# illumination and the Wiener filter.
+# What needs more than its price: posterising a page where most pixels have a
+# colour of their own, mixed output that is split and dewarped over the
+# original background, and colour output with both equalised illumination and
+# the Wiener filter.
 PAGE_BYTES_PER_PIXEL: dict[ColorMode, float] = {
     ColorMode.BLACK_AND_WHITE: 24.0,
     ColorMode.COLOR_GRAYSCALE: 16.0,

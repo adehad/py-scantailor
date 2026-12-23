@@ -14,8 +14,10 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from scantailor.filters.output.generator import _replace_brightness
+from scantailor.filters.output.color_mode import ColorMode
+from scantailor.filters.output.generator import _replace_brightness, generate_output
 from scantailor.filters.output.mixed import compose_mixed, compose_mixed_colored
+from scantailor.filters.output.params import Params
 from scantailor.imageproc import row_bands
 from scantailor.imageproc.area_scale import scale_to_gray
 from scantailor.imageproc.binary_threshold import to_gray
@@ -104,6 +106,19 @@ def _compose_mixed_colored() -> Callable[[], object]:
     return lambda: compose_mixed_colored(page, text_region, colored_text)
 
 
+def _white_on_black_colour_output() -> Callable[[], object]:
+    page = _colour_page()
+    params = Params(color_mode=ColorMode.COLOR_GRAYSCALE, black_on_white=False)
+    margin = 100
+    content = [
+        (margin, margin),
+        (_WIDTH - margin, margin),
+        (_WIDTH - margin, _HEIGHT - margin),
+        (margin, _HEIGHT - margin),
+    ]
+    return lambda: generate_output(page, params, content_polygon=content)
+
+
 def _detect_pictures() -> Callable[[], object]:
     gray = _gray_page()
     return lambda: detect_pictures(gray)
@@ -133,7 +148,9 @@ def _wiener() -> Callable[[], object]:
 # brightness the int16 weighted sum and delta beside the BGR copy, for
 # compose_mixed and compose_mixed_colored the BGR copy and its masks, and for
 # detect_pictures the gray maps that one step and its reconstruction hold at
-# once. posterize returns BGR, and a fourth byte covers the table of a
+# once. generate_output inverts a white-on-black colour page into the copy
+# it returns, beside the three masks its margin colour is read through.
+# posterize returns BGR, and a fourth byte covers the table of a
 # photograph's colours, which grows with their number.
 # scale_to_gray enlarges the page by half: its output is 2.25 bytes per pixel of
 # the page, and the rest, with the band allowance, holds its one 16 MiB band.
@@ -144,6 +161,7 @@ KERNELS: dict[str, tuple[int, Callable[[], Callable[[], object]]]] = {
     "compose_mixed": (9, _compose_mixed),
     "compose_mixed_colored": (8, _compose_mixed_colored),
     "detect_pictures": (9, _detect_pictures),
+    "generate_output": (5, _white_on_black_colour_output),
     "posterize": (4, _posterize),
     "savgol_filter_2d": (1, _savgol),
     "scale_to_gray": (5, _enlarge),

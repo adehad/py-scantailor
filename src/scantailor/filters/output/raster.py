@@ -130,6 +130,21 @@ def fill_masked(
         NDArray[np.uint8]: The filled copy.
     """
     result = image.copy()
-    shift_levels(result, -_WHITE, mask)
-    shift_levels(result, color, mask)
+    paint_masked(result, mask, color)
     return result
+
+
+def paint_masked(
+    image: NDArray[np.uint8],
+    mask: NDArray[np.bool_],
+    color: int | tuple[int, ...],
+) -> None:
+    """Set the masked pixels of an image to a colour, in place.
+
+    Args:
+        image (NDArray[np.uint8]): 2-D gray or (H, W, 3|4) image to write to.
+        mask (NDArray[np.bool_]): True for the pixels to set; (H, W).
+        color (int | tuple[int, ...]): A gray level, or one value per channel.
+    """
+    shift_levels(image, -_WHITE, mask)
+    shift_levels(image, color, mask)
