@@ -16,10 +16,10 @@ CONVERSIONS = pytest.mark.parametrize(
 
 
 def _reference_gray(image: NDArray[np.uint8]) -> NDArray[np.uint8]:
-    """``(11 R + 16 G + 5 B) // 32`` in wide integers, the definition both follow."""
-    blue = image[..., 0].astype(np.int64)
-    green = image[..., 1].astype(np.int64)
-    red = image[..., 2].astype(np.int64)
+    """``(11 R + 16 G + 5 B) // 32``, whose sum is at most 8160, in 16 bits."""
+    blue = image[..., 0].astype(np.uint16)
+    green = image[..., 1].astype(np.uint16)
+    red = image[..., 2].astype(np.uint16)
     return ((11 * red + 16 * green + 5 * blue) // 32).astype(np.uint8)
 
 
