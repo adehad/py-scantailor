@@ -11,11 +11,17 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
+from scantailor.imageproc.row_bands import RowBand, map_row_bands
+
 # Sobel responses are eight times the gradient; the scale keeps partial
 # derivatives of an 8-bit image inside [-1, 1].
 SOBEL_GRAY_SCALE = 1.0 / (255.0 * 8.0)
 # The Gaussian kernel reaches this many standard deviations to each side.
 _KERNEL_RADIUS_SIGMAS = 5.0
+# Temporaries per pixel of a band while its Sobel responses are combined, and
+# what one band may hold of them: the 3 x 3 kernel reads one row beyond a band.
+_SOBEL_BYTES_PER_PIXEL = 12
+_SOBEL_BAND_BYTES = 2 << 20
 
 
 def sobel_xy(
@@ -51,9 +57,61 @@ def directional_gradient(
         NDArray[np.float32]: ``sobel_x * dx + sobel_y * dy`` of the image
             scaled by ``SOBEL_GRAY_SCALE``.
     """
-    scaled = gray.astype(np.float32) * np.float32(SOBEL_GRAY_SCALE)
-    grad_x, grad_y = sobel_xy(scaled)
-    return grad_x * np.float32(direction[0]) + grad_y * np.float32(direction[1])
+    return _sobel_along(gray, direction, np.float32(SOBEL_GRAY_SCALE))
+
+
+def directional_sobel(
+    grid: NDArray[np.float32], direction: tuple[float, float]
+) -> NDArray[np.float32]:
+    """Sobel response of a grid along a direction, eight times its derivative.
+
+    Args:
+        grid (NDArray[np.float32]): 2-D float32 grid.
+        direction (tuple[float, float]): Unit vector ``(dx, dy)``.
+
+    Returns:
+        NDArray[np.float32]: ``sobel_x * dx + sobel_y * dy`` of the grid.
+    """
+    return _sobel_along(grid, direction, None)
+
+
+def _sobel_along(
+    grid: NDArray[np.uint8] | NDArray[np.float32],
+    direction: tuple[float, float],
+    scale: np.float32 | None,
+) -> NDArray[np.float32]:
+    """Combine the two Sobel responses of a grid, a band of rows at a time.
+
+    Args:
+        grid (NDArray[np.uint8] | NDArray[np.float32]): 2-D grid.
+        direction (tuple[float, float]): Unit vector ``(dx, dy)``.
+        scale (np.float32 | None): Factor the grid is converted to float32 and
+            multiplied by first; None for a float32 grid taken as it is.
+
+    Returns:
+        NDArray[np.float32]: ``sobel_x * dx + sobel_y * dy``.
+    """
+    along = np.empty(grid.shape, dtype=np.float32)
+    weight_x, weight_y = np.float32(direction[0]), np.float32(direction[1])
+
+    def combine(band: RowBand) -> None:
+        block = np.asarray(grid[band.padded], dtype=np.float32)
+        if scale is not None:
+            block = np.asarray(block * scale, dtype=np.float32)
+        grad_x, grad_y = sobel_xy(block)
+        grad_x *= weight_x
+        grad_y *= weight_y
+        grad_x += grad_y
+        along[band.rows] = grad_x[band.inside]
+
+    map_row_bands(
+        grid.shape[0],
+        1,
+        grid.shape[1] * _SOBEL_BYTES_PER_PIXEL,
+        combine,
+        band_bytes=_SOBEL_BAND_BYTES,
+    )
+    return along
 
 
 def gauss_blur(
