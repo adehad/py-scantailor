@@ -881,11 +881,13 @@ def _detect_page(job: _PageJob) -> tuple[StageParamsData, tuple[int, int]]:
             end_stage=job.config.end_stage,
             black_on_white_detection=job.config.black_on_white_detection,
         )
-        detect_geometry(
-            loaded.pixels, job.page, stages, options, full_size=loaded.full_size
-        )
+        source_size, full_size = loaded.size, loaded.full_size
+        scan = hand_over(loaded.pixels)
+        # The scan is the pipeline's to free only once nothing here names it.
+        del loaded
+        detect_geometry(scan, job.page, stages, options, full_size=full_size)
         params = _dump_entries(collect_stage_params(stages, [job.page]))
-        return params, loaded.size
+        return params, source_size
 
 
 def _detect_geometry(
