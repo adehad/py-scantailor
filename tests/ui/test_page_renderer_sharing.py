@@ -266,3 +266,30 @@ class TestYieldingToTheRenderTheUserWaitsFor:
         renderer.wait_for_done()
 
         assert renderer.wait_until_idle(0.0)
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_a_settled_page_on_screen_is_not_shrunk_for_detection_again(
+    tmp_path, monkeypatch, cached
+):
+    page = _page(tmp_path / "a.tif")
+    stages = _stages(page)
+    overrides = {page.image_id: Dpi.uniform(600)}
+    shrinks = []
+    real = page_renderer.shrink_page
+
+    def counting(*args):
+        shrinks.append(args)
+        return real(*args)
+
+    monkeypatch.setattr(page_renderer, "shrink_page", counting)
+    monkeypatch.setattr(source_cache, "shrink_page", counting)
+    seen = []
+    for _ in range(2):
+        sources = SourceCache() if cached else None
+        page_renderer.render_page_with_model(
+            page, stages, FilterStage.DESKEW, overrides, sources=sources
+        )
+        seen.append(len(shrinks))
+
+    assert seen == [1, 1]

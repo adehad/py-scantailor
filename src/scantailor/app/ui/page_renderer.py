@@ -21,7 +21,7 @@ from scantailor.app.ui.thumbnails.render_memo import (
 )
 from scantailor.core import pipeline
 from scantailor.core.debug_images import DebugImages
-from scantailor.core.image_io import ImageLoadError
+from scantailor.core.image_io import ImageLoadError, shrink_factor
 from scantailor.core.models import Dpi, ImageId, PageId, page_name
 from scantailor.core.page_source import (
     FALLBACK_DPI,
@@ -234,9 +234,10 @@ def _detect_on_shrunk_page(
     The batch detects from a decode shrunk to ``pipeline.DETECTION_DPI``, so
     detecting here from the same pixels, through the same ``detect_geometry``,
     gives the page on screen the batch's parameters at every resolution. The
-    full-size run that follows finds them stored and only renders.
+    full-size run that follows finds them stored and only renders. A settled
+    page is not shrunk, since ``detect_geometry`` does not ask for its pixels.
 
-    A page that is not shrunk is left to the full-size run, which then
+    A page too coarse to shrink is left to the full-size run, which then
     detects from the same pixels the batch reads.
 
     Returns:
@@ -245,19 +246,21 @@ def _detect_on_shrunk_page(
     """
     if options.end_stage <= FilterStage.FIX_ORIENTATION:
         return False
-    if sources is None:
-        shrunk = shrink_page(
-            page, page_id.image_id, dpi_overrides, pipeline.DETECTION_DPI
-        )
-    else:
-        shrunk = sources.for_detection(
-            page_id.image_id, page, dpi_overrides, keep=keep_source
-        )
-    if shrunk.full_size is None:
+    if shrink_factor(page.dpi, pipeline.DETECTION_DPI, FALLBACK_DPI) == 1:
         return False
+
+    def shrunk() -> NDArray[np.uint8]:
+        if sources is None:
+            return shrink_page(
+                page, page_id.image_id, dpi_overrides, pipeline.DETECTION_DPI
+            ).pixels
+        return sources.for_detection(
+            page_id.image_id, page, dpi_overrides, keep=keep_source
+        ).pixels
+
     on_screen = options.end_stage < FilterStage.OUTPUT
     pipeline.detect_geometry(
-        shrunk.pixels,
+        shrunk,
         page_id,
         sequence,
         replace(
@@ -267,7 +270,7 @@ def _detect_on_shrunk_page(
             # the full-size one the render needs next.
             orient=None,
         ),
-        full_size=shrunk.full_size,
+        full_size=page.size,
     )
     return on_screen
 

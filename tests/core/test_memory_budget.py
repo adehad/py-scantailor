@@ -164,7 +164,7 @@ def _load_and_detect_peak(page: PageId, stages: StageSequence) -> int:
         tracemalloc.reset_peak()
         loaded = load_page(page.image_id, min_dpi=DETECTION_DPI)
         options = PipelineOptions(dpi=float(loaded.resolution().horizontal))
-        full_size = loaded.full_size
+        full_size = loaded.size
         scan = hand_over(loaded.pixels)
         del loaded
         detect_geometry(scan, page, stages, options, full_size=full_size)

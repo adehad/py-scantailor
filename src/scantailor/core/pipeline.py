@@ -243,11 +243,14 @@ class _PageState:
 
     A state that was handed its source lets go of it in ``drop_source``; from
     then on reading ``source`` raises.
+
+    The source can also be a function giving the pixels, which is called when a
+    step first reads them. A page whose parameters are all stored never does.
     """
 
     def __init__(
         self,
-        source: NDArray[np.uint8],
+        source: NDArray[np.uint8] | Callable[[], NDArray[np.uint8]],
         dpi: Dpi | float,
         rotation_degrees: int = 0,
         full_size: tuple[int, int] | None = None,
@@ -256,7 +259,8 @@ class _PageState:
         """Start from pixels that Fix Orientation turned by ``rotation_degrees``.
 
         Args:
-            source (NDArray[np.uint8]): The pixels.
+            source (NDArray[np.uint8] | Callable[[], NDArray[np.uint8]]): The
+                pixels, or a function giving them, which needs ``full_size``.
             dpi (Dpi | float): Resolution of the full-size image as decoded,
                 unturned.
             rotation_degrees (int): Orthogonal rotation already applied.
@@ -266,9 +270,9 @@ class _PageState:
             owns_source (bool): No one else refers to ``source``, so
                 ``drop_source`` frees it.
         """
-        height, width = source.shape[:2]
+        self._set_source(source)
         turned = rotation_degrees % 180 != 0
-        full_width, full_height = full_size or (width, height)
+        full_width, full_height = full_size or self._source_size
         self._decoded_size = (
             (full_height, full_width) if turned else (full_width, full_height)
         )
@@ -284,8 +288,6 @@ class _PageState:
         self._black_on_white: bool | None = None
         self._polarity_recorded = False
         self._owns_source = owns_source
-        self._source: NDArray[np.uint8] | None = source
-        self._source_size = (width, height)
         self.full_size = (full_width, full_height)
         self.xform = self._new_transformation()
         # Content rectangle in source coordinates, set by the page layout stage;
@@ -300,6 +302,23 @@ class _PageState:
         width, height = self.full_size
         return ImageTransformation.from_size(width, height, self._source_dpi)
 
+    def _set_source(
+        self, source: NDArray[np.uint8] | Callable[[], NDArray[np.uint8]]
+    ) -> None:
+        self._source: NDArray[np.uint8] | None = None
+        self._deferred: Callable[[], NDArray[np.uint8]] | None = None
+        self._source_size = (0, 0)
+        if callable(source):
+            self._deferred = source
+        else:
+            self._source = source
+            self._source_size = (source.shape[1], source.shape[0])
+
+    def _make_source(self) -> None:
+        """Call the function the source was given as, if it was not called yet."""
+        if self._deferred is not None:
+            self._set_source(_read_only(self._deferred()))
+
     @property
     def source(self) -> NDArray[np.uint8]:
         """The oriented source pixels.
@@ -307,15 +326,16 @@ class _PageState:
         Raises:
             RuntimeError: If ``drop_source`` let go of them.
         """
+        self._make_source()
         if self._source is None:
             msg = "the page's source was handed over and has been freed"
             raise RuntimeError(msg)
         return self._source
 
     @property
-    def has_source(self) -> bool:
-        """Whether ``source`` is still held."""
-        return self._source is not None
+    def awaits_source(self) -> bool:
+        """Whether the source is a function that no step has needed to call."""
+        return self._deferred is not None
 
     def drop_source(self, keep_gray: bool = False) -> None:
         """Free the source, if it is this state's alone, and what was made from it.
@@ -334,11 +354,12 @@ class _PageState:
         else:
             self._source_gray = None
         self._detection_views.clear()
-        self._source = None
+        self._source = self._deferred = None
 
     @property
     def source_scale(self) -> tuple[float, float]:
         """Width and height of ``source`` over those of the full-size image."""
+        self._make_source()
         width, height = self._source_size
         return width / self.full_size[0], height / self.full_size[1]
 
@@ -352,20 +373,28 @@ class _PageState:
         """Resolution of the view, whose pixels are square."""
         return self.xform.pre_scaled_dpi
 
-    def replace_source(self, source: NDArray[np.uint8], rotation_degrees: int) -> None:
-        """Swap in turned source pixels and discard the accumulated transformation.
+    def turn_source(
+        self,
+        turn: Callable[[NDArray[np.uint8]], NDArray[np.uint8]],
+        rotation_degrees: int,
+    ) -> None:
+        """Turn the decoded image and discard the accumulated transformation.
 
         Args:
-            source (NDArray[np.uint8]): The decoded image turned by
-                ``rotation_degrees``.
-            rotation_degrees (int): Orthogonal rotation applied to the pixels.
+            turn (Callable[[NDArray[np.uint8]], NDArray[np.uint8]]): Returns
+                the pixels turned by ``rotation_degrees``. Called once the
+                source is made.
+            rotation_degrees (int): Orthogonal rotation ``turn`` applies.
         """
+        deferred = self._deferred
+        if deferred is None:
+            self._set_source(turn(self.source))
+        else:
+            self._set_source(lambda: turn(deferred()))
         self._rotation_degrees = rotation_degrees
         self._source_dpi = transformation_dpi(self._decoded_dpi, rotation_degrees)
         width, height = self._decoded_size
         self.full_size = (height, width) if rotation_degrees % 180 else (width, height)
-        self._source = source
-        self._source_size = (source.shape[1], source.shape[0])
         self.xform = self._new_transformation()
         self.content_polygon_source = None
         self.trim_area = None
@@ -376,7 +405,7 @@ class _PageState:
 
     def geometry(self) -> bytes:
         """Return everything the state holds except pixels, by value."""
-        pixels = {"_source", "_source_gray", "_view", "_detection_views"}
+        pixels = {"_source", "_deferred", "_source_gray", "_view", "_detection_views"}
         measured = {"_outside_masks", "_black_on_white", "_polarity_recorded"}
         skipped = pixels | measured | {"_owns_source"}
         return pickle.dumps({k: v for k, v in vars(self).items() if k not in skipped})
@@ -573,6 +602,13 @@ class _PageState:
         return self.xform.map_polygon(polygon) - [rect.x, rect.y]
 
 
+def _read_only(image: NDArray[np.uint8]) -> NDArray[np.uint8]:
+    """Return a view of an image that cannot be written through."""
+    view = image.view()
+    view.flags.writeable = False
+    return view
+
+
 def hand_over(image: NDArray[np.uint8]) -> Callable[[], NDArray[np.uint8]]:
     """Wrap an image so that ``process_page`` can free it during the render.
 
@@ -767,13 +803,15 @@ def _run_stages(
 
     Args:
         image: Input image, or the function that hands it over; see
-            ``process_page``.
+            ``process_page``. With ``full_size`` the function is called when a
+            stage first reads pixels, and otherwise at once.
         page_id: The page ID.
         sequence: The stage sequence.
         options: Pipeline options.
         detect_from: First stage allowed to run detection.
         render: If False, skip resampling; the result image is the source,
-            or its gray when the source was handed over.
+            or its gray when the source was handed over, or empty when no
+            stage read a source given with ``full_size``.
         full_size: Width and height of the decoded image ``image`` was shrunk
             from; None when ``image`` is that image. Only a run that stops
             before Output and does not render can take a shrunk image.
@@ -781,13 +819,23 @@ def _run_stages(
     Returns:
         PipelineResult for the stages from options.start_stage on.
     """
+    # The stages that only detect read the gray alone; a rendered view and
+    # Output read the colour source.
+    only_detects = not render and options.end_stage < FilterStage.OUTPUT
     # Stages read the source and never write it, so a read-only view stands in
     # for a copy of the caller's page.
-    handed_over = callable(image)
-    source = (image() if callable(image) else image).view()
-    source.flags.writeable = False
+    source = image
+    if callable(image) and only_detects:
+
+        def source() -> NDArray[np.uint8]:
+            return bgr_to_gray(image())
+
+    if not callable(source):
+        source = _read_only(source)
+    elif full_size is None:
+        source = _read_only(source())
     state = _PageState(
-        source, options.dpi, full_size=full_size, owns_source=handed_over
+        source, options.dpi, full_size=full_size, owns_source=callable(image)
     )
     # The state's reference has to be the last one for it to free the source.
     del source
@@ -801,9 +849,6 @@ def _run_stages(
     dewarp_metrics: DewarpMetrics | None = None
     auto_zones: AutoPictureZones | None = None
 
-    # The stages that only detect read the gray alone; a rendered view and
-    # Output read the colour source.
-    only_detects = not render and options.end_stage < FilterStage.OUTPUT
     with logger.contextualize(page=page_name(page_id)):
         for stage in FilterStage:
             if stage > options.end_stage:
@@ -833,8 +878,6 @@ def _run_stages(
                     stage_meta = _process_stage(
                         state, page_id, sequence, stage, options, detect
                     )
-                if only_detects and stage == FilterStage.FIX_ORIENTATION:
-                    state.drop_source(keep_gray=True)
                 if stage < options.start_stage:
                     continue
                 if not render or stage == options.end_stage:
@@ -848,10 +891,10 @@ def _run_stages(
     if output_image is None:
         if render and not options.detect_only:
             output_image = state.view()
-        elif state.has_source:
-            output_image = state.source
+        elif state.awaits_source:
+            output_image = np.empty((0, 0), dtype=np.uint8)
         else:
-            output_image = state.source_gray
+            output_image = state.source
 
     return PipelineResult(
         image=output_image,
@@ -937,12 +980,13 @@ def _process_fix_orientation(
     metadata: dict[str, object] = {"rotation_degrees": rotation.degrees}
 
     if not options.detect_only:
-        oriented = (
-            filter_.process_image(state.source, page_id.image_id)
-            if options.orient is None
-            else options.orient(state.source, rotation.degrees)
-        )
-        state.replace_source(oriented, rotation.degrees)
+
+        def turn(source: NDArray[np.uint8]) -> NDArray[np.uint8]:
+            if options.orient is None:
+                return filter_.process_image(source, page_id.image_id)
+            return options.orient(source, rotation.degrees)
+
+        state.turn_source(turn, rotation.degrees)
         trim_area = _apply_trim(state, page_id, sequence)
         if trim_area is not None:
             metadata["trim_area"] = trim_area.tolist()
@@ -1732,16 +1776,23 @@ def detect_geometry(
     ``DETECTION_DPI``: every stage then settles as it does on the full-size
     image, within the difference the shrinking makes to the pixels.
 
+    A page is settled when no stage reads its pixels: each has parameters that
+    its own rule keeps for the page as it is now, and none records debug
+    images. Given ``image`` as a function and ``full_size``, a settled page
+    never has the function called, so the caller can put the decode in it.
+
     Args:
         image (NDArray[np.uint8] | Callable[[], NDArray[np.uint8]]): The
-            decoded image, before Fix Orientation, or the function
-            ``hand_over`` made of it; see ``process_page``.
+            decoded image, before Fix Orientation, or a function giving it, such
+            as ``hand_over`` makes. The function is called at most once, and
+            what it returns is freed once the page's gray is made.
         page_id (PageId): The page.
         sequence (StageSequence): Stages that store the page's parameters.
         options (PipelineOptions): ``dpi`` is the full-size image's resolution;
             detection stops at ``end_stage`` when it comes before Margins.
         full_size (tuple[int, int] | None): Width and height of the decoded
-            image ``image`` was shrunk from; None when ``image`` is that image.
+            image ``image`` was shrunk from, or has when it was not shrunk;
+            None takes it from ``image``, which is then read at once.
     """
     end_stage = min(options.end_stage, FilterStage.PAGE_LAYOUT)
     _run_stages(

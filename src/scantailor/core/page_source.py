@@ -27,6 +27,19 @@ DpiOverrides = Mapping[ImageId, Dpi]
 FALLBACK_DPI = 300.0
 
 
+def effective_dpi(dpi: Dpi, default: float = FALLBACK_DPI) -> Dpi:
+    """Resolution to process an image at.
+
+    Args:
+        dpi (Dpi): What the project or the file defines; null when neither does.
+        default (float): Dots per inch assumed on both axes for a null ``dpi``.
+
+    Returns:
+        Dpi: ``dpi``, whose axes may differ, or ``default`` on both.
+    """
+    return Dpi.uniform(round(default)) if dpi.is_null() else dpi
+
+
 @dataclass(frozen=True)
 class LoadedPage:
     """Pixels of an image together with the resolution to process them at.
@@ -53,16 +66,15 @@ class LoadedPage:
         return width, height
 
     def resolution(self, default: float = FALLBACK_DPI) -> Dpi:
-        """Resolution to process the page at, ``default`` on both axes when null.
+        """Resolution to process the page at.
 
         Args:
-            default (float): Dots per inch assumed when neither the project nor
-                the file defines a resolution.
+            default (float): As for ``effective_dpi``.
 
         Returns:
-            Dpi: ``dpi``, whose axes may differ, or ``default`` on both.
+            Dpi: ``effective_dpi`` of ``dpi``.
         """
-        return Dpi.uniform(round(default)) if self.dpi.is_null() else self.dpi
+        return effective_dpi(self.dpi, default)
 
 
 def dpi_overrides_of(project: Project | None) -> dict[ImageId, Dpi]:

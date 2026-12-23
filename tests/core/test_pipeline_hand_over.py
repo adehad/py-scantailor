@@ -30,6 +30,7 @@ from scantailor.core.pipeline import (
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.output import generator
 from scantailor.filters.output.dewarping_options import DewarpingMode
+from scantailor.filters.page_split.filter import Filter as PageSplitFilter
 
 
 def _text_page() -> NDArray[np.uint8]:
@@ -165,20 +166,19 @@ def test_a_batch_worker_frees_its_scan_in_the_geometry_pass_once_it_has_the_gray
         scans.append(weakref.ref(loaded.pixels))
         return loaded
 
-    alive_at = {}
-    process_stage = pipeline._process_stage
+    alive_in_page_split = []
+    settle = PageSplitFilter.settle
 
-    def recording(state, page_id, sequence, stage, options, detect):
-        alive_at[stage] = scans[-1]() is not None
-        return process_stage(state, page_id, sequence, stage, options, detect)
+    def recording(*args, **kwargs):
+        alive_in_page_split.append(scans[-1]() is not None)
+        return settle(*args, **kwargs)
 
     monkeypatch.setattr(batch, "load_page", loading)
-    monkeypatch.setattr(pipeline, "_process_stage", recording)
+    monkeypatch.setattr(PageSplitFilter, "settle", recording)
 
     params, _ = batch._detect_page(_PageJob(page, config))
 
-    assert alive_at[FilterStage.FIX_ORIENTATION]
-    assert not alive_at[FilterStage.PAGE_SPLIT]
+    assert alive_in_page_split == [False]
     kept = _stages(page, DewarpingMode.OFF)
     scan = load_page(page.image_id, None, min_dpi=pipeline.DETECTION_DPI)
     options = PipelineOptions(dpi=scan.resolution(), end_stage=config.end_stage)
