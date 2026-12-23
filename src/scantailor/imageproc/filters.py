@@ -34,16 +34,11 @@ _LUMA_R = 11
 _LUMA_G = 16
 _LUMA_B = 5
 _LUMA_SCALE = 32
-# floor(S / 32) of the weighted sum S, as cv2.transform's rounding of
-# (S - 15.5) / 32: S is an integer, so the fraction never reaches 0.5 and every
-# term is exact in float32. The last column is the offset; the BGRA matrix gives
-# alpha a zero weight.
-_GRAY_FROM_BGR = (
-    np.array([[_LUMA_B, _LUMA_G, _LUMA_R, -15.5]], dtype=np.float32) / _LUMA_SCALE
-)
-_GRAY_FROM_BGRA = (
-    np.array([[_LUMA_B, _LUMA_G, _LUMA_R, 0, -15.5]], dtype=np.float32) / _LUMA_SCALE
-)
+# Bytes per pixel of a strip: the split channels, three of them in 16 bits, and
+# the weighted sums.
+_GRAY_BYTES_PER_PIXEL = 16
+# Keeps those small beside a page; every calling thread holds one strip.
+_GRAY_STRIP_BYTES = 2 << 20
 # Bytes of float64 temporaries per pixel of a band: the pixels, the mean, the
 # variance, the gain, the filtered values and one product, and two masks.
 _WIENER_BYTES_PER_PIXEL = 50
@@ -159,8 +154,7 @@ def sobel_magnitude(
 def bgr_to_gray(image: NDArray[np.uint8]) -> NDArray[np.uint8]:
     """Convert BGR(A) to gray with integer weights 11/16/5 over 32, as ``qGray``.
 
-    Each pixel is ``(11 R + 16 G + 5 B) // 32``, from one ``cv2.transform``
-    pass that allocates only the result.
+    Each pixel is ``(11 R + 16 G + 5 B) // 32``.
 
     Args:
         image (NDArray[np.uint8]): 2-D gray or (H, W, 3|4) BGR(A) image.
@@ -184,11 +178,21 @@ def qgray(image: NDArray[np.uint8]) -> NDArray[np.uint8]:
         NDArray[np.uint8]: (H, W) gray image, new.
     """
     if image.size == 0:
-        # cv2.transform returns None for an empty image.
+        # cv2.split gives no planes for an empty image.
         return np.zeros(image.shape[:2], dtype=np.uint8)
-    matrix = _GRAY_FROM_BGRA if image.shape[2] == 4 else _GRAY_FROM_BGR
-    gray = cv2.transform(image, matrix).reshape(image.shape[:2])
-    return np.asarray(gray, dtype=np.uint8)
+    rows, columns = image.shape[:2]
+    gray = np.empty((rows, columns), dtype=np.uint8)
+    # One thread, because band threads call this too.
+    for strip in row_bands(
+        rows, 0, columns * _GRAY_BYTES_PER_PIXEL, band_bytes=_GRAY_STRIP_BYTES
+    ):
+        blue, green, red = (
+            plane.astype(np.uint16) for plane in cv2.split(image[strip.rows])[:3]
+        )
+        # At most 255 * 32, so 16 bits hold every sum.
+        luma = _LUMA_B * blue + _LUMA_G * green + _LUMA_R * red
+        gray[strip.rows] = luma // _LUMA_SCALE
+    return gray
 
 
 def wiener_filter(
@@ -814,7 +818,7 @@ def stretch_gray_range(
     else:
         span = high - low
         mapping = (255 * (np.clip(levels, low, high) - low) + span // 2) // span
-    return mapping.astype(np.uint8)[image]
+    return np.asarray(cv2.LUT(image, mapping.astype(np.uint8)), dtype=np.uint8)
 
 
 def _tail_level(hist: NDArray[np.int64], clip_pixels: int) -> int:

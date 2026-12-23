@@ -264,7 +264,7 @@ def _voronoi_cells(
     if not sources.any():
         return np.full(nodes.shape, -1, dtype=np.int32)
     scale = _VERTICAL_SCALE
-    stretched = np.repeat(np.where(sources, np.uint8(0), np.uint8(255)), scale, 0)
+    stretched = np.repeat((~sources).view(np.uint8), scale, 0)
     _, label_image = cv2.distanceTransformWithLabels(
         stretched, cv2.DIST_L2, 3, labelType=cv2.DIST_LABEL_PIXEL
     )
@@ -412,7 +412,7 @@ def _band_pairs(
     # Stretching rows makes the Euclidean transform use the scaled metric. Row
     # r of the stretched grid shows row r // scale of the image.
     scale = _VERTICAL_SCALE
-    stretched = np.repeat(np.where(sources, np.uint8(0), np.uint8(255)), scale, 0)
+    stretched = np.repeat((~sources).view(np.uint8), scale, 0)
     # Indexing drops the distances as soon as the transform returns.
     label_image = cv2.distanceTransformWithLabels(
         stretched, cv2.DIST_L2, 3, labelType=cv2.DIST_LABEL_PIXEL

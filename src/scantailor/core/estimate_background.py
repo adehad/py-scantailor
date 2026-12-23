@@ -265,7 +265,6 @@ def _render_band(
     values = left_factor[start:stop] @ hor_basis_t
     values *= 255.0
     values += 0.5
-    np.floor(values, out=values)
     np.clip(values, 0, 255, out=values)
     return values.astype(np.uint8)
 
