@@ -421,14 +421,15 @@ def _band_pairs(
     cells = np.ascontiguousarray(label_image[::scale], dtype=np.int32)
     del label_image
     source_flat, source_label = _sources_by_label(band_labels, sources, scale)
+    source_node = node_of_label[source_label]
+    del source_label
     fixed = None
     if not claims.all():
         fixed = np.where(sources, np.int32(-1), node_of_label[band_labels])
-
     lo, hi, sq_dist = _border_pairs(
         cells,
         source_flat,
-        node_of_label[source_label],
+        source_node,
         fixed,
         band.inside,
         (
