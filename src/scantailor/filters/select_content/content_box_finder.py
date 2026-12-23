@@ -10,6 +10,7 @@ Rectangles have inclusive right and bottom edges.
 """
 
 from dataclasses import dataclass, replace
+from functools import partial
 
 import cv2
 import numpy as np
@@ -19,6 +20,7 @@ from scantailor.core.debug_images import DebugImages
 from scantailor.imageproc import debug_drawing as draw
 from scantailor.imageproc.binarize import binarize_wolf
 from scantailor.imageproc.despeckle import despeckle
+from scantailor.imageproc.row_bands import RowBand, map_row_bands
 
 from .flood import limited_flood
 from .max_whitespace import WhitespaceRect, WhitespaceSearch
@@ -62,6 +64,10 @@ _MAX_TEXT_INFLUENCE = 1.0
 _TEXT_INFLUENCE_PIXELS = 5000
 # Distance reported when there is nothing to measure the distance to.
 _INFINITE_DISTANCE = 65536.0
+# Temporaries per pixel of a band while peaks of the distance are sought, and
+# what one band may hold of them: a 3 x 3 maximum reads one row beyond a band.
+_PEAK_BYTES_PER_PIXEL = 10
+_PEAK_BAND_BYTES = 2 << 20
 _MIN_CONTENT_SIDE = 8
 # A box narrower than _MIN_CONTENT_SIDE may still hold a lone glyph, such as a
 # page number "1", which is about twice as tall as it is wide. Past this ratio it
@@ -154,6 +160,7 @@ def find_content_rect(
         outside = np.ones_like(ink)
         outside[page_rect.window()] = False
         ink |= outside
+        del outside
     if dbg is not None:
         dbg.add(ink, "page_mask_applied")
     if not ink.any():
@@ -161,6 +168,7 @@ def find_content_rect(
 
     garbage = _find_shadows(ink, dbg)
     content = ink & ~garbage
+    del ink
     if dbg is not None:
         dbg.add(content, "content")
     despeckled = _despeckle(content, dbg)
@@ -168,6 +176,7 @@ def find_content_rect(
         dbg.add(despeckled, "despeckled")
 
     blocks = _content_blocks(content, despeckled, dbg)
+    del despeckled
     blocks = _remove_blocks_touching_borders(blocks)
     if dbg is not None:
         dbg.add(blocks, "except_bordering")
@@ -499,24 +508,76 @@ def _ultimate_eroded_points(content: NDArray[np.bool_]) -> NDArray[np.bool_]:
     A peak is a plateau of equal distance, connected through its 8 neighbours,
     that has no higher neighbour.
     """
-    padded = np.zeros((content.shape[0] + 2, content.shape[1] + 2), dtype=bool)
-    padded[1:-1, 1:-1] = content
-    if not padded.any():
+    squared = _squared_distance_to_ink(content)
+    if squared is None:
         return np.zeros_like(content)
-    squared = np.rint(_distance_to_zero(~padded) ** 2).astype(np.float32)
-
-    brick = np.ones((3, 3), np.uint8)
-    candidates = squared == cv2.dilate(squared, brick)
+    rows, columns = squared.shape
+    candidates = np.zeros(squared.shape, dtype=bool)
+    map_row_bands(
+        rows,
+        1,
+        columns * _PEAK_BYTES_PER_PIXEL,
+        partial(_mark_local_maxima, candidates, squared),
+        band_bytes=_PEAK_BAND_BYTES,
+    )
     candidates[0, :] = candidates[-1, :] = candidates[:, 0] = candidates[:, -1] = False
-
-    # A candidate beside an equal-valued non-candidate sits on a ridge, not a peak.
-    other_values = np.where(candidates, -1.0, squared).astype(np.float32)
-    on_ridge = candidates & (cv2.dilate(other_values, brick) == squared)
+    on_ridge = np.zeros(squared.shape, dtype=bool)
+    map_row_bands(
+        rows,
+        1,
+        columns * _PEAK_BYTES_PER_PIXEL,
+        partial(_mark_ridges, on_ridge, candidates, squared),
+        band_bytes=_PEAK_BAND_BYTES,
+    )
+    del squared
     count, labels = cv2.connectedComponents(candidates.view(np.uint8), connectivity=8)
     ridge = np.zeros(count, dtype=bool)
     ridge[labels[on_ridge]] = True
     ridge[0] = False
     return (candidates & ~ridge[labels])[1:-1, 1:-1]
+
+
+def _squared_distance_to_ink(content: NDArray[np.bool_]) -> NDArray[np.float32] | None:
+    """Square the distance from every pixel to the nearest ink, as whole numbers.
+
+    Returns:
+        NDArray[np.float32] | None: The squares, with a border of ink one pixel
+            wide around the page; None for a page without ink.
+    """
+    padded = np.zeros((content.shape[0] + 2, content.shape[1] + 2), dtype=bool)
+    padded[1:-1, 1:-1] = content
+    if not padded.any():
+        return None
+    np.logical_not(padded, out=padded)
+    squared = _distance_to_zero(padded)
+    np.square(squared, out=squared)
+    return np.rint(squared, out=squared)
+
+
+def _mark_local_maxima(
+    maxima: NDArray[np.bool_], values: NDArray[np.float32], band: RowBand
+) -> None:
+    """Mark in a band of ``maxima`` the values no 8-neighbour exceeds."""
+    block = values[band.padded]
+    highest_around = cv2.dilate(block, np.ones((3, 3), np.uint8))
+    maxima[band.rows] = (block == highest_around)[band.inside]
+
+
+def _mark_ridges(
+    on_ridge: NDArray[np.bool_],
+    candidates: NDArray[np.bool_],
+    squared: NDArray[np.float32],
+    band: RowBand,
+) -> None:
+    """Mark in a band the candidates beside an equal-valued non-candidate.
+
+    Such a candidate sits on a ridge, not a peak.
+    """
+    block = squared[band.padded]
+    candidate = candidates[band.padded]
+    others = np.where(candidate, np.float32(-1.0), block)
+    highest_other = cv2.dilate(others, np.ones((3, 3), np.uint8))
+    on_ridge[band.rows] = (candidate & (highest_other == block))[band.inside]
 
 
 def _split_text_lines(rows: NDArray[np.int64]) -> list[tuple[int, int]]:
@@ -584,14 +645,14 @@ def _estimate_text_mask(
         numpy.ndarray of numpy.bool: Mask of the block rows that are text.
     """
     text = np.zeros_like(blocks)
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(
-        blocks.view(np.uint8), connectivity=4
-    )
-    if count == 1 and dbg is None:
+    if dbg is None and not blocks.any():
         return text
     peaks = _ultimate_eroded_points(content)
     if dbg is not None:
         dbg.add(_peaks_visualized(content, blocks, peaks), "ueps")
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(
+        blocks.view(np.uint8), connectivity=4
+    )
     for label in range(1, count):
         x, y, width, height = (int(v) for v in stats[label, :4])
         block = labels[y : y + height, x : x + width] == label

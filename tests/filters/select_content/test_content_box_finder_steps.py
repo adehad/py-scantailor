@@ -1,5 +1,7 @@
 """Tests for the individual steps of the content box finder."""
 
+import tracemalloc
+
 import cv2
 import numpy as np
 import pytest
@@ -199,6 +201,28 @@ class TestUltimateErodedPoints:
 
     def test_no_ink_gives_no_peaks(self) -> None:
         assert not finder._ultimate_eroded_points(np.zeros((9, 9), dtype=bool)).any()
+
+    def test_peaks_do_not_depend_on_where_the_bands_are_cut(self, monkeypatch) -> None:
+        content = np.random.default_rng(4).random((300, 200)) < 0.05
+        monkeypatch.setattr(finder, "_PEAK_BAND_BYTES", 1 << 40)
+        in_one_band = finder._ultimate_eroded_points(content)
+
+        monkeypatch.setattr(finder, "_PEAK_BAND_BYTES", 1)
+
+        assert in_one_band.any()
+        assert np.array_equal(finder._ultimate_eroded_points(content), in_one_band)
+
+    def test_peaks_of_a_page_are_found_within_12_bytes_a_pixel(
+        self, one_opencv_thread
+    ) -> None:
+        content = np.random.default_rng(4).random((1200, 900)) < 0.05
+
+        tracemalloc.start()
+        finder._ultimate_eroded_points(content)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+
+        assert peak <= 12 * content.size
 
 
 class TestTextLines:
