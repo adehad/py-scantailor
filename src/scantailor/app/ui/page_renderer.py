@@ -75,6 +75,10 @@ _SourceGeometry = tuple[tuple[int, int], Dpi]
 """Width and height of a decoded source before Fix Orientation, and its resolution."""
 
 
+class _SourceReplacedError(Exception):
+    """The source file is no longer the one its shrunk copy was made from."""
+
+
 # Bump when a change to thumbnail rendering makes the thumbnails kept on disk stale.
 THUMBNAIL_FILE_FORMAT = 1
 
@@ -309,9 +313,10 @@ def render_thumbnail(
     picture is the whole image after Fix Orientation, not the page alone.
 
     Before Output, a thumbnail whose parameters are unchanged since it was last
-    made is handed out again, and one whose detecting stages a full render has
-    already settled is rendered from a shrunk copy of the source. Only the rest
-    decode the source at full size.
+    made is handed out again, and the others are rendered from a shrunk copy of
+    the source. What a stage still has to detect comes from the pixels the
+    batch reads. A page is only rendered from the full-size source while there
+    is no shrunk copy or it is too coarse.
 
     Args:
         page_id (PageId): Page to render.
@@ -364,9 +369,15 @@ def render_thumbnail(
     if thumbnail is not None:
         return thumbnail
     rendered = _render_from_reduced_source(
-        page_id, sequence, end_stage, max_size, memo, source_key, before
+        page_id,
+        sequence,
+        end_stage,
+        max_size,
+        (dpi_overrides, sources),
+        memo,
+        source_key,
+        before,
     )
-    from_full_size = rendered is None
     if rendered is None:
         rendered = _render_from_full_source(
             page_id,
@@ -375,7 +386,7 @@ def render_thumbnail(
             max_size,
             (dpi_overrides, sources),
             memo,
-            source_key,
+            _source_key(page_id.image_id, dpi_overrides),
         )
     picture, (source_size, dpi) = rendered
     report(page_id.image_id, *source_size)
@@ -386,9 +397,8 @@ def render_thumbnail(
     # Unchanged digests mean no stage detected and nobody edited meanwhile.
     if _ParamDigests.of(page_id, sequence, end_stage, source_key) == before:
         memo.keep_image(image_key, thumbnail)
-        if from_full_size:
-            for digest in before.detecting:
-                memo.settle(digest)
+        for digest in before.detecting:
+            memo.settle(digest)
     return thumbnail
 
 
@@ -397,11 +407,12 @@ def _render_from_reduced_source(
     sequence: StageSequence,
     end_stage: FilterStage,
     max_size: QtCore.QSize,
+    origin: tuple[DpiOverrides | None, SourceCache | None],
     memo: ThumbnailMemo,
     source_key: Hashable,
     digests: _ParamDigests,
 ) -> tuple[QtGui.QImage, _SourceGeometry] | None:
-    """Render from the kept shrunk source when no stage would detect.
+    """Render from the kept shrunk source, detecting first what is not settled.
 
     Returns:
         tuple[QtGui.QImage, _SourceGeometry] | None: The thumbnail without its
@@ -411,12 +422,67 @@ def _render_from_reduced_source(
     reduced = memo.reduced_source(source_key)
     if reduced is None:
         return None
+    candidates = [reduced]
     if digests.detecting and not memo.is_settled(digests.detecting[-1]):
-        return None
-    picture = _picture_from_reduced(
-        reduced, page_id, sequence, view_stage(end_stage), max_size
+        try:
+            candidates += _detect_for_reduced(
+                reduced, page_id, sequence, end_stage, origin
+            )
+        except _SourceReplacedError:
+            return None
+    for candidate in candidates:
+        picture = _picture_from_reduced(
+            candidate, page_id, sequence, view_stage(end_stage), max_size
+        )
+        if picture is not None:
+            return picture, (reduced.full_size, reduced.dpi)
+    return None
+
+
+def _detect_for_reduced(
+    reduced: ReducedSource,
+    page_id: PageId,
+    sequence: StageSequence,
+    end_stage: FilterStage,
+    origin: tuple[DpiOverrides | None, SourceCache | None],
+) -> list[ReducedSource]:
+    """Settle a page's geometry from the pixels the batch reads, if any stage asks.
+
+    The source is decoded only for a stage that detects.
+
+    Returns:
+        list[ReducedSource]: The pixels read, or nothing when no stage asked.
+
+    Raises:
+        _SourceReplacedError: If the pixels read are of a scan with another size
+            or resolution. Nothing is detected on them.
+    """
+    dpi_overrides, sources = origin
+    image_id = page_id.image_id
+    read: list[ReducedSource] = []
+
+    def batch_pixels() -> NDArray[np.uint8]:
+        page = decode()
+        if (page.size, page.resolution()) != (reduced.full_size, reduced.dpi):
+            raise _SourceReplacedError
+        read.append(ReducedSource(page.pixels, reduced.full_size, reduced.dpi))
+        return page.pixels
+
+    def decode() -> LoadedPage:
+        decoded = None if sources is None else sources.peek(image_id, dpi_overrides)
+        if sources is None or decoded is None:
+            return load_page(image_id, dpi_overrides, pipeline.DETECTION_DPI)
+        return sources.for_detection(image_id, decoded, dpi_overrides, keep=False)
+
+    options = pipeline.PipelineOptions(
+        end_stage=end_stage,
+        dpi=reduced.dpi,
+        black_on_white_detection=ApplicationSettings.get_instance().polarity_detection,
     )
-    return None if picture is None else (picture, (reduced.full_size, reduced.dpi))
+    pipeline.detect_geometry(
+        batch_pixels, page_id, sequence, options, full_size=reduced.full_size
+    )
+    return read
 
 
 def _picture_from_reduced(
@@ -468,9 +534,7 @@ def _render_from_full_source(
     def keep_reduced(page: LoadedPage) -> None:
         decoded.append(page)
         kept = memo.reduced_source(source_key)
-        height, width = page.pixels.shape[:2]
-        # A copy made for this size falls short of it by the rounding of its sides.
-        if kept is not None and kept.scale * max(width, height) >= longest_side - 1:
+        if kept is not None and max(kept.pixels.shape[:2]) >= longest_side:
             return
         reduced = reduced_copy(page.pixels, page.resolution(), longest_side)
         if reduced is not None:
