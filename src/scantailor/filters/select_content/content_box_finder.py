@@ -325,10 +325,7 @@ def _content_blocks(
     area_threshold = min(width, height)
     blocks = np.ones_like(content)
 
-    wide = WhitespaceSearch(despeckled, 2, 1)
-    tall = wide.with_powers(1, 2)
-    _cut_whitespace(blocks, wide, _MAX_HORIZONTAL_BLOCKS, area_threshold, "height")
-    _cut_whitespace(blocks, tall, _MAX_VERTICAL_BLOCKS, area_threshold, "width")
+    _cut_wide_and_tall_whitespace(blocks, despeckled, area_threshold)
     if dbg is not None:
         dbg.add(blocks, "contentBlocks")
     blocks = _trim_blocks_to_content(despeckled, blocks)
@@ -343,6 +340,22 @@ def _content_blocks(
     if dbg is not None:
         dbg.add(blocks, "more_trimming")
     return blocks
+
+
+def _cut_wide_and_tall_whitespace(
+    blocks: NDArray[np.bool_], despeckled: NDArray[np.bool_], area_threshold: int
+) -> None:
+    """Clear the largest wide, then the largest tall, whitespace from ``blocks``.
+
+    Args:
+        blocks (numpy.ndarray of numpy.bool): Block mask; modified.
+        despeckled (numpy.ndarray of numpy.bool): Ink the rectangles must avoid.
+        area_threshold (int): Rectangles with a smaller area end each search.
+    """
+    wide = WhitespaceSearch(despeckled, 2, 1)
+    tall = wide.with_powers(1, 2)
+    _cut_whitespace(blocks, wide, _MAX_HORIZONTAL_BLOCKS, area_threshold, "height")
+    _cut_whitespace(blocks, tall, _MAX_VERTICAL_BLOCKS, area_threshold, "width")
 
 
 def _cut_whitespace(

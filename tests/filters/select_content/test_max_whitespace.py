@@ -1,6 +1,7 @@
 """Tests for the largest obstacle-free rectangle search."""
 
 import json
+import tracemalloc
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +13,7 @@ from scantailor.filters.select_content.max_whitespace import (
     WhitespaceRect,
     WhitespaceSearch,
     _maximal_rectangles,
+    _parts_beside,
     largest_whitespace,
 )
 from tests.filters.select_content.test_content_rect_pages import _page
@@ -251,16 +253,18 @@ class TestLargestWhitespace:
         assert found == _reference(obstacles, 1, 1, 1, 1)
 
     @pytest.mark.parametrize("density", [0.0, 0.1, 0.3, 1.0])
-    def test_scan_lists_exactly_the_maximal_rectangles(self, density: float) -> None:
+    def test_scan_lists_exactly_the_maximal_rectangles_each_once(
+        self, density: float
+    ) -> None:
         rng = np.random.default_rng(17)
         for _ in range(6):
             obstacles = rng.random((7, 9)) < density
 
-            listed = {
+            listed = [
                 tuple(edges) for edges in _maximal_rectangles(obstacles).T.tolist()
-            }
+            ]
 
-            assert listed == _maximal_by_brute_force(obstacles)
+            assert sorted(listed) == sorted(_maximal_by_brute_force(obstacles))
 
     @pytest.mark.parametrize("shape", [(33_000, 4), (4, 33_000)])
     def test_image_too_long_for_16_bit_edges_matches_the_stack_scan(
@@ -375,6 +379,37 @@ class TestWhitespaceSearch:
             current[top:bottom, left:right] = True
 
             assert search.largest() == largest_whitespace(current)
+
+    def test_rectangles_that_differ_only_inside_a_block_leave_each_part_once(
+        self,
+    ) -> None:
+        rectangles = np.array([[0, 0], [0, 0], [10, 10], [6, 8]], dtype=np.int32)
+
+        parts = _parts_beside(rectangles, top=4, left=2, bottom=6, right=5)
+
+        assert sorted(parts.T.tolist()) == [
+            [0, 0, 4, 6],
+            [0, 0, 4, 8],
+            [0, 0, 10, 2],
+            [0, 5, 10, 6],
+            [0, 5, 10, 8],
+            [6, 0, 10, 6],
+            [6, 0, 10, 8],
+        ]
+
+    def test_cutting_a_field_of_dots_stays_within_20_bytes_a_pixel(self) -> None:
+        """Rectangles between dots leave the same parts beside a block."""
+        rows, cols = np.mgrid[0:600, 0:450]
+        dots = (rows % 3 < 2) & (cols % 2 < 1)
+        dots[:75] = dots[-75:] = False
+
+        tracemalloc.start()
+        cuts = _cuts(dots, "tall")
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+
+        assert cuts
+        assert peak <= 20 * dots.size
 
 
 def _page_like_map(rng: np.random.Generator) -> np.ndarray:
