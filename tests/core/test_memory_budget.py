@@ -3,6 +3,7 @@
 import math
 import tracemalloc
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import cv2
@@ -387,10 +388,22 @@ def test_a_light_on_dark_detection_view_costs_no_more_memory_than_a_dark_on_ligh
 class TestMemoryWorkerLimit:
     @pytest.fixture
     def machine(self, monkeypatch: pytest.MonkeyPatch) -> dict[str, int | None]:
-        """Stand in for the machine's RAM and this process's resident memory."""
-        memory: dict[str, int | None] = {"ram": 16 * _GIB, "rss": _GIB // 2}
+        """Stand in for the machine's RAM and what this process and a worker hold."""
+        memory: dict[str, int | None] = {
+            "ram": 16 * _GIB,
+            "free": 16 * _GIB,
+            "rss": _GIB // 2,
+            "worker": 0,
+        }
+        worker = SimpleNamespace(pid=77)
+        monkeypatch.setattr(batch.multiprocessing, "active_children", lambda: [worker])
         monkeypatch.setattr(batch, "total_ram_bytes", lambda: memory["ram"])
-        monkeypatch.setattr(batch, "process_rss_bytes", lambda: memory["rss"])
+        monkeypatch.setattr(batch, "available_ram_bytes", lambda: memory["free"])
+        monkeypatch.setattr(
+            batch,
+            "process_rss_bytes",
+            lambda pid=None: memory["rss" if pid is None else "worker"],
+        )
         return memory
 
     def test_pages_that_fit_in_three_quarters_of_ram_run_at_once(
@@ -406,9 +419,43 @@ class TestMemoryWorkerLimit:
     def test_the_cpu_count_caps_the_limit_when_memory_is_plenty(
         self, machine: dict[str, int | None]
     ) -> None:
-        machine["ram"] = 1024 * _GIB
+        machine["ram"] = machine["free"] = 1024 * _GIB
 
         assert memory_worker_limit(8, _GIB) == 8
+
+    def test_memory_other_programs_hold_is_not_filled(self, machine):
+        machine["free"] = 6 * _GIB
+
+        limit = memory_worker_limit(32, _GIB)
+
+        assert limit == int((6 - 1.6) * _GIB // (WORKER_BASE_BYTES + _GIB)) == 3
+
+    def test_a_worker_counts_as_free_up_to_the_price_of_its_page(self, machine):
+        machine["free"], machine["worker"] = 4 * _GIB, 4 * _GIB
+        beside_it = int((4 - 1.6) * _GIB // (WORKER_BASE_BYTES + _GIB))
+
+        assert memory_worker_limit(32, _GIB) == 1 + beside_it == 3
+
+    def test_only_the_busiest_workers_count_as_free_for_the_pages(
+        self, machine, monkeypatch
+    ):
+        idle, busy = [WORKER_BASE_BYTES] * 6, [WORKER_BASE_BYTES + _GIB] * 2
+        held = dict(enumerate([*idle, *busy], start=1))
+        children = [SimpleNamespace(pid=pid) for pid in held]
+        monkeypatch.setattr(batch.multiprocessing, "active_children", lambda: children)
+        monkeypatch.setattr(batch, "process_rss_bytes", lambda pid=None: held.get(pid))
+        room_for_one_more = int(1.5 * _GIB)
+        machine["free"] = int(1.6 * _GIB) + room_for_one_more
+
+        assert memory_worker_limit(8, _GIB) == len(busy) + 1
+
+    @pytest.mark.parametrize("free", [0, None], ids=["none free", "unknown"])
+    def test_one_page_runs_without_free_memory_and_an_unknown_amount_is_ignored(
+        self, machine, free
+    ):
+        machine["free"] = free
+
+        assert memory_worker_limit(32, _GIB) == (1 if free == 0 else 10)
 
     def test_one_page_runs_even_when_none_fits(
         self, machine: dict[str, int | None]
@@ -858,6 +905,24 @@ def test_a_batch_runs_no_more_pages_at_once_than_fit_in_memory(
     )
 
     assert asked == [2]
+
+
+def test_a_batch_runs_more_pages_once_other_programs_free_their_memory(monkeypatch):
+    fits = iter([1, 1, 3])
+    asked = []
+
+    def fake_render(*args):
+        running_limit = args[7]
+        asked.extend([running_limit(), running_limit()])
+
+    monkeypatch.setattr(batch, "memory_worker_limit", lambda workers, page: next(fits))
+    monkeypatch.setattr(batch, "_detect_geometry", lambda *args: list(args[1]))
+    monkeypatch.setattr(batch, "_render_ready_pages", fake_render)
+    monkeypatch.setattr(batch, "spawn_pool", _NoPool)
+
+    batch.run_batch(StageSequence(), [_page_id()], Path("unused"), max_workers=8)
+
+    assert asked == [1, 3]
 
 
 def test_a_batch_reprices_its_pages_after_page_split_lists_new_ones(

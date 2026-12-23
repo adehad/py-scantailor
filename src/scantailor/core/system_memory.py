@@ -1,4 +1,4 @@
-"""Physical memory of the machine and resident memory of this process.
+"""Physical memory of the machine and resident memory of its processes.
 
 Standard library only: ctypes on Windows, sysconf and procfs elsewhere. Each
 function returns None when the platform does not say, so callers fall back to
@@ -10,7 +10,8 @@ import os
 import sys
 from pathlib import Path
 
-_STATM = Path("/proc/self/statm")
+_PROC = Path("/proc")
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 
 class _MemoryStatusEx(ctypes.Structure):
@@ -43,6 +44,15 @@ class _ProcessMemoryCounters(ctypes.Structure):
     )
 
 
+def _windows_memory_status() -> _MemoryStatusEx | None:
+    if sys.platform == "win32":
+        status = _MemoryStatusEx()
+        status.length = ctypes.sizeof(_MemoryStatusEx)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return status
+    return None
+
+
 def total_ram_bytes() -> int | None:
     """Physical memory installed, in bytes.
 
@@ -50,11 +60,8 @@ def total_ram_bytes() -> int | None:
         int | None: Total physical memory, or None when it cannot be read.
     """
     if sys.platform == "win32":
-        status = _MemoryStatusEx()
-        status.length = ctypes.sizeof(_MemoryStatusEx)
-        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-            return None
-        return int(status.total_physical)
+        status = _windows_memory_status()
+        return None if status is None else int(status.total_physical)
     else:
         try:
             return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
@@ -62,8 +69,29 @@ def total_ram_bytes() -> int | None:
             return None
 
 
-def process_rss_bytes() -> int | None:
-    """Resident memory of the current process, in bytes.
+def available_ram_bytes() -> int | None:
+    """Physical memory that programs can take without paging others out, in bytes.
+
+    Returns:
+        int | None: Free memory and the file cache the system would give up, from
+            Windows or Linux's ``MemAvailable``; None on other systems.
+    """
+    if sys.platform == "win32":
+        status = _windows_memory_status()
+        return None if status is None else int(status.available_physical)
+    try:
+        lines = (_PROC / "meminfo").read_text().splitlines()
+        fields = dict(line.split(":", 1) for line in lines if ":" in line)
+        return int(fields["MemAvailable"].split()[0]) << 10
+    except OSError, ValueError, KeyError, IndexError:
+        return None
+
+
+def process_rss_bytes(pid: int | None = None) -> int | None:
+    """Resident memory of a process, in bytes.
+
+    Args:
+        pid (int | None): Process to read; None means the current one.
 
     Returns:
         int | None: The working set on Windows, the resident set from procfs
@@ -73,17 +101,28 @@ def process_rss_bytes() -> int | None:
         counters = _ProcessMemoryCounters()
         counters.cb = ctypes.sizeof(_ProcessMemoryCounters)
         kernel32 = ctypes.windll.kernel32
-        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
-        if not kernel32.K32GetProcessMemoryInfo(
-            ctypes.c_void_p(kernel32.GetCurrentProcess()),
-            ctypes.byref(counters),
-            counters.cb,
-        ):
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        process = ctypes.c_void_p(
+            kernel32.OpenProcess(
+                _PROCESS_QUERY_LIMITED_INFORMATION,
+                False,
+                os.getpid() if pid is None else pid,
+            )
+        )
+        if not process:
             return None
+        try:
+            if not kernel32.K32GetProcessMemoryInfo(
+                process, ctypes.byref(counters), counters.cb
+            ):
+                return None
+        finally:
+            kernel32.CloseHandle(process)
         return int(counters.WorkingSetSize)
     else:
         try:
-            resident_pages = int(_STATM.read_text().split()[1])
+            statm = _PROC / ("self" if pid is None else str(pid)) / "statm"
+            resident_pages = int(statm.read_text().split()[1])
             return resident_pages * os.sysconf("SC_PAGE_SIZE")
         except OSError, ValueError, IndexError:
             return None

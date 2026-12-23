@@ -70,7 +70,11 @@ from scantailor.core.stage_params import (
     collect_stage_params,
 )
 from scantailor.core.stage_sequence import FilterStage, StageSequence
-from scantailor.core.system_memory import process_rss_bytes, total_ram_bytes
+from scantailor.core.system_memory import (
+    available_ram_bytes,
+    process_rss_bytes,
+    total_ram_bytes,
+)
 from scantailor.core.transformation import ImageTransformation
 from scantailor.core.worker_log import (
     WorkerLogging,
@@ -495,13 +499,32 @@ WORKER_BASE_BYTES = 150 << 20
 # Share of physical memory the batch may fill, leaving the rest to the system
 # and the user's other programs.
 _RAM_SHARE = 0.75
+# Share of physical memory the batch leaves free where other programs already
+# fill more than the rest.
+_FREE_RAM_SHARE = 0.1
+
+
+def _workers_rss_bytes() -> list[int]:
+    """Resident memory of each of this process's worker processes, largest first."""
+    return sorted(
+        (
+            process_rss_bytes(child.pid) or 0
+            for child in multiprocessing.active_children()
+        ),
+        reverse=True,
+    )
 
 
 def memory_worker_limit(workers: int, page_bytes: int) -> int:
     """Pages that fit in memory at once, at most ``workers``.
 
-    ``floor((0.75 * RAM - this process's RSS) / (WORKER_BASE_BYTES + page_bytes))``,
-    and at least one. Without a reading of the machine's memory it is ``workers``.
+    The batch may fill ``_RAM_SHARE`` of the machine's memory less what this
+    process holds, or the memory that is free now less ``_FREE_RAM_SHARE``,
+    whichever is smaller. A page may use what the worker it runs in already
+    holds, up to the page's price; more than that is no room for another page.
+    The workers with the most memory are taken to be the ones running
+    pages; the others keep theirs. Without a reading of the machine's memory
+    the limit is ``workers``.
 
     Args:
         workers (int): Pool size.
@@ -514,9 +537,17 @@ def memory_worker_limit(workers: int, page_bytes: int) -> int:
     ram = total_ram_bytes()
     if ram is None:
         return workers
-    available = _RAM_SHARE * ram - (process_rss_bytes() or 0)
-    fit = math.floor(available / (WORKER_BASE_BYTES + page_bytes))
-    return max(1, min(workers, fit))
+    page_cost = WORKER_BASE_BYTES + page_bytes
+    budget = _RAM_SHARE * ram - (process_rss_bytes() or 0)
+    limit = max(1, min(workers, math.floor(budget / page_cost)))
+    free = available_ram_bytes()
+    if free is None:
+        return limit
+    budget = free - _FREE_RAM_SHARE * ram
+    held = [min(rss, page_cost) for rss in _workers_rss_bytes()]
+    while limit > 1 and limit * page_cost > budget + sum(held[:limit]):
+        limit -= 1
+    return limit
 
 
 @dataclass(frozen=True)
@@ -1313,13 +1344,15 @@ def run_batch(
 
     workers = pool_size(max_workers)
 
-    def fit_in_memory(batch_pages: Sequence[PageId]) -> int:
-        page_bytes = largest_page_bytes(stages, batch_pages, default_dpi, dpi_overrides)
-        return memory_worker_limit(workers, page_bytes)
+    def price(batch_pages: Sequence[PageId]) -> int:
+        return largest_page_bytes(stages, batch_pages, default_dpi, dpi_overrides)
 
-    memory_limit = fit_in_memory(pages)
+    page_bytes = price(pages)
 
     def running_limit() -> int:
+        # Read anew for every page, so a batch slows down while other programs
+        # need the memory and picks up once they are done.
+        memory_limit = memory_worker_limit(workers, page_bytes)
         asked = None if worker_limit is None else worker_limit()
         return memory_limit if asked is None else min(asked, memory_limit)
 
@@ -1330,7 +1363,7 @@ def run_batch(
             len(pages),
             end_stage.name.lower(),
             workers,
-            memory_limit,
+            memory_worker_limit(workers, page_bytes),
         )
     with ExitStack() as stack:
         pool = executor or stack.enter_context(spawn_pool(workers))
@@ -1364,7 +1397,7 @@ def run_batch(
             given = pages
             pages = _split_images(pages, page_lister, detect, report, result)
             if pages != given:
-                memory_limit = fit_in_memory(pages)
+                page_bytes = price(pages)
             if result.replaced:
                 _erase_replaced_outputs(
                     result.replaced, given, pages, out_dir, layout_direction, labels
