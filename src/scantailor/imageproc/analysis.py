@@ -206,9 +206,11 @@ def _calc_score(
     else:
         sheared = _apply_shear(image, angle, resolution_ratio)
 
-    # Count black pixels per row (assuming black text on white background)
-    # If image is inverted (white text), this still works for alignment
-    row_counts = np.sum(sheared > 127, axis=1).astype(np.float64)
+    # The score only compares rows, so counting light pixels tells as much as
+    # counting ink, whichever of the two the text is.
+    light = (sheared > 127).view(np.uint8)
+    row_counts = cv2.reduce(light, 1, cv2.REDUCE_SUM, dtype=cv2.CV_32S).ravel()
+    row_counts = row_counts.astype(np.float64)
 
     # Score: sum of squared differences between consecutive rows
     # Well-aligned text has similar counts; skewed text varies more

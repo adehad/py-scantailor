@@ -12,6 +12,7 @@ from scantailor.filters.select_content.content_box_finder import _block_found
 from scantailor.filters.select_content.max_whitespace import (
     WhitespaceRect,
     WhitespaceSearch,
+    _each_once,
     _maximal_rectangles,
     _parts_beside,
     largest_whitespace,
@@ -266,11 +267,29 @@ class TestLargestWhitespace:
 
             assert sorted(listed) == sorted(_maximal_by_brute_force(obstacles))
 
-    @pytest.mark.parametrize("shape", [(33_000, 4), (4, 33_000)])
+    @pytest.mark.parametrize("far", [9, 70_000])
+    def test_repeats_are_dropped_and_the_rest_sorted_from_the_right_side_on(self, far):
+        """A side past 65,535 does not fit the integer key."""
+        in_order = [
+            [5, 3, 6, 4],
+            [0, 3, 4, far],
+            [1, 3, 4, far],
+            [0, 4, 4, far],
+            [0, 0, 5, far],
+        ]
+        shuffled = [in_order[i] for i in (3, 1, 4, 0, 2, 1, 4)]
+
+        distinct = _each_once(np.array(shuffled, dtype=np.int32).T)
+
+        assert distinct.T.tolist() == in_order
+
+    @pytest.mark.parametrize(
+        "shape", [(33_000, 4), (4, 33_000), (70_000, 4), (4, 70_000)]
+    )
     def test_image_too_long_for_16_bit_edges_matches_the_stack_scan(
         self, shape: tuple[int, int]
     ) -> None:
-        """One free line runs the whole long side, past the 16-bit range."""
+        """A free line runs the long side, past the signed or both 16-bit ranges."""
         obstacles = np.random.default_rng(13).random(shape) < 0.3
         if shape[0] > shape[1]:
             obstacles[:, 1] = False

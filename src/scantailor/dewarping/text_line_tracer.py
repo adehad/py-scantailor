@@ -271,8 +271,9 @@ def _seed_fill(
     )
     tagged = np.zeros(count, dtype=bool)
     tagged[labels[seed & mask]] = True
-    tagged[0] = False
-    return tagged[labels]
+    filled = np.zeros_like(mask)
+    filled[mask] = tagged[labels[mask]]
+    return filled
 
 
 def _open_brick(ink: NDArray[np.bool_], width: int, height: int) -> NDArray[np.bool_]:
