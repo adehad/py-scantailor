@@ -126,6 +126,12 @@ def _white_on_black_colour_output() -> Callable[[], object]:
     return lambda: generate_output(page, params, content_polygon=content)
 
 
+def _mixed_output() -> Callable[[], object]:
+    page = cv2.cvtColor(_text_page(_HEIGHT, _WIDTH), cv2.COLOR_GRAY2BGR)
+    params = Params(color_mode=ColorMode.MIXED)
+    return lambda: generate_output(page, params)
+
+
 def _detect_pictures() -> Callable[[], object]:
     gray = _gray_page()
     return lambda: detect_pictures(gray)
@@ -161,6 +167,7 @@ def _wiener() -> Callable[[], object]:
 # detect_pictures the gray maps that one step and its reconstruction hold at
 # once. generate_output inverts a white-on-black colour page into the copy
 # it returns, beside the three masks its margin colour is read through.
+# mixed_output holds the binary page and the text region beside despeckling's six.
 # posterize returns BGR, and a fourth byte covers the table of a
 # photograph's colours, which grows with their number.
 # scale_to_gray enlarges the page by half: its output is 2.25 bytes per pixel of
@@ -173,6 +180,7 @@ KERNELS: dict[str, tuple[int, Callable[[], Callable[[], object]]]] = {
     "compose_mixed_colored": (8, _compose_mixed_colored),
     "detect_pictures": (9, _detect_pictures),
     "generate_output": (5, _white_on_black_colour_output),
+    "mixed_output": (8, _mixed_output),
     "posterize": (4, _posterize),
     "savgol_filter_2d": (1, _savgol),
     "scale_to_gray": (5, _enlarge),

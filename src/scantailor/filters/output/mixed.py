@@ -43,6 +43,8 @@ _COLOR_CHANNELS = 3
 # Bytes per pixel of a strip while pure black and white are sought: the split
 # channels, their extremes and the masks.
 _RESERVE_BYTES_PER_PIXEL = 8
+# Masks a strip holds while the picture zones are applied.
+_LAYERS_BYTES_PER_PIXEL = 6
 
 
 def detect_picture_mask(
@@ -216,13 +218,12 @@ def apply_picture_layers(
     text_region: NDArray[np.bool_],
     ink: NDArray[np.bool_],
     layers: PictureLayers,
-) -> tuple[NDArray[np.bool_], NDArray[np.bool_]]:
-    """Apply manual picture zones to the text mask and the ink.
+) -> NDArray[np.bool_]:
+    """Apply manual picture zones to the text mask.
 
     The passes run in a fixed order. The foreground and background passes
     compare the mask with the ink (xnor and xor) so that inside such a zone the
-    text region follows the ink or its complement. Inside a picture the
-    returned ink is the complement of the binarised ink and is not drawn.
+    text region follows the ink or its complement.
 
     Args:
         text_region (numpy.ndarray of numpy.bool): True where output is binarised.
@@ -230,21 +231,27 @@ def apply_picture_layers(
         layers (PictureLayers): The zones by layer.
 
     Returns:
-        tuple[numpy.ndarray of numpy.bool, numpy.ndarray of numpy.bool]:
-            New text region and the ink
-            to draw inside it. Neither input is modified.
+        numpy.ndarray of numpy.bool: New text region. No input is modified.
     """
-    region = text_region | layers.eraser1
+    applied = np.empty_like(text_region)
 
-    region = ~(region ^ ink) & ~layers.foreground
-    ink_without_foreground = ink & ~layers.foreground
-    region = ~(region ^ ink)
+    def apply(strip: RowBand) -> None:
+        rows = strip.rows
+        black = ink[rows]
+        not_foreground = ~layers.foreground[rows]
+        region = text_region[rows] | layers.eraser1[rows]
 
-    region = (region ^ ink_without_foreground) & ~layers.background
-    region = region ^ ink_without_foreground
+        region = ~(region ^ black) & not_foreground
+        ink_without_foreground = black & not_foreground
+        region = ~(region ^ black)
 
-    region = (region & ~layers.painter) | layers.eraser3
-    return region, ~(ink ^ region)
+        region = (region ^ ink_without_foreground) & ~layers.background[rows]
+        region = region ^ ink_without_foreground
+
+        applied[rows] = (region & ~layers.painter[rows]) | layers.eraser3[rows]
+
+    map_row_strips(applied.shape, _LAYERS_BYTES_PER_PIXEL, apply)
+    return applied
 
 
 def compose_mixed(
@@ -306,7 +313,7 @@ def _shift_colors(
 
 def build_mixed_layer(
     original: NDArray[np.uint8],
-    normalize: Callable[[], NDArray[np.uint8]] | None,
+    brightness: NDArray[np.uint8] | None,
     render: RenderParams,
     options: ColorCommonOptions,
 ) -> NDArray[np.uint8]:
@@ -332,9 +339,8 @@ def build_mixed_layer(
     Args:
         original (numpy.ndarray of numpy.uint8):
             Original page, gray or (H, W, 3|4) BGR(A).
-        normalize (Callable[[], numpy.ndarray of numpy.uint8] | None): Makes the page
-            with illumination normalised, same shape; only called when the layer is
-            that page.
+        brightness (numpy.ndarray of numpy.uint8 | None): Gray of the page with
+            illumination normalised; only read when the layer is that page.
         render (RenderParams): Flags of the page.
         options (ColorCommonOptions): Wiener filter settings.
 
@@ -343,17 +349,18 @@ def build_mixed_layer(
             otherwise a new array. Callers must not modify it.
 
     Raises:
-        ValueError: If the layer must be normalised but ``normalize`` is None.
+        ValueError: If the layer must be normalised but ``brightness`` is None.
     """
     if render.need_binarization and not render.normalize_illumination_color:
         return original
-    layer = original
-    if render.normalize_illumination:
-        if normalize is None:
-            msg = "normalized page is required when illumination is normalised"
-            raise ValueError(msg)
-        layer = normalize()
-    return wiener_color_filter(layer, options.wiener_window_size, options.wiener_coef)
+    if not render.normalize_illumination:
+        brightness = None
+    elif brightness is None:
+        msg = "normalized gray is required when illumination is normalised"
+        raise ValueError(msg)
+    return wiener_color_filter(
+        original, options.wiener_window_size, options.wiener_coef, brightness
+    )
 
 
 def background_lightness(color: int | tuple[int, ...]) -> int:
