@@ -3261,8 +3261,9 @@ Sie sollten sie aus dem Projekt entfernen.</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/SettingsDialog.ui" line="222"/>
-        <source>The pixel size of the thumbnail image. The default value is 200.</source>
-        <translation>Die Pixelgröße der Miniaturansicht. Der Standardwert ist 200.</translation>
+        <source>The smallest pixel size a thumbnail image is made at. The default value is 200.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Die kleinste Pixelgröße, in der ein Miniaturbild erstellt wird. Der Standardwert ist 200.</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/SettingsDialog.ui" line="258"/>

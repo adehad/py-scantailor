@@ -25,6 +25,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QFontMetrics,
+    QImage,
     QMouseEvent,
     QPainter,
     QPainterPath,
@@ -50,7 +51,11 @@ from PySide6.QtWidgets import (
 from scantailor.app.ui.icons import icon
 from scantailor.app.ui.theme.fonts import small
 from scantailor.app.ui.theme.tokens import view_color
-from scantailor.app.ui.thumbnails.cache import ThumbnailCache
+from scantailor.app.ui.thumbnails.cache import (
+    PictureSize,
+    ThumbnailCache,
+    device_size,
+)
 from scantailor.app.ui.thumbnails.deviation import deviation_provider
 from scantailor.app.ui.thumbnails.model import (
     DeviantPagesProvider,
@@ -175,7 +180,6 @@ class ThumbnailDelegate(QStyledItemDelegate):
         palette = option.palette
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        # Thumbnails are kept at the render resolution and drawn at the cell size.
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         picture_area = QRect(
             option.rect.left() + _PADDING,
@@ -196,12 +200,7 @@ class ThumbnailDelegate(QStyledItemDelegate):
             painter.setPen(palette.mid().color())
             painter.drawRect(picture_area.adjusted(0, 0, -1, -1))
         else:
-            size = image.size().scaled(
-                picture_area.size(), Qt.AspectRatioMode.KeepAspectRatio
-            )
-            target = QRect(QPoint(0, 0), size)
-            target.moveCenter(picture_area.center())
-            painter.drawImage(target, image)
+            self._paint_picture(painter, picture_area, image)
         if index.data(IncompleteRole):
             self._paint_question_mark(painter, picture_area)
         elif index.data(DeviantRole):
@@ -238,6 +237,26 @@ class ThumbnailDelegate(QStyledItemDelegate):
         painter.restore()
 
     @staticmethod
+    def _paint_picture(painter: QPainter, area: QRect, image: QImage) -> None:
+        """Draw an image fitted in ``area``, on whole device pixels.
+
+        A picture made for this screen then lands pixel for pixel. At fractional
+        scalings a target in logical pixels would resample it.
+        """
+        ratio = painter.device().devicePixelRatioF()
+        to_device = painter.deviceTransform()
+        size = image.size().scaled(
+            device_size(area.size(), ratio), Qt.AspectRatioMode.KeepAspectRatio
+        )
+        target = QRect(QPoint(0, 0), size)
+        target.moveCenter(to_device.mapRect(QRectF(area)).toRect().center())
+        to_logical, _invertible = to_device.inverted()
+        painter.save()
+        painter.setTransform(to_logical, combine=True)
+        painter.drawImage(target, image)
+        painter.restore()
+
+    @staticmethod
     def _paint_asterisk(painter: QPainter, area: QRect) -> None:
         """Draw the mark that says the page stands out from the other pages."""
         radius = min(area.width(), area.height()) * _ASTERISK_SPAN / 2
@@ -266,9 +285,8 @@ class ThumbnailDelegate(QStyledItemDelegate):
         painter.translate(area.center())
         painter.scale(scale, scale)
         painter.translate(-bounds.center())
-        pen = QPen(color, _QUESTION_MARK_PEN)
-        pen.setCosmetic(True)
-        painter.setPen(pen)
+        # A cosmetic pen would be this wide in device pixels, not logical ones.
+        painter.setPen(QPen(color, _QUESTION_MARK_PEN / scale))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(_QUESTION_MARK)
         painter.restore()
@@ -552,7 +570,8 @@ class ThumbnailListWidget(QWidget):
     connect ``page_selected`` to navigation.
 
     Args:
-        renderer (ThumbnailRenderer): Renders a small QImage for (page, stage).
+        renderer (ThumbnailRenderer): Renders a small QImage for (page, stage,
+            size).
         project (Project | None): Pages to list.
         stage (str): Stage key whose previews are shown.
         params_hash (Callable[[PageId, str], Hashable] | None): Digest of the
@@ -565,8 +584,8 @@ class ThumbnailListWidget(QWidget):
         cache_capacity (int): Thumbnails kept in memory.
         thumbnail_size (QSize | None): Bounding size of a thumbnail as drawn,
             the cell size; defaults to 160x160.
-        render_size (QSize | None): Resolution thumbnails are rendered and cached
-            at; defaults to ``thumbnail_size``.
+        minimum_picture_size (QSize | None): Thumbnails are made at the size the
+            screen draws them at, or at this one when it is larger, in pixels.
         single_column (bool): Show one thumbnail per row instead of filling the
             width with as many as fit.
         extra_orders (Sequence[PageOrderOption]): Further sort options, for
@@ -610,7 +629,7 @@ class ThumbnailListWidget(QWidget):
         cache_directory: Path | None = None,
         cache_capacity: int = 256,
         thumbnail_size: QSize | None = None,
-        render_size: QSize | None = None,
+        minimum_picture_size: QSize | None = None,
         single_column: bool = False,
         extra_orders: Sequence[PageOrderOption] = (),
         thread_count: int = 2,
@@ -620,12 +639,15 @@ class ThumbnailListWidget(QWidget):
         """Initialise; arguments are described on the class."""
         super().__init__(parent)
         size = thumbnail_size or QSize(160, 160)
+        self._minimum_picture_size = minimum_picture_size or QSize()
         self._model = ThumbnailModel(
             renderer,
             cache=ThumbnailCache(cache_capacity, cache_directory),
             params_hash=params_hash,
             file_digest=file_digest,
-            render_size=render_size or size,
+            picture_size=PictureSize.on_screen(
+                size, self.devicePixelRatioF(), self._minimum_picture_size
+            ),
             thread_count=thread_count,
             parent=self,
         )
@@ -654,6 +676,7 @@ class ThumbnailListWidget(QWidget):
         self._view.selection_reset.connect(self.selection_reset)
         self._view.reset_accepted = self.canceling_selection_accepted
         self._view.setModel(self._model)
+        self._model.row_in_view = self._row_in_view
         self._delegate = ThumbnailDelegate(size, self._view)
         self._view.setItemDelegate(self._delegate)
         self._view.setUniformItemSizes(True)
@@ -692,11 +715,6 @@ class ThumbnailListWidget(QWidget):
         return self._order_combo
 
     @property
-    def render_size(self) -> QSize:
-        """Resolution thumbnails are rendered at; safe to read from workers."""
-        return self._model.render_size
-
-    @property
     def cell_size(self) -> QSize:
         """Bounding size a thumbnail is drawn at."""
         return self._delegate.thumbnail_size
@@ -710,7 +728,11 @@ class ThumbnailListWidget(QWidget):
         self._delegate.set_thumbnail_size(size)
         self._view.setMinimumWidth(self._minimum_view_width())
         self._view.doItemsLayout()
-        self._view.viewport().update()
+        self._update_picture_size()
+
+    def _row_in_view(self, row: int) -> bool:
+        cell = self._view.visualRect(self._model.index(row))
+        return cell.intersects(self._view.viewport().rect())
 
     def set_cache_directory(self, directory: Path | None) -> None:
         """Keep thumbnails on disk in another directory from now on.
@@ -720,13 +742,30 @@ class ThumbnailListWidget(QWidget):
         """
         self._model.cache.set_disk_directory(directory)
 
-    def set_render_size(self, size: QSize) -> None:
-        """Render thumbnails at another resolution, rendering them again.
+    def set_minimum_picture_size(self, size: QSize) -> None:
+        """Make thumbnails at least this large, however small they are drawn.
 
         Args:
-            size (QSize): The new bounding size of rendered thumbnails.
+            size (QSize): The smallest box a thumbnail is made to fit, in pixels.
         """
-        self._model.set_render_size(size)
+        self._minimum_picture_size = QSize(size)
+        self._update_picture_size()
+
+    def _update_picture_size(self) -> None:
+        self._model.picture_size = PictureSize.on_screen(
+            self.cell_size, self.devicePixelRatioF(), self._minimum_picture_size
+        )
+        self._view.viewport().update()
+
+    def event(self, event: QEvent) -> bool:
+        """Follow the display scaling of the screen the window is on.
+
+        A list that moves to another window, as when its dock is docked again,
+        is only shown again; Qt sends no change of scaling.
+        """
+        if event.type() in (QEvent.Type.DevicePixelRatioChange, QEvent.Type.Show):
+            self._update_picture_size()
+        return super().event(event)
 
     def set_single_column(self, single_column: bool) -> None:
         """Show one thumbnail per row, or as many per row as the width allows.
@@ -753,14 +792,14 @@ class ThumbnailListWidget(QWidget):
         """Take the thumbnail options of the application settings.
 
         Args:
-            settings (ApplicationSettings): Source of the render resolution, the
-                cell size and the column mode.
+            settings (ApplicationSettings): Source of the smallest picture size,
+                the cell size and the column mode.
         """
         quality = settings.thumbnail_quality
         max_width, max_height = settings.max_thumbnail_size
         self.set_single_column(settings.single_column_thumbnail_display)
         self.set_cell_size(QSize(round(max_width), round(max_height)))
-        self.set_render_size(QSize(quality.width, quality.height))
+        self.set_minimum_picture_size(QSize(quality.width, quality.height))
 
     def _minimum_view_width(self) -> int:
         """Width that shows one whole cell next to a scroll bar."""

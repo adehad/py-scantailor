@@ -13,12 +13,13 @@ paper either way.
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QLineF, QRectF, Qt
+from PySide6.QtCore import QLineF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QTransform
 
 from scantailor.app.ui.image_views.base import matrix_to_qtransform
 from scantailor.app.ui.image_views.page_split import layout_cutters, region_polygons
 from scantailor.app.ui.theme.tokens import LIGHT, qcolor
+from scantailor.app.ui.thumbnails.cache import record_overlay_side
 from scantailor.core.models import Dpi, PageId, SubPage
 from scantailor.core.page_geometry import build_transformation, content_rect_of
 from scantailor.core.stage_sequence import FilterStage, StageSequence
@@ -31,7 +32,10 @@ _GRID_CELLS = 20
 # Fill opacity of boxes and margins; the views' own fills are too faint at
 # thumbnail size.
 _FILL_ALPHA = 60
-_LINE_WIDTH = 1.5
+# Widths in logical pixels, as seen on screen.
+_LINE_WIDTH = 1.2
+_GRID_WIDTH = 0.8
+_OUTLINE_INSET = 0.4
 _GRID_ALPHA = 70
 
 # The geometry each stage's thumbnail shows: Page Split shows the whole image,
@@ -63,6 +67,7 @@ def paint_stage_overlay(
     sequence: StageSequence,
     source: tuple[tuple[int, int], Dpi],
     removed_halves: tuple[bool, bool] = (False, False),
+    drawn_size: QSize | None = None,
 ) -> QImage:
     """Return a copy of a thumbnail with the stage's result drawn over it.
 
@@ -79,10 +84,14 @@ def paint_stage_overlay(
             the render used them.
         removed_halves (tuple[bool, bool]): Whether the left and the right half
             of the page's image were removed from the project.
+        drawn_size (QSize | None): Box the thumbnail is fitted into on screen, in
+            logical pixels, so that lines look equally wide however many pixels
+            the thumbnail has; None when it is drawn pixel for pixel.
 
     Returns:
-        QImage: The overlaid copy in an RGB format, or ``thumbnail`` itself for
-        a stage without an overlay or a page without a result there.
+        QImage: The overlaid copy in an RGB format, which records the size its
+        lines were drawn for, or ``thumbnail`` itself for a stage without an
+        overlay or a page without a result there.
     """
     painters: dict[FilterStage, Callable[[QPainter, _Frame], bool]] = {
         FilterStage.PAGE_SPLIT: lambda painter, frame: _paint_split(
@@ -104,20 +113,40 @@ def paint_stage_overlay(
         sequence, page_id, oriented_size, dpi, _SHOWN_THROUGH[stage]
     )
     image = thumbnail.convertToFormat(QImage.Format.Format_RGB32)
+    pixels_per_logical = (
+        1.0
+        if drawn_size is None
+        else max(
+            image.width() / drawn_size.width(), image.height() / drawn_size.height()
+        )
+    )
     painter = QPainter(image)
     try:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        drawn = paint(painter, _Frame(xform, image.width(), image.height()))
+        drawn = paint(
+            painter,
+            _Frame(xform, image.width(), image.height(), pixels_per_logical),
+        )
     finally:
         painter.end()
-    return image if drawn else thumbnail
+    if not drawn:
+        return thumbnail
+    record_overlay_side(image, max(image.size().toTuple()) / pixels_per_logical)
+    return image
 
 
 class _Frame:
     """Maps the stage's virtual coordinates onto the thumbnail's pixels."""
 
-    def __init__(self, xform: ImageTransformation, width: int, height: int) -> None:
+    def __init__(
+        self,
+        xform: ImageTransformation,
+        width: int,
+        height: int,
+        pixels_per_logical: float,
+    ) -> None:
         rect = xform.resulting_rect
+        self.pixels_per_logical = pixels_per_logical
         self.width = width
         self.height = height
         self.bounds = QRectF(0, 0, width, height)
@@ -136,8 +165,8 @@ def _color(name: str, alpha: int | None = None) -> QColor:
     return color
 
 
-def _pen(name: str, style: Qt.PenStyle = Qt.PenStyle.SolidLine) -> QPen:
-    pen = QPen(_color(name), _LINE_WIDTH)
+def _pen(name: str, frame: _Frame, style: Qt.PenStyle = Qt.PenStyle.SolidLine) -> QPen:
+    pen = QPen(_color(name), _LINE_WIDTH * frame.pixels_per_logical)
     pen.setStyle(style)
     return pen
 
@@ -161,7 +190,7 @@ def _paint_split(
     for polygon, role in region_polygons(layout, cutters, removed):
         painter.setBrush(_color(role))
         painter.drawPolygon(frame.from_source.map(polygon))
-    painter.setPen(_pen("split_line"))
+    painter.setPen(_pen("split_line", frame))
     for cutter in cutters:
         painter.drawLine(frame.from_source.map(cutter))
     return True
@@ -169,7 +198,9 @@ def _paint_split(
 
 def _paint_grid(painter: QPainter, frame: _Frame) -> bool:
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-    painter.setPen(QPen(_color("deskew_grid", _GRID_ALPHA), 1))
+    # Without antialiasing a fractional width would make the lines uneven.
+    width = max(1, round(_GRID_WIDTH * frame.pixels_per_logical))
+    painter.setPen(QPen(_color("deskew_grid", _GRID_ALPHA), width))
     step = max(frame.width, frame.height) / _GRID_CELLS
     center = frame.bounds.center()
 
@@ -200,7 +231,7 @@ def _paint_boxes(
     )
     drawn = False
     if not params.is_page_disabled() and page_box.is_valid():
-        painter.setPen(_pen("page_border"))
+        painter.setPen(_pen("page_border", frame))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(page_rect)
         drawn = True
@@ -208,7 +239,7 @@ def _paint_boxes(
         content = frame.from_virtual.mapRect(
             QRectF(content_box.x, content_box.y, content_box.width, content_box.height)
         )
-        painter.setPen(_pen("content_border"))
+        painter.setPen(_pen("content_border", frame))
         painter.setBrush(_color("content_fill", _FILL_ALPHA))
         painter.drawRect(content.intersected(page_rect))
         drawn = True
@@ -225,7 +256,8 @@ def _paint_margins(
     # ones left at their own size the content's, as in the Margins view.
     role = "margin_outer" if aligned else "margin_inner"
     content = content_rect_of(sequence, page_id)
-    outline = QRectF(frame.bounds).adjusted(0.5, 0.5, -0.5, -0.5)
+    inset = _OUTLINE_INSET * frame.pixels_per_logical
+    outline = QRectF(frame.bounds).adjusted(inset, inset, -inset, -inset)
     fill = _color(f"{role}_fill", _FILL_ALPHA)
     if content.is_empty():
         painter.fillRect(frame.bounds, fill)
@@ -237,12 +269,13 @@ def _paint_margins(
         painter.setBrush(fill)
         for band in _bands_around(frame.bounds, inner):
             painter.drawRect(band)
-        painter.setPen(_pen(f"{role}_border"))
+        painter.setPen(_pen(f"{role}_border", frame))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(inner)
     painter.setPen(
         _pen(
             f"{role}_border",
+            frame,
             Qt.PenStyle.DashLine if aligned else Qt.PenStyle.SolidLine,
         )
     )

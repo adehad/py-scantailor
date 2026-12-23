@@ -160,10 +160,11 @@ def test_the_output_thumbnail_of_the_page_on_screen_reuses_its_render(
     real = main_window_module.render_thumbnail
     monkeypatch.setattr(main_window_module, "render_thumbnail", counted)
     stage = str(int(FilterStage.OUTPUT))
+    size = project_window.thumbnails.model.picture_size
 
-    reused = project_window._render_page_thumbnail(current, stage)
+    reused = project_window._render_page_thumbnail(current, stage, size)
     project_window._invalidate_thumbnails(current)
-    rendered_again = project_window._render_page_thumbnail(current, stage)
+    rendered_again = project_window._render_page_thumbnail(current, stage, size)
 
     assert not reused.isNull()
     assert pipeline_runs == [current]

@@ -9,6 +9,8 @@ from numpy.typing import NDArray
 from PySide6 import QtCore, QtGui
 
 from scantailor.app.ui.page_renderer import render_thumbnail
+from scantailor.app.ui.theme.tokens import LIGHT, qcolor
+from scantailor.app.ui.thumbnails.cache import PictureSize
 from scantailor.app.ui.thumbnails.overlays import paint_stage_overlay, view_stage
 from scantailor.app.ui.thumbnails.render_memo import ThumbnailMemo
 from scantailor.core import pipeline
@@ -240,6 +242,78 @@ class TestMargins:
 
         assert aligned[0] > aligned[1]
         assert own[2] > own[0]
+
+
+@pytest.mark.parametrize("scale", [1.25, 1.5, 2])
+def test_overlay_lines_are_as_wide_on_screen_at_every_scaling(scale):
+    stages = StageSequence()
+    _split(stages)
+    cell = QtCore.QSize(WIDTH // 2, HEIGHT // 2)
+
+    def line_width_on_screen(scaling: float) -> float:
+        thumbnail = _blank(
+            round(cell.width() * scaling), round(cell.height() * scaling)
+        )
+        overlaid = paint_stage_overlay(
+            thumbnail,
+            FilterStage.PAGE_SPLIT,
+            PAGE,
+            stages,
+            SOURCE,
+            drawn_size=cell,
+        )
+        row = _pixels(overlaid)[overlaid.height() // 2]
+        middle = overlaid.width() // 2
+        # The two page tints meet at the line; what is left of it is the pen.
+        left, right = row[middle - 20], row[middle + 20]
+        line = np.array(qcolor(LIGHT.view.split_line).getRgb()[:3])
+        across = row[middle - 10 : middle + 10]
+        paper = np.where(np.arange(20)[:, None] < 10, left, right)
+        coverage = (
+            np.abs(across - paper).sum() / np.abs(line - paper).sum(axis=1).mean()
+        )
+        return float(coverage / scaling)
+
+    assert line_width_on_screen(scale) == pytest.approx(
+        line_width_on_screen(1), rel=0.1
+    )
+
+
+def test_the_deskew_grid_covers_as_much_of_the_page_at_200_percent():
+    def covered(scaling: int) -> float:
+        thumbnail = _blank(WIDTH // 2 * scaling, HEIGHT // 2 * scaling)
+        overlaid = paint_stage_overlay(
+            thumbnail,
+            FilterStage.DESKEW,
+            PAGE,
+            StageSequence(),
+            SOURCE,
+            drawn_size=QtCore.QSize(WIDTH // 2, HEIGHT // 2),
+        )
+        return float((_pixels(overlaid) < 255).any(axis=2).mean())
+
+    assert covered(2) == pytest.approx(covered(1), rel=0.1)
+
+
+@pytest.mark.parametrize(
+    ("width_on_screen", "served"),
+    [(100, True), (65, False), (70, True), (145, True), (155, False)],
+)
+def test_a_picture_serves_cells_that_keep_its_lines_near_their_width(
+    width_on_screen, served
+):
+    stages = StageSequence()
+    _split(stages)
+    cell = QtCore.QSize(100, 200)
+    wanted = PictureSize((1, 1), (width_on_screen, 2 * width_on_screen))
+
+    def serves(stage: FilterStage) -> bool:
+        return wanted.is_served_by(
+            paint_stage_overlay(_blank(), stage, PAGE, stages, SOURCE, drawn_size=cell)
+        )
+
+    assert serves(FilterStage.PAGE_SPLIT) is served
+    assert serves(FilterStage.OUTPUT), "a picture without lines serves any cell"
 
 
 def test_page_split_thumbnails_show_the_whole_image():

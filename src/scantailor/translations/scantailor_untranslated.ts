@@ -1321,7 +1321,7 @@ You should remove them from the project.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The pixel size of the thumbnail image. The default value is 200.</source>
+        <source>The smallest pixel size a thumbnail image is made at. The default value is 200.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

@@ -12,7 +12,7 @@ from pytestqt.qtbot import QtBot
 from scantailor.app.ui import icons
 from scantailor.app.ui.dialogs.settings import SettingsDialog
 from scantailor.app.ui.MainWindow import MainWindowManager
-from scantailor.app.ui.thumbnails import ThumbnailListWidget
+from scantailor.app.ui.thumbnails import PictureSize, ThumbnailListWidget
 from scantailor.core.batch import output_file_names
 from scantailor.core.default_params_profiles import (
     CUSTOM_PROFILE,
@@ -69,7 +69,7 @@ def _thumbnail_project() -> Project:
     return project
 
 
-def _blank_thumbnail(_page: PageId, _stage: str) -> QtGui.QImage:
+def _blank_thumbnail(_page: PageId, _stage: str, _size: PictureSize) -> QtGui.QImage:
     image = QtGui.QImage(40, 60, QtGui.QImage.Format.Format_RGB32)
     image.fill(QtGui.QColor("steelblue"))
     return image

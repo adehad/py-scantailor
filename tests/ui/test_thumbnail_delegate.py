@@ -1,11 +1,13 @@
 """ThumbnailDelegate painting, sampled from the pixels it draws."""
 
+import numpy as np
 import pytest
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from scantailor.app.ui.theme.palette import build_palette
 from scantailor.app.ui.theme.tokens import DARK, LIGHT, Tokens
-from scantailor.app.ui.thumbnails.model import IsCurrentRole
+from scantailor.app.ui.thumbnails.cache import device_size
+from scantailor.app.ui.thumbnails.model import IncompleteRole, IsCurrentRole
 from scantailor.app.ui.thumbnails.widget import (
     _FRAME_MARGIN,
     _PADDING,
@@ -55,6 +57,77 @@ def _paint_cell(
     delegate.paint(painter, option, model.index(0, 0))
     painter.end()
     return image, palette, cell
+
+
+@pytest.mark.parametrize("ratio", [1.0, 1.25, 1.5, 2.0])
+def test_a_picture_made_for_the_screen_is_drawn_pixel_for_pixel(ratio):
+    cell = QtCore.QSize(61, 81)
+    box = device_size(cell, ratio)
+    noise = np.random.default_rng(1).integers(0, 256, (box.height(), box.width()))
+    pixels = noise.astype(np.uint8).tobytes()
+    picture = QtGui.QImage(
+        pixels,
+        box.width(),
+        box.height(),
+        box.width(),
+        QtGui.QImage.Format.Format_Grayscale8,
+    )
+    model = QtGui.QStandardItemModel()
+    item = QtGui.QStandardItem()
+    item.setData(picture, QtCore.Qt.ItemDataRole.DecorationRole)
+    model.appendRow(item)
+    delegate = ThumbnailDelegate(cell)
+    screen = QtGui.QImage(
+        device_size(delegate.cell_size() + QtCore.QSize(5, 5), ratio),
+        QtGui.QImage.Format.Format_RGB32,
+    )
+    screen.setDevicePixelRatio(ratio)
+    screen.fill(QtCore.Qt.GlobalColor.white)
+    option = QtWidgets.QStyleOptionViewItem()
+    option.rect = QtCore.QRect(QtCore.QPoint(3, 3), delegate.cell_size())  # type: ignore[attr-defined]
+
+    painter = QtGui.QPainter(screen)
+    delegate.paint(painter, option, model.index(0, 0))
+    painter.end()
+
+    screen.setDevicePixelRatio(1.0)
+    shown = screen.convertToFormat(QtGui.QImage.Format.Format_Grayscale8)
+    start = round((3 + _PADDING) * ratio)
+    assert any(
+        shown.copy(QtCore.QRect(QtCore.QPoint(x, y), box)) == picture
+        for x in range(start - 1, start + 2)
+        for y in range(start - 1, start + 2)
+    )
+
+
+def test_the_question_mark_is_as_heavy_on_screen_at_every_scaling():
+    model = QtGui.QStandardItemModel()
+    item = QtGui.QStandardItem()
+    item.setData(True, IncompleteRole)
+    model.appendRow(item)
+    delegate = ThumbnailDelegate(QtCore.QSize(250, 160))
+
+    def ink(ratio: float) -> float:
+        """Return the darkness of the painted cell per logical pixel.
+
+        Args:
+            ratio (float): Device pixels per logical pixel.
+        """
+        screen = QtGui.QImage(
+            device_size(delegate.cell_size(), ratio),
+            QtGui.QImage.Format.Format_RGB32,
+        )
+        screen.setDevicePixelRatio(ratio)
+        screen.fill(QtCore.Qt.GlobalColor.white)
+        option = QtWidgets.QStyleOptionViewItem()
+        option.rect = QtCore.QRect(QtCore.QPoint(0, 0), delegate.cell_size())  # type: ignore[attr-defined]
+        painter = QtGui.QPainter(screen)
+        delegate.paint(painter, option, model.index(0, 0))
+        painter.end()
+        pixels = np.frombuffer(screen.constBits(), np.uint8)
+        return float((255.0 - pixels).sum() / ratio**2)
+
+    assert ink(2.0) == pytest.approx(ink(1.0), rel=0.05)
 
 
 def _blend(top: QtGui.QColor, base: QtGui.QColor) -> QtGui.QColor:

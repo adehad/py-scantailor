@@ -10,13 +10,13 @@ from pytestqt.qtbot import QtBot
 
 from scantailor.app.ui import icons
 from scantailor.app.ui.dialogs.remove_pages import RemovePagesDialog
-from scantailor.app.ui.thumbnails import ThumbnailListWidget
+from scantailor.app.ui.thumbnails import PictureSize, ThumbnailListWidget
 from scantailor.core.models import ImageId, PageId
 from scantailor.core.project import ImageMetadata, Project
 from tests.ui.hosting import show_in_host
 
 
-def render(page: PageId, stage: str) -> QImage:
+def render(page: PageId, stage: str, _size: PictureSize) -> QImage:
     image = QImage(20, 30, QImage.Format.Format_RGB32)
     image.fill(QColor("gray"))
     return image

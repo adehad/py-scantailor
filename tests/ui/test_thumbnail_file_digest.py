@@ -10,7 +10,10 @@ from pytestqt.qtbot import QtBot
 
 from scantailor.app.ui.MainWindow import MainWindowManager, thumbnail_cache_directory
 from scantailor.app.ui.page_renderer import thumbnail_file_digest
-from scantailor.app.ui.thumbnails.cache import ThumbnailKey, page_file_prefix
+from scantailor.app.ui.thumbnails.cache import (
+    ThumbnailKey,
+    page_file_prefix,
+)
 from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi, ImageId, PageId
 from scantailor.core.project import Project
@@ -131,10 +134,9 @@ def test_removing_a_page_deletes_its_kept_thumbnails_and_keeps_the_others(
     cache = project_window.thumbnails.model.cache
     pages = project_window.pages()
     image = QImage(4, 4, QImage.Format.Format_RGB32)
-    views = (("0", (160, 160)), ("3", (160, 160)), ("3", (320, 320)))
     for page in pages:
-        for stage, size in views:
-            cache.store_to_disk(ThumbnailKey(page, stage, 0, size), "d", image)
+        for stage in ("0", "3"):
+            cache.store_to_disk(ThumbnailKey(page, stage), "d", image)
     directory = cache.disk_directory
     assert directory is not None
     project_window.remove_pages_prompt = lambda _count, _parent: False
@@ -144,6 +146,6 @@ def test_removing_a_page_deletes_its_kept_thumbnails_and_keeps_the_others(
     remaining = {path.name for path in directory.glob("*.png")}
     assert not any(name.startswith(page_file_prefix(pages[1])) for name in remaining)
     for kept in (pages[0], pages[2]):
-        for stage, size in views:
-            stem = ThumbnailKey(kept, stage, 0, size).file_stem()
+        for stage in ("0", "3"):
+            stem = ThumbnailKey(kept, stage).file_stem()
             assert f"{stem}.png" in remaining

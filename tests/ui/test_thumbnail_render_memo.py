@@ -12,6 +12,7 @@ from PySide6 import QtCore, QtGui
 from scantailor.app.ui import page_renderer
 from scantailor.app.ui.page_renderer import render_thumbnail
 from scantailor.app.ui.source_cache import SourceCache
+from scantailor.app.ui.thumbnails.cache import PictureSize
 from scantailor.app.ui.thumbnails.render_memo import (
     ReducedSource,
     ThumbnailMemo,
@@ -122,6 +123,40 @@ class TestUnchangedParameters:
 
         assert full_renders == [FilterStage.DESKEW]
         assert again is first
+
+    def test_the_shrunk_source_is_sized_by_the_picture_not_by_the_wider_box(
+        self, page, monkeypatch
+    ):
+        kept: list[ReducedSource] = []
+        memo = ThumbnailMemo()
+        monkeypatch.setattr(
+            memo, "keep_reduced_source", lambda _key, source: kept.append(source)
+        )
+
+        render_thumbnail(
+            page,
+            StageSequence(),
+            FilterStage.FIX_ORIENTATION,
+            QtCore.QSize(128, 80),
+            memo=memo,
+        )
+
+        assert [source.pixels.shape[:2] for source in kept] == [(240, 180)]
+
+    def test_a_page_shown_larger_is_not_handed_the_lines_of_the_smaller_one(self, page):
+        stages, memo = _stored(page), ThumbnailMemo()
+
+        for side in (100, 400):
+            thumbnail = render_thumbnail(
+                page,
+                stages,
+                FilterStage.DESKEW,
+                BOX,
+                memo=memo,
+                drawn_size=QtCore.QSize(side, side),
+            )
+
+            assert PictureSize((1, 1), (side, side)).is_served_by(thumbnail)
 
     def test_a_different_box_is_a_different_thumbnail(
         self, page: PageId, full_renders: list[FilterStage]
