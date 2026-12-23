@@ -4159,8 +4159,9 @@ You should remove them from the project.</source>
     </message>
     <message>
         <location filename="../app/ui/dialogs/SettingsDialog.ui" line="222"/>
-        <source>The pixel size of the thumbnail image. The default value is 200.</source>
-        <translation>미리보기 이미지의 픽셀 개수입니다. 기본 값은 200 입니다.</translation>
+        <source>The smallest pixel size a thumbnail image is made at. The default value is 200.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>미리보기 이미지를 만드는 최소 픽셀 크기입니다. 기본 값은 200 입니다.</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/SettingsDialog.ui" line="258"/>

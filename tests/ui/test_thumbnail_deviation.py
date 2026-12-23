@@ -9,7 +9,7 @@ from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QStyleOptionViewItem, QWidget
 
-from scantailor.app.ui.thumbnails import ThumbnailListWidget
+from scantailor.app.ui.thumbnails import PictureSize, ThumbnailListWidget
 from scantailor.app.ui.thumbnails.deviation import (
     deviant_pages,
     deviation_provider,
@@ -44,7 +44,7 @@ class _Renders:
     def __init__(self) -> None:
         self.count = 0
 
-    def __call__(self, page: PageId, stage: str) -> QImage:
+    def __call__(self, page: PageId, stage: str, _size: PictureSize) -> QImage:
         self.count += 1
         image = QImage(40, 60, QImage.Format.Format_RGB32)
         image.fill(QColor("white"))

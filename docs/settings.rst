@@ -86,9 +86,11 @@ greyed out. This build does not act on them, so they keep their stored values.
        Rectangular. Keys Z, X and C switch it while editing.
      - Lasso for freehand outlines, Rectangular for boxes.
    * - Thumbnails: Quality
-     - Pixel width at which each thumbnail picture is made. Higher values are
-       sharper and take longer to draw.
-     - Raise it only if the thumbnails look soft.
+     - Smallest size, in pixels, at which a thumbnail picture is made. ScanTailor
+       makes it larger when the thumbnail covers more pixels on your screen, as
+       at 200% display scaling or after Ctrl++.
+     - Leave it at 200. Raise it if you often enlarge the thumbnails and don't want
+       to wait while they are drawn again. Higher values take more memory and time.
    * - Thumbnails: Size
      - Largest width of a thumbnail on screen, in pixels. The height follows a
        16:25 ratio. Ctrl++ and Ctrl+- change it in steps.

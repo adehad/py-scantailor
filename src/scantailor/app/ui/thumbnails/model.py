@@ -18,11 +18,15 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QImage
 
-from scantailor.app.ui.thumbnails.cache import ThumbnailCache, ThumbnailKey
+from scantailor.app.ui.thumbnails.cache import (
+    PictureSize,
+    ThumbnailCache,
+    ThumbnailKey,
+)
 from scantailor.core.models import ImageId, PageId, SubPage, page_name
 from scantailor.core.project import Project
 
-ThumbnailRenderer = Callable[[PageId, str], QImage]
+ThumbnailRenderer = Callable[[PageId, str, PictureSize], QImage]
 """Renders a small preview of a page at a stage. Called on worker threads."""
 
 FileDigestProvider = Callable[[PageId, str], str | None]
@@ -115,7 +119,8 @@ def order_by_height() -> PageOrderOption:
 class _RenderSignals(QObject):
     """Carries worker results to the GUI thread through a queued connection."""
 
-    finished = Signal(object, object)  # ThumbnailKey, QImage | None
+    # ThumbnailKey, QImage | None, PictureSize asked for
+    finished = Signal(object, object, object)
     skipped = Signal(object)  # ThumbnailKey
 
 
@@ -125,7 +130,7 @@ class _RenderTask(QRunnable):
         key: ThumbnailKey,
         renderer: ThumbnailRenderer,
         cache: ThumbnailCache,
-        max_size: QSize,
+        size: PictureSize,
         signals: _RenderSignals,
         is_wanted: Callable[[ThumbnailKey], bool],
         file_digest: FileDigestProvider | None,
@@ -136,33 +141,35 @@ class _RenderTask(QRunnable):
         self._renderer = renderer
         self._file_digest = file_digest
         self._cache = cache
-        self._max_size = max_size
+        self._size = size
         self._signals = signals
 
     def run(self) -> None:
-        with logger.contextualize(page=page_name(self._key.page)):
-            self._render()
-
-    def _render(self) -> None:
         if not self._is_wanted(self._key):
             self._signals.skipped.emit(self._key)
             return
-        digest = self._digest()
-        image = (
-            None if digest is None else self._cache.load_from_disk(self._key, digest)
-        )
-        if image is None:
+        with logger.contextualize(page=page_name(self._key.page)):
             try:
-                rendered = self._renderer(self._key.page, self._key.stage)
+                image = self._picture()
             except Exception:
                 logger.exception("Thumbnail render failed")
-                self._signals.finished.emit(self._key, None)
-                return
+                image = None
+        self._signals.finished.emit(self._key, image, self._size)
+
+    def _picture(self) -> QImage | None:
+        """Load the thumbnail or render it; None when the render gives nothing."""
+        digest = self._digest()
+        image = (
+            None
+            if digest is None
+            else self._cache.load_from_disk(self._key, digest, self._size)
+        )
+        if image is None:
+            rendered = self._renderer(self._key.page, self._key.stage, self._size)
             if rendered.isNull():
-                self._signals.finished.emit(self._key, None)
-                return
+                return None
             image = rendered.scaled(
-                self._max_size,
+                QSize(*self._size.box),
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
@@ -170,7 +177,7 @@ class _RenderTask(QRunnable):
             # other parameters than either digest names, so it is not kept.
             if digest is not None and self._digest() == digest:
                 self._cache.store_to_disk(self._key, digest, image)
-        self._signals.finished.emit(self._key, image)
+        return image
 
     def _digest(self) -> str | None:
         if self._file_digest is None or self._cache.disk_directory is None:
@@ -186,7 +193,7 @@ class ThumbnailModel(QAbstractListModel):
     of any page of that image.
 
     Args:
-        renderer (ThumbnailRenderer): Renders a preview for (page, stage).
+        renderer (ThumbnailRenderer): Renders a preview for (page, stage, size).
         cache (ThumbnailCache | None): Cache to use; a default in-memory one
             when None.
         params_hash (Callable[[PageId, str], Hashable] | None): Digest of the
@@ -199,10 +206,18 @@ class ThumbnailModel(QAbstractListModel):
         find_deviant (DeviantPagesProvider | None): Finds the pages that stand
             out at a stage. Evaluated on the GUI thread whenever the incomplete
             pages are looked at again.
-        render_size (QSize | None): Rendered images are scaled to fit this, the
-            resolution thumbnails are kept at; defaults to 160x160.
+        picture_size (PictureSize | None): Size thumbnails are made at; defaults
+            to 160x160, drawn pixel for pixel.
         thread_count (int): Worker threads.
         parent (QObject | None): Parent object.
+
+    Attributes:
+        picture_size (PictureSize): Size thumbnails are made at. After a change a
+            view must be repainted. It then asks again for failed thumbnails
+            too, and shows a kept picture that no longer serves until the one
+            that replaces it is ready.
+        row_in_view (Callable[[int], bool]): Tells whether a row is on screen;
+            the view that shows the model sets it.
     """
 
     def __init__(
@@ -210,7 +225,7 @@ class ThumbnailModel(QAbstractListModel):
         renderer: ThumbnailRenderer,
         cache: ThumbnailCache | None = None,
         params_hash: Callable[[PageId, str], Hashable] | None = None,
-        render_size: QSize | None = None,
+        picture_size: PictureSize | None = None,
         thread_count: int = 2,
         parent: QObject | None = None,
         is_incomplete: IncompletenessProvider | None = None,
@@ -226,7 +241,7 @@ class ThumbnailModel(QAbstractListModel):
         self._is_incomplete = is_incomplete
         self._find_deviant = find_deviant
         self._reversed = False
-        self._render_size = render_size or QSize(160, 160)
+        self.picture_size = picture_size or PictureSize((160, 160), (160, 160))
         self._project: Project | None = None
         self._lists_images = False
         self._entries: list[PageEntry] = []
@@ -235,8 +250,9 @@ class ThumbnailModel(QAbstractListModel):
         self._order = natural_order()
         self._stage = ""
         self._current: PageId | None = None
+        self.row_in_view: Callable[[int], bool] = lambda _row: False
         self._in_flight: set[ThumbnailKey] = set()
-        self._failed: set[ThumbnailKey] = set()
+        self._failed: dict[ThumbnailKey, PictureSize] = {}
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(thread_count)
         self._signals = _RenderSignals(self)
@@ -257,22 +273,6 @@ class ThumbnailModel(QAbstractListModel):
     def current_page(self) -> PageId | None:
         """The page highlighted as current."""
         return self._current
-
-    @property
-    def render_size(self) -> QSize:
-        """Bounding size of rendered thumbnails."""
-        return self._render_size
-
-    def set_render_size(self, size: QSize) -> None:
-        """Keep thumbnails at another resolution and render them again.
-
-        Args:
-            size (QSize): The new bounding size of rendered thumbnails.
-        """
-        if size == self._render_size:
-            return
-        self._render_size = QSize(size)
-        self.invalidate()
 
     @property
     def lists_images(self) -> bool:
@@ -492,40 +492,50 @@ class ThumbnailModel(QAbstractListModel):
 
     def _thumbnail(self, page: PageId) -> QImage | None:
         key = self._key_for(page)
-        image = self._cache.get(key)
-        if image is None and key not in self._in_flight and key not in self._failed:
+        kept = self._cache.get(key)
+        up_to_date = kept is not None and self.picture_size.is_served_by(kept)
+        failed = self._failed.get(key) == self.picture_size
+        if not up_to_date and key not in self._in_flight and not failed:
             self._in_flight.add(key)
             self._pool.start(
                 _RenderTask(
                     key,
                     self._renderer,
                     self._cache,
-                    self._render_size,
+                    self.picture_size,
                     self._signals,
                     self._is_wanted,
                     self._file_digest,
                 )
             )
-        return image
+        return kept
 
     def _key_for(self, page: PageId) -> ThumbnailKey:
         digest = self._params_hash(page, self._stage) if self._params_hash else 0
-        size = self._render_size
-        return ThumbnailKey(page, self._stage, digest, (size.width(), size.height()))
+        return ThumbnailKey(page, self._stage, digest)
 
     def _is_wanted(self, key: ThumbnailKey) -> bool:
         """Tell a queued task whether its stage is still the one being shown."""
         return key.stage == self._stage
 
+    def _is_in_view(self, key: ThumbnailKey) -> bool:
+        """Tell whether a thumbnail is the one a cell on screen shows."""
+        row = self._rows.get(key.page)
+        return (
+            row is not None and self.row_in_view(row) and key == self._key_for(key.page)
+        )
+
     def _on_render_skipped(self, key: ThumbnailKey) -> None:
         self._in_flight.discard(key)
 
-    def _on_render_finished(self, key: ThumbnailKey, image: QImage | None) -> None:
+    def _on_render_finished(
+        self, key: ThumbnailKey, image: QImage | None, size: PictureSize
+    ) -> None:
         self._in_flight.discard(key)
         if image is None:
-            self._failed.add(key)
-            return
-        self._cache.put(key, image)
+            self._failed[key] = size
+        else:
+            self._cache.put(key, image, self._is_in_view)
         self._emit_changed(key.page, [Qt.ItemDataRole.DecorationRole])
 
     def _emit_changed(self, page: PageId | None, roles: list[int]) -> None:

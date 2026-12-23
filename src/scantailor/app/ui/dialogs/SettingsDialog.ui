@@ -219,7 +219,7 @@
               <item>
                <widget class="QSpinBox" name="thumbnailQualitySB">
                 <property name="toolTip">
-                 <string>The pixel size of the thumbnail image. The default value is 200.</string>
+                 <string>The smallest pixel size a thumbnail image is made at. The default value is 200.</string>
                 </property>
                 <property name="minimum">
                  <number>100</number>

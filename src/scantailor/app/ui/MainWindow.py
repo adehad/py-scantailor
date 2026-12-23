@@ -74,7 +74,7 @@ from scantailor.app.ui.pdf_worker import (
 )
 from scantailor.app.ui.retranslation import LanguageChangeWatcher, retranslate_ui
 from scantailor.app.ui.stage_panels import StagePanels
-from scantailor.app.ui.thumbnails import ThumbnailListWidget
+from scantailor.app.ui.thumbnails import PictureSize, ThumbnailListWidget
 from scantailor.app.ui.thumbnails.stage_orders import is_page_incomplete
 from scantailor.app.ui.units_provider import UnitsProvider
 from scantailor.app.ui.utils import get_cwidget
@@ -683,7 +683,9 @@ class MainWindowManager:
         self._update_window_title()
         self._rebuild_recent_menu()
 
-    def _render_page_thumbnail(self, page: PageId, stage: str) -> QtGui.QImage:
+    def _render_page_thumbnail(
+        self, page: PageId, stage: str, size: PictureSize
+    ) -> QtGui.QImage:
         """Render a thumbnail on a worker thread; settings are only read.
 
         The render the user is waiting for goes first. When that render is of
@@ -698,16 +700,17 @@ class MainWindowManager:
             page, end_stage, self._thumbnail_digest(page, stage)
         )
         if shown is not None:
-            return shrink_to_thumbnail(shown, self.thumbnails.render_size)
+            return shrink_to_thumbnail(shown, QtCore.QSize(*size.box))
         return render_thumbnail(
             page,
             self.stages,
             end_stage,
-            self.thumbnails.render_size,
+            QtCore.QSize(*size.box),
             self._dpi_overrides,
             self.renderer.sources,
             removed_halves=self._removed_halves.get(page.image_id, (False, False)),
             on_source_size=self._source_sizes.measured.emit,
+            drawn_size=QtCore.QSize(*size.drawn),
         )
 
     def _refresh_dpi_overrides(self) -> None:

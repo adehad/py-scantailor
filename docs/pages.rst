@@ -112,9 +112,11 @@ Fix Orientation and Output show the page alone.
 
 ScanTailor keeps the thumbnails in ``cache/thumbs`` inside the output folder,
 so a project opened again shows them without drawing every page again. It draws
-a thumbnail again when its page's settings, its scan file or the thumbnail
-quality change. The folder holds one file per page, stage and quality, and is
-safe to delete. Removing a page from the project deletes its files.
+a thumbnail again when its page's settings or its scan file change, and when you
+enlarge the thumbnails past the size it was made at. The lines drawn over a
+thumbnail are also redrawn once it is over 1.5 times larger or smaller. The folder
+holds one file per page and stage, and is safe to delete. Removing a page from
+the project deletes its files.
 
 .. _pages-that-stand-out:
 

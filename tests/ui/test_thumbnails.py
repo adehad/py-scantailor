@@ -6,13 +6,14 @@ from pathlib import Path
 
 import pytest
 import shiboken6
-from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtCore import QEvent, QPointF, QSize, Qt
 from PySide6.QtGui import QColor, QImage, QMouseEvent
 from PySide6.QtWidgets import QApplication, QMessageBox, QVBoxLayout, QWidget
 from pytestqt.qtbot import QtBot
 
 from scantailor.app.ui.thumbnails import (
     PageOrderOption,
+    PictureSize,
     ThumbnailCache,
     ThumbnailKey,
     ThumbnailListWidget,
@@ -25,6 +26,7 @@ from tests.ui.conftest import flush_events
 from tests.ui.hosting import show_in_host
 
 WIDTHS = [900, 300, 600, 450]
+ANY_SIZE = PictureSize((1, 1), (1, 1))
 
 
 class CountingRenderer:
@@ -35,7 +37,7 @@ class CountingRenderer:
         self.threads: set[int] = set()
         self._lock = threading.Lock()
 
-    def __call__(self, page: PageId, stage: str) -> QImage:
+    def __call__(self, page: PageId, stage: str, _size: PictureSize) -> QImage:
         with self._lock:
             self.calls.append((page, stage))
             self.threads.add(threading.get_ident())
@@ -521,23 +523,57 @@ def test_stage_change_renders_that_stage(
     )
 
 
-def test_failed_render_is_not_retried_in_a_loop(
+def test_failed_render_is_only_retried_at_another_size(
     qtbot: QtBot, host: QWidget, project: Project
 ) -> None:
     attempts: list[PageId] = []
 
-    def failing(page: PageId, stage: str) -> QImage:
+    def failing(page: PageId, stage: str, _size: PictureSize) -> QImage:
         attempts.append(page)
         raise RuntimeError("boom")
 
     thumbnails = ThumbnailListWidget(failing, project, parent=host)
     show_in_host(qtbot, thumbnails, 240, 700)
-    thumbnails.view.viewport().repaint()
-    thumbnails.model.wait_for_idle()
-    flush_events()
-    thumbnails.view.viewport().repaint()
-    thumbnails.model.wait_for_idle()
+
+    def repaint_after(count: int) -> None:
+        qtbot.waitUntil(lambda: len(attempts) >= count, timeout=5000)
+        thumbnails.model.wait_for_idle()
+        flush_events()
+        thumbnails.view.viewport().repaint()
+        thumbnails.model.wait_for_idle()
+
+    repaint_after(len(WIDTHS))
     assert len(attempts) == len(WIDTHS)
+
+    thumbnails.set_minimum_picture_size(QSize(900, 900))
+    repaint_after(2 * len(WIDTHS))
+
+    assert len(attempts) == 2 * len(WIDTHS)
+
+
+def test_a_failure_at_the_old_size_does_not_stop_the_render_at_the_new_one(
+    qtbot, host, project
+):
+    release = threading.Event()
+
+    def failing_when_small(page: PageId, stage: str, size: PictureSize) -> QImage:
+        if size.box[0] < 900:
+            release.wait(5)
+            raise RuntimeError("boom")
+        return QImage(300, 600, QImage.Format.Format_RGB32)
+
+    thumbnails = ThumbnailListWidget(failing_when_small, project, parent=host)
+    show_in_host(qtbot, thumbnails, 240, 700)
+    thumbnails.view.viewport().repaint()
+    for row in range(len(WIDTHS)):
+        index = thumbnails.model.index(row)
+        assert thumbnails.model.data(index, Qt.ItemDataRole.DecorationRole) is None
+
+    thumbnails.set_minimum_picture_size(QSize(900, 900))
+    flush_events()
+    release.set()
+
+    qtbot.waitUntil(lambda: len(thumbnails.model.cache) == len(WIDTHS), timeout=5000)
 
 
 def _shown_with_disk_cache(
@@ -653,7 +689,7 @@ class TestThumbnailCache:
             ThumbnailCache(capacity=0)
 
     def test_different_params_hash_is_a_different_key_in_memory_only(self) -> None:
-        """One file per page, stage and size, so a new render replaces the old."""
+        """One file per page and stage, so a new render replaces the old."""
         page = PageId(image_id=ImageId(file_path=Path("a.png")))
         assert ThumbnailKey(page, "s", 1) != ThumbnailKey(page, "s", 2)
         assert (
@@ -661,21 +697,39 @@ class TestThumbnailCache:
             == ThumbnailKey(page, "s", 2).file_stem()
         )
 
-    def test_a_different_stage_or_size_is_a_different_file(self) -> None:
+    def test_a_different_stage_is_a_different_file(self) -> None:
         page = PageId(image_id=ImageId(file_path=Path("a.png")))
-        stems = {
-            ThumbnailKey(page, "s", 0, (160, 160)).file_stem(),
-            ThumbnailKey(page, "t", 0, (160, 160)).file_stem(),
-            ThumbnailKey(page, "s", 0, (320, 320)).file_stem(),
-        }
-        assert len(stems) == 3
+        assert (
+            ThumbnailKey(page, "s").file_stem() != ThumbnailKey(page, "t").file_stem()
+        )
+
+    def test_large_images_are_evicted_by_their_bytes(self):
+        image = QImage(10, 10, QImage.Format.Format_RGB32)
+        cache = ThumbnailCache(memory_budget=2 * image.sizeInBytes())
+        for number in (1, 1, 2):
+            cache.put(self.key(number), image)
+        assert self.key(1) in cache
+
+        cache.put(self.key(3), image)
+
+        assert [self.key(number) in cache for number in (1, 2, 3)] == [
+            False,
+            True,
+            True,
+        ]
+
+    def test_a_picture_may_lack_one_pixel_as_its_shorter_side_was_rounded(self):
+        picture = QImage(141, 200, QImage.Format.Format_RGB32)
+
+        assert PictureSize((142, 210), (142, 210)).is_served_by(picture)
+        assert not PictureSize((143, 210), (143, 210)).is_served_by(picture)
 
     def test_disk_round_trip_with_the_same_digest(self, tmp_path: Path) -> None:
         cache = ThumbnailCache(disk_directory=tmp_path / "d")
         image = QImage(8, 4, QImage.Format.Format_RGB32)
         image.fill(QColor("red"))
         cache.store_to_disk(self.key(1), "abc", image)
-        loaded = cache.load_from_disk(self.key(1), "abc")
+        loaded = cache.load_from_disk(self.key(1), "abc", ANY_SIZE)
         assert loaded is not None
         assert (loaded.width(), loaded.height()) == (8, 4)
         assert loaded.pixelColor(0, 0) == QColor("red")
@@ -685,7 +739,7 @@ class TestThumbnailCache:
         cache.store_to_disk(
             self.key(1), "old", QImage(8, 4, QImage.Format.Format_RGB32)
         )
-        assert cache.load_from_disk(self.key(1), "new") is None
+        assert cache.load_from_disk(self.key(1), "new", ANY_SIZE) is None
 
     def test_storing_leaves_the_callers_image_without_the_digest(
         self, tmp_path: Path
@@ -695,29 +749,38 @@ class TestThumbnailCache:
         cache.store_to_disk(self.key(1), "abc", image)
         assert image.textKeys() == []
 
-    def test_removing_pages_deletes_their_files_at_every_stage_and_size(
+    def test_removing_pages_deletes_their_files_at_every_stage(
         self, tmp_path: Path
     ) -> None:
         cache = ThumbnailCache(disk_directory=tmp_path / "d")
         image = QImage(2, 2, QImage.Format.Format_RGB32)
         for number in (1, 2):
             page = self.key(number).page
-            for stage, size in (("s", (160, 160)), ("t", (160, 160)), ("s", (8, 8))):
-                cache.store_to_disk(ThumbnailKey(page, stage, 0, size), "d", image)
+            for stage in ("s", "t"):
+                cache.store_to_disk(ThumbnailKey(page, stage), "d", image)
 
         cache.remove_from_disk([self.key(1).page])
 
         assert sorted(path.name for path in (tmp_path / "d").iterdir()) == sorted(
-            f"{ThumbnailKey(self.key(2).page, stage, 0, size).file_stem()}.png"
-            for stage, size in (("s", (160, 160)), ("t", (160, 160)), ("s", (8, 8)))
+            f"{ThumbnailKey(self.key(2).page, stage).file_stem()}.png"
+            for stage in ("s", "t")
         )
 
     def test_removing_pages_without_a_directory_does_nothing(self) -> None:
         ThumbnailCache().remove_from_disk([self.key(1).page])
 
+    @pytest.mark.parametrize("side", ["junk", "0", "nan"])
+    def test_a_file_with_a_damaged_overlay_size_is_a_miss(self, tmp_path, side):
+        cache = ThumbnailCache(disk_directory=tmp_path / "d")
+        image = QImage(8, 4, QImage.Format.Format_RGB32)
+        image.setText("scantailor-overlay-side", side)
+        cache.store_to_disk(self.key(1), "abc", image)
+
+        assert cache.load_from_disk(self.key(1), "abc", ANY_SIZE) is None
+
     def test_disk_miss_without_directory(self) -> None:
         cache = ThumbnailCache()
-        assert cache.load_from_disk(self.key(1), "abc") is None
+        assert cache.load_from_disk(self.key(1), "abc", ANY_SIZE) is None
 
     def test_a_new_directory_is_used_for_later_files(self, tmp_path: Path) -> None:
         cache = ThumbnailCache(disk_directory=tmp_path / "first")
@@ -738,7 +801,7 @@ def test_queued_renders_of_a_stage_that_is_no_longer_shown_are_skipped(
     release = threading.Event()
     calls: list[tuple[PageId, str]] = []
 
-    def blocking(page: PageId, stage: str) -> QImage:
+    def blocking(page: PageId, stage: str, _size: PictureSize) -> QImage:
         calls.append((page, stage))
         started.set()
         release.wait(5)
@@ -1015,7 +1078,7 @@ def test_a_thumbnail_file_that_cannot_be_replaced_is_left_and_logged(
     cache.store_to_disk(key, "new", QImage(2, 2, QImage.Format.Format_RGB32))
     monkeypatch.undo()
 
-    assert cache.load_from_disk(key, "old") is not None
+    assert cache.load_from_disk(key, "old", ANY_SIZE) is not None
     assert [path.name for path in (tmp_path / "d").iterdir()] == [
         f"{key.file_stem()}.png"
     ]

@@ -1,6 +1,6 @@
 """Page thumbnail list: model, cache, delegate and widget."""
 
-from scantailor.app.ui.thumbnails.cache import ThumbnailCache, ThumbnailKey
+from scantailor.app.ui.thumbnails.cache import PictureSize, ThumbnailCache, ThumbnailKey
 from scantailor.app.ui.thumbnails.model import (
     PageOrderOption,
     ThumbnailModel,
@@ -13,6 +13,7 @@ from scantailor.app.ui.thumbnails.widget import ThumbnailListWidget
 
 __all__ = [
     "PageOrderOption",
+    "PictureSize",
     "ThumbnailCache",
     "ThumbnailKey",
     "ThumbnailListWidget",

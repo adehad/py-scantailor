@@ -15,6 +15,7 @@ from scantailor.app.ui.dialogs.apply_to import ApplyToDialog
 from scantailor.app.ui.dialogs.split_mode import SplitModeDialog
 from scantailor.app.ui.image_views.select_content import SelectContentImageView
 from scantailor.app.ui.MainWindow import MainWindowManager
+from scantailor.app.ui.thumbnails import PictureSize
 from scantailor.core.batch import BatchResult, PageDone
 from scantailor.core.models import Dpi, ImageId, Margins, PageId, SubPage
 from scantailor.core.project import ImageMetadata
@@ -867,13 +868,31 @@ class TestImageListStages:
         assert split.get_params(left).page_layout is None
 
         thumbnail = window._render_page_thumbnail(
-            left, str(int(FilterStage.PAGE_SPLIT))
+            left,
+            str(int(FilterStage.PAGE_SPLIT)),
+            window.thumbnails.model.picture_size,
         )
 
         assert thumbnail.width() / thumbnail.height() == pytest.approx(
             600 / 800, abs=0.02
         )
         assert split.get_params(left).page_layout is not None
+
+    def test_the_split_line_is_drawn_for_the_size_the_thumbnail_is_shown_at(
+        self, spread_window: MainWindowManager
+    ):
+        left, stage = spread_window.pages()[0], str(int(FilterStage.PAGE_SPLIT))
+        box = (200, 200)
+
+        sharp = spread_window._render_page_thumbnail(
+            left, stage, PictureSize(box, (100, 100))
+        )
+        magnified = spread_window._render_page_thumbnail(
+            left, stage, PictureSize(box, (400, 400))
+        )
+
+        assert sharp.size() == magnified.size()
+        assert sharp != magnified
 
     def test_a_batch_at_page_split_runs_every_page(
         self, spread_window: MainWindowManager

@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QStyleOptionViewItem, QWidget
 from pytestqt.qtbot import QtBot
 
-from scantailor.app.ui.thumbnails import ThumbnailListWidget
+from scantailor.app.ui.thumbnails import PictureSize, ThumbnailListWidget
 from scantailor.app.ui.thumbnails.model import IncompleteRole
 from scantailor.app.ui.thumbnails.stage_orders import (
     completeness_provider,
@@ -32,7 +32,7 @@ from tests.ui.hosting import show_in_host
 COUNT = 5
 
 
-def _renderer(page: PageId, stage: str) -> QImage:
+def _renderer(page: PageId, stage: str, _size: PictureSize) -> QImage:
     image = QImage(40, 60, QImage.Format.Format_RGB32)
     image.fill(QColor("white"))
     return image

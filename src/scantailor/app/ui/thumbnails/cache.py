@@ -1,19 +1,105 @@
 """Thumbnail cache: thread-safe in-memory LRU with an optional on-disk layer."""
 
 import hashlib
+import math
 import threading
 from collections import OrderedDict
-from collections.abc import Hashable, Iterable
+from collections.abc import Callable, Hashable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 from loguru import logger
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QImage
 
 from scantailor.core.models import PageId
 
 # PNG text chunk holding the digest a persisted thumbnail was rendered from.
 _DIGEST_TEXT_KEY = "scantailor-digest"
+# Image text holding the longer side, in logical pixels, of the page its overlay
+# lines were drawn for. Only a picture with an overlay has it.
+_OVERLAY_SIDE_KEY = "scantailor-overlay-side"
+# Overlay lines may look this many times wider or thinner than intended.
+_LINE_TOLERANCE = 1.5
+
+_MEMORY_BUDGET = 64 << 20
+
+
+def device_size(size: QSize, ratio: float) -> QSize:
+    """Return a logical size in whole device pixels, rounded up.
+
+    Args:
+        size (QSize): Size in logical pixels.
+        ratio (float): Device pixels per logical pixel.
+
+    Returns:
+        QSize: Size in device pixels.
+    """
+    return QSize(math.ceil(size.width() * ratio), math.ceil(size.height() * ratio))
+
+
+@dataclass(frozen=True)
+class PictureSize:
+    """How large a thumbnail is made and how large it is drawn.
+
+    Args:
+        box (tuple[int, int]): Width and height, in image pixels, that the
+            picture is made to fit.
+        drawn (tuple[int, int]): Width and height of the cell it is drawn in,
+            in logical pixels. The overlay's line widths depend on it.
+    """
+
+    box: tuple[int, int]
+    drawn: tuple[int, int]
+
+    @classmethod
+    def on_screen(cls, cell: QSize, ratio: float, minimum: QSize) -> PictureSize:
+        """Return the size that is sharp in a cell on a screen.
+
+        Args:
+            cell (QSize): The cell, in logical pixels.
+            ratio (float): Device pixels per logical pixel of the screen.
+            minimum (QSize): Smallest box, in image pixels.
+
+        Returns:
+            PictureSize: The size to make thumbnails at.
+        """
+        box = device_size(cell, ratio).expandedTo(minimum)
+        return cls((box.width(), box.height()), (cell.width(), cell.height()))
+
+    def is_served_by(self, picture: QImage) -> bool:
+        """Tell whether a picture is as good as one made at this size.
+
+        Args:
+            picture (QImage): A thumbnail that filled the box it was made for.
+
+        Returns:
+            bool: True when it has the pixels the page needs, to a pixel, and
+                its overlay lines are not much wider or thinner than intended.
+        """
+        overlay_side = picture.text(_OVERLAY_SIDE_KEY)
+        if overlay_side:
+            fitted = picture.size().scaled(
+                QSize(*self.drawn), Qt.AspectRatioMode.KeepAspectRatio
+            )
+            try:
+                stretch = max(fitted.toTuple()) / float(overlay_side)
+            except ValueError, ZeroDivisionError:  # a damaged file
+                return False
+            if not 1 / _LINE_TOLERANCE <= stretch <= _LINE_TOLERANCE:
+                return False
+        width, height = self.box
+        return picture.width() + 1 >= width or picture.height() + 1 >= height
+
+
+def record_overlay_side(picture: QImage, side: float) -> None:
+    """Note in a picture the page size its overlay lines were drawn for.
+
+    Args:
+        picture (QImage): The picture; its text is changed.
+        side (float): Longer side of the page on screen, in logical pixels.
+    """
+    picture.setText(_OVERLAY_SIDE_KEY, str(side))
 
 
 @dataclass(frozen=True)
@@ -25,25 +111,21 @@ class ThumbnailKey:
         stage (str): Filter stage the preview belongs to.
         params_hash (Hashable): Digest of the stage parameters that affect the
             preview; a change produces a new key and therefore a re-render.
-        render_size (tuple[int, int]): Width and height of the box the image
-            was scaled to; a different size is a different thumbnail.
     """
 
     page: PageId
     stage: str
     params_hash: Hashable = 0
-    render_size: tuple[int, int] = (0, 0)
 
     def file_stem(self) -> str:
-        """Return a filesystem-safe name for this page, stage and size.
+        """Return a filesystem-safe name for this page and stage.
 
         ``params_hash`` is left out: it only lives as long as the session, and
-        one file per page, stage and size means a new render replaces the
+        one file per page and stage means a new render replaces the
         thumbnail it supersedes. The name starts with ``page_file_prefix``, so
-        every file of a page can be found without knowing its stages and sizes.
+        every file of a page can be found without knowing its stages.
         """
-        view = f"{self.stage}|{self.render_size}"
-        return page_file_prefix(self.page) + _sha1(view)[:16]
+        return page_file_prefix(self.page) + _sha1(self.stage)[:16]
 
 
 def page_file_prefix(page: PageId) -> str:
@@ -66,15 +148,23 @@ def _sha1(text: str) -> str:
 class ThumbnailCache:
     """Least-recently-used cache of thumbnail images.
 
+    It holds one picture per key, at the size it was last made.
+
     Args:
         capacity (int): Maximum number of images kept in memory.
         disk_directory (Path | None): Directory for persisted PNG thumbnails, or
             None to keep thumbnails in memory only. Created on first write.
             Each file holds the digest it was rendered with and is overwritten
-            by the next render of the same page, stage and size.
+            by the next render of the same page and stage.
+        memory_budget (int): Maximum bytes of images kept in memory.
     """
 
-    def __init__(self, capacity: int = 256, disk_directory: Path | None = None) -> None:
+    def __init__(
+        self,
+        capacity: int = 256,
+        disk_directory: Path | None = None,
+        memory_budget: int = _MEMORY_BUDGET,
+    ) -> None:
         """Initialise; arguments are described on the class."""
         if capacity < 1:
             msg = "capacity must be at least 1"
@@ -82,6 +172,8 @@ class ThumbnailCache:
         self._capacity = capacity
         self._disk_directory = disk_directory
         self._items: OrderedDict[ThumbnailKey, QImage] = OrderedDict()
+        self._memory_budget = memory_budget
+        self._used = 0
         self._lock = threading.Lock()
 
     def __len__(self) -> int:
@@ -109,23 +201,42 @@ class ThumbnailCache:
                 self._items.move_to_end(key)
             return image
 
-    def put(self, key: ThumbnailKey, image: QImage) -> None:
+    def put(
+        self,
+        key: ThumbnailKey,
+        image: QImage,
+        in_view: Callable[[ThumbnailKey], bool] = lambda _key: False,
+    ) -> None:
         """Store an image in memory, evicting the least recently used on overflow.
 
         Args:
             key (ThumbnailKey): The thumbnail identity.
             image (QImage): The thumbnail; shared, not copied.
+            in_view (Callable[[ThumbnailKey], bool]): Tells which images are on
+                screen. They and the new image stay whatever they take, as an
+                evicted one would be rendered again at the next repaint. Must
+                not use the cache.
         """
         with self._lock:
+            replaced = self._items.pop(key, None)
+            if replaced is not None:
+                self._used -= replaced.sizeInBytes()
+            for old in list(self._items):
+                if (
+                    len(self._items) < self._capacity
+                    and self._used + image.sizeInBytes() <= self._memory_budget
+                ):
+                    break
+                if not in_view(old):
+                    self._used -= self._items.pop(old).sizeInBytes()
             self._items[key] = image
-            self._items.move_to_end(key)
-            while len(self._items) > self._capacity:
-                self._items.popitem(last=False)
+            self._used += image.sizeInBytes()
 
     def clear(self) -> None:
         """Drop all in-memory images. Disk files are kept."""
         with self._lock:
             self._items.clear()
+            self._used = 0
 
     @property
     def disk_directory(self) -> Path | None:
@@ -143,7 +254,9 @@ class ThumbnailCache:
         with self._lock:
             self._disk_directory = directory
 
-    def load_from_disk(self, key: ThumbnailKey, digest: str) -> QImage | None:
+    def load_from_disk(
+        self, key: ThumbnailKey, digest: str, wanted: PictureSize
+    ) -> QImage | None:
         """Read a persisted thumbnail rendered with ``digest``.
 
         Safe to call from worker threads.
@@ -152,10 +265,11 @@ class ThumbnailCache:
             key (ThumbnailKey): The thumbnail identity.
             digest (str): What the thumbnail must have been rendered from; a
                 file stored with another digest is stale and counts as a miss.
+            wanted (PictureSize): Size the thumbnail must serve.
 
         Returns:
             QImage | None: The image, or None if disk caching is off, or the
-                file is missing, unreadable or stale.
+                file is missing, unreadable, stale or does not serve ``wanted``.
         """
         path = self._disk_path(key)
         if path is None or not path.is_file():
@@ -163,10 +277,10 @@ class ThumbnailCache:
         image = QImage(str(path))
         if image.isNull() or image.text(_DIGEST_TEXT_KEY) != digest:
             return None
-        return image
+        return image if wanted.is_served_by(image) else None
 
     def store_to_disk(self, key: ThumbnailKey, digest: str, image: QImage) -> None:
-        """Persist a thumbnail, replacing the file of the same page, stage and size.
+        """Persist a thumbnail, replacing the file of the same page and stage.
 
         Safe to call from worker threads.
 
@@ -200,7 +314,7 @@ class ThumbnailCache:
             temporary.unlink(missing_ok=True)
 
     def remove_from_disk(self, pages: Iterable[PageId]) -> None:
-        """Delete every persisted thumbnail of some pages, at all stages and sizes.
+        """Delete every persisted thumbnail of some pages, at all stages.
 
         Args:
             pages (Iterable[PageId]): Pages that left the project.

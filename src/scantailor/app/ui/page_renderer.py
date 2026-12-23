@@ -57,8 +57,8 @@ THUMBNAIL_YIELD_SECONDS = 30.0
 # thumbnail shows; the area averaging down to the box then hides the extra
 # resampling step.
 _OVERSAMPLE = 2
-# A shrunk source keeps this multiple of the box along its longer side, so views
-# of two thirds of the image or more can still be oversampled from it.
+# A shrunk source is this many times the size the whole image has when fitted in
+# the box, so views of two thirds of the image or more can still be oversampled.
 _REDUCED_SOURCE_FACTOR = 3
 
 # The stages that may detect parameters when a render reaches them.
@@ -304,6 +304,7 @@ def render_thumbnail(
     memo: ThumbnailMemo | None = None,
     removed_halves: tuple[bool, bool] = (False, False),
     on_source_size: SourceSizeReport | None = None,
+    drawn_size: QtCore.QSize | None = None,
 ) -> QtGui.QImage:
     """Render a page up to ``end_stage`` and shrink it to fit ``max_size``.
 
@@ -336,6 +337,9 @@ def render_thumbnail(
             the width and height of the source the thumbnail was made from,
             before Fix Orientation. Not called when a kept thumbnail is handed
             out again.
+        drawn_size (QtCore.QSize | None): Box the thumbnail is fitted into on
+            screen, in logical pixels, which the overlay's line widths follow;
+            None when it is drawn pixel for pixel.
 
     Returns:
         QtGui.QImage: 8-bit gray or RGB888, possibly handed out before; do not
@@ -364,7 +368,12 @@ def render_thumbnail(
     memo = _SHARED_MEMO if memo is None else memo
     source_key = _source_key(page_id.image_id, dpi_overrides)
     before = _ParamDigests.of(page_id, sequence, end_stage, source_key)
-    image_key = (before.everything, max_size.width(), max_size.height(), removed_halves)
+    image_key = (
+        before.everything,
+        max_size.toTuple(),
+        None if drawn_size is None else drawn_size.toTuple(),
+        removed_halves,
+    )
     thumbnail = memo.image(image_key)
     if thumbnail is not None:
         return thumbnail
@@ -392,7 +401,13 @@ def render_thumbnail(
     report(page_id.image_id, *source_size)
     oriented_size = _oriented(source_size, page_id, sequence)
     thumbnail = paint_stage_overlay(
-        picture, end_stage, page_id, sequence, (oriented_size, dpi), removed_halves
+        picture,
+        end_stage,
+        page_id,
+        sequence,
+        (oriented_size, dpi),
+        removed_halves,
+        drawn_size,
     )
     # Unchanged digests mean no stage detected and nobody edited meanwhile.
     if _ParamDigests.of(page_id, sequence, end_stage, source_key) == before:
@@ -528,11 +543,14 @@ def _render_from_full_source(
             and the source it was rendered from.
     """
     dpi_overrides, sources = origin
-    longest_side = _REDUCED_SOURCE_FACTOR * max(max_size.width(), max_size.height())
     decoded: list[LoadedPage] = []
 
     def keep_reduced(page: LoadedPage) -> None:
         decoded.append(page)
+        height, width = page.pixels.shape[:2]
+        width, height = _oriented((width, height), page_id, sequence)
+        fit = min(max_size.width() / width, max_size.height() / height)
+        longest_side = round(_REDUCED_SOURCE_FACTOR * fit * max(width, height))
         kept = memo.reduced_source(source_key)
         if kept is not None and max(kept.pixels.shape[:2]) >= longest_side:
             return

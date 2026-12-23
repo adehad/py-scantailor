@@ -3240,8 +3240,9 @@ You should remove them from the project.</source>
     </message>
     <message>
         <location filename="../app/ui/dialogs/SettingsDialog.ui" line="222"/>
-        <source>The pixel size of the thumbnail image. The default value is 200.</source>
-        <translation>Пиксельный размер изображения миниатюры. Значение по умолчанию - 200.</translation>
+        <source>The smallest pixel size a thumbnail image is made at. The default value is 200.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Наименьший размер в пикселях, с которым создаётся изображение миниатюры. Значение по умолчанию - 200.</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/SettingsDialog.ui" line="258"/>
