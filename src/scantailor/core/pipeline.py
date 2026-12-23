@@ -1319,8 +1319,10 @@ def _process_output(
     inputs = kept = None
     if memo is not None:
         inputs = (page_id, options.source_key, state.geometry())
-        if memo.last is not None and memo.last.inputs == inputs:
-            kept = memo.last
+        # Another thread's render can replace ``last`` at any time.
+        last = memo.last
+        if last is not None and last.inputs == inputs:
+            kept = last
     if kept is not None:
         state.adopt_polarity(kept.black_on_white)
     params = _settled_polarity(state, page_id, sequence, options)
@@ -1358,8 +1360,14 @@ def _process_output(
         )
     )
     found = _FoundModel()
-    source = _dewarper_source(state, view, page_id, params, options, found)
-    post_deskew_angle, source = measure_post_deskew(view, params, source, page_outline)
+    source = _dewarper_source(state, view, page_id, params, options, found, steps)
+    post_deskew_angle = None if steps is None else steps.post_deskew_angle
+    if post_deskew_angle is None:
+        post_deskew_angle, source = measure_post_deskew(
+            view, params, source, page_outline
+        )
+        if steps is not None:
+            steps.post_deskew_angle = post_deskew_angle
     if (
         params.needs_dewarping()
         and post_deskew_angle != params.dewarping.post_deskew_angle
@@ -1376,11 +1384,7 @@ def _process_output(
     del view
     # Only automatic dewarping reads the source again: its gray, for the page's
     # edges. It drops that itself once it has the model.
-    finds_edges = (
-        options.dewarper is None
-        and params.needs_dewarping()
-        and params.dewarping.mode == DewarpingMode.AUTO
-    )
+    finds_edges = params.dewarping.is_auto() and callable(source)
     state.drop_source(keep_gray=finds_edges)
     result = generate_output(
         state.take_view(),
@@ -1467,7 +1471,7 @@ def _mask_on_page(
 
 @dataclass
 class _FoundModel:
-    """The distortion model a dewarper factory built, in view pixels.
+    """The distortion model detection gave the page, in view pixels.
 
     Attributes:
         model: The model, once one worked.
@@ -1479,20 +1483,16 @@ class _FoundModel:
     metrics: DewarpMetrics | None = None
 
     def dewarper_for(
-        self, model: DistortionModel | None, depth: float
+        self,
+        detected: tuple[DistortionModel | None, DewarpMetrics | None],
+        depth: float,
     ) -> CylindricalSurfaceDewarper | None:
-        """Build the dewarper for ``model``, remembering the model if it works."""
+        """Build the dewarper for a detected model, remembering it if it works."""
+        model, self.metrics = detected
         dewarper = dewarper_from_model(model, depth)
         if dewarper is not None:
             self.model = model
         return dewarper
-
-    def dewarper_for_detected(
-        self, detected: tuple[DistortionModel | None, DewarpMetrics], depth: float
-    ) -> CylindricalSurfaceDewarper | None:
-        """Like ``dewarper_for``, also keeping the metrics of the detection."""
-        model, self.metrics = detected
-        return self.dewarper_for(model, depth)
 
     def as_source_spec(self, state: _PageState) -> DistortionModelSpec | None:
         """Return the model as page edges in source coordinates, or None."""
@@ -1603,13 +1603,15 @@ def _dewarper_source(
     params: Params,
     options: PipelineOptions,
     found: _FoundModel,
+    steps: OutputSteps | None,
 ) -> DewarperSource | None:
     """Pick how the page is dewarped, as the output parameters ask.
 
     Automatic and marginal models are detected on the illumination-normalised
     gray page that the output generator hands to the returned function; the
-    automatic one also reads the page edges off the source. The model that
-    works is left in ``found``.
+    automatic one also reads the page edges off the source. A model that
+    ``steps`` holds is used instead, and a detected one is left there. The model
+    that works is left in ``found``.
     """
     if options.dewarper is not None:
         return options.dewarper
@@ -1625,6 +1627,10 @@ def _dewarper_source(
             state.to_view(np.asarray(spec.bottom, dtype=np.float64)),
             depth,
         )
+    if mode == DewarpingMode.OFF:
+        return None
+    if steps is not None and steps.detected is not None:
+        return found.dewarper_for(steps.detected, depth)
 
     polygon = state.content_polygon_source
     if polygon is None:
@@ -1640,24 +1646,23 @@ def _dewarper_source(
         )
 
     dbg = options.debug_images_for(FilterStage.OUTPUT)
-    if mode == DewarpingMode.AUTO:
-        dpi = (params.output_dpi.horizontal, params.output_dpi.vertical)
-        spine_on_right = page_id.sub_page != SubPage.RIGHT_PAGE
+    spine_on_right = page_id.sub_page != SubPage.RIGHT_PAGE
 
-        def detect(gray: NDArray[np.uint8]) -> CylindricalSurfaceDewarper | None:
+    def detect(gray: NDArray[np.uint8]) -> CylindricalSurfaceDewarper | None:
+        if mode == DewarpingMode.AUTO:
+            dpi = (params.output_dpi.horizontal, params.output_dpi.vertical)
             detected = _detected_model(
                 gray, dpi, content, spine_on_right, params, state, dbg
             )
             state.drop_source()
-            return found.dewarper_for_detected(detected, depth)
+        else:
+            model = build_marginal_model(gray, content, spine_on_right, dbg=dbg)
+            detected = model, None
+        if steps is not None:
+            steps.detected = detected
+        return found.dewarper_for(detected, depth)
 
-        return detect
-    if mode == DewarpingMode.MARGINAL:
-        spine_on_right = page_id.sub_page != SubPage.RIGHT_PAGE
-        return lambda gray: found.dewarper_for(
-            build_marginal_model(gray, content, spine_on_right, dbg=dbg), depth
-        )
-    return None
+    return detect
 
 
 def process_batch(
