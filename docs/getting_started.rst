@@ -96,8 +96,8 @@ go beyond 0 to 1, its darkest sample becomes black and its lightest white.
 If some files cannot be read, a status window lists them with the files that
 loaded. You can continue without the failed files or cancel the whole import.
 
-If an image has no usable resolution, or the Fix DPIs box is ticked, the Fix DPI
-dialog opens before the program creates the project. See :ref:`fix-dpi`.
+If an image has no usable resolution or comes out larger than A2, or the Fix DPIs
+box is ticked, the Fix DPI dialog opens before the program creates the project. See :ref:`fix-dpi`.
 
 The first page opens when the project is created. The program writes the project
 to disk only when you save it with **File > Save Project** (Ctrl+S). It never
@@ -109,8 +109,11 @@ Fixing resolution (DPI)
 -----------------------
 
 The program needs the resolution of a scan to lay the page out at its real size.
-Some image files do not store a resolution, or store 0 or 1. The Fix DPI dialog
-lists those images and asks for a value.
+Some image files do not store a resolution, or store 0 or 1. Others store one that
+is too low, often 72 or 96, which makes the page far larger than the paper was: an
+A4 scan made at 300 dpi and marked 72 dpi comes out as 875 x 1238 mm. Processing
+such a page can take many gigabytes of memory. The Fix DPI dialog lists the images
+without a resolution and those larger than A2 (420 x 594 mm).
 
 .. list-table::
    :header-rows: 1
@@ -119,7 +122,7 @@ lists those images and asks for a value.
    * - How the dialog opens
      - What cancelling it does
    * - By itself, when you create a project, insert pages or open a project file
-       and an image has no usable resolution, and when you create a project or
+       and an image has no usable resolution or is larger than A2, and when you create a project or
        insert pages with Fix DPIs, even if they look OK ticked
      - Cancels the creation, insertion or opening.
    * - From **Tools > Fix DPI ...**, for every page of the open project
@@ -135,10 +138,11 @@ lists those images and asks for a value.
    * - Part of the dialog
      - What it does
    * - Need Fixing
-     - Lists the images whose resolution is undefined. These are the images you
-       must fix.
+     - Lists the images whose resolution is undefined or makes them larger than
+       A2. These are the images you must fix or keep.
    * - All Pages
-     - Lists every image, with its current resolution.
+     - Lists every image, with its current resolution and the page size that gives.
+       A size larger than A2 is red until you keep it.
    * - DPI preset
      - Custom, 300, 400, 600 or 1200. A preset fills the x and y fields.
    * - x and y fields
@@ -147,10 +151,15 @@ lists those images and asks for a value.
      - Gives the selected images the typed resolution. It is enabled only when
        the value differs from the current one and is defined for every selected
        image.
+   * - Keep the DPI of pages larger than A2
+     - Shown while there are such pages. Tick it for posters, maps and other paper
+       that really is that large. The project remembers it, so the dialog does not
+       ask about those pages again until their resolution changes.
    * - OK
-     - Enabled once no image has an undefined resolution.
+     - Enabled once every image has a resolution and every page larger than A2 is
+       corrected or kept.
 
-The dialog accepts a defined value that looks wrong. The field turns red, and its
+The dialog accepts any other defined value that looks wrong. The field turns red, and its
 tooltip gives the reason:
 
 .. list-table::

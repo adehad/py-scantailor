@@ -15,7 +15,7 @@ from scantailor.app.ui.dialogs.project_files import ProjectFilesDialog
 from scantailor.app.ui.MainWindow import MainWindowManager
 from scantailor.core.image_io import list_image_pages
 from scantailor.core.models import Dpi, ImageId
-from scantailor.core.project import ImageInfo, ImageMetadata
+from scantailor.core.project import ImageInfo, ImageMetadata, Project
 
 if TYPE_CHECKING:
     from conftest import PageImages
@@ -68,9 +68,23 @@ class FixDpiDriver:
         self.ok_enabled_after_apply: list[bool] = []
 
     def schedule(
-        self, dpi: int | None, *, tab: int = 0, accept: bool = True, timeout_ms=5000
+        self,
+        dpi: int | None,
+        *,
+        tab: int = 0,
+        keep_large: bool = False,
+        accept: bool = True,
+        timeout_ms: int = 5000,
     ) -> None:
-        """Answer the next Fix DPI dialog: apply ``dpi`` to every row, then close."""
+        """Answer the next Fix DPI dialog: apply ``dpi`` to every row, then close.
+
+        Args:
+            dpi (int | None): Resolution to apply; None changes nothing.
+            tab (int): Tab whose rows get it.
+            keep_large (bool): Tick the box that keeps large page sizes.
+            accept (bool): Close with OK rather than Cancel.
+            timeout_ms (int): How long to wait for the dialog.
+        """
         deadline = QtCore.QDeadlineTimer(timeout_ms)
 
         def poll() -> None:
@@ -80,6 +94,8 @@ class FixDpiDriver:
                     QtCore.QTimer.singleShot(10, poll)
                 return
             self.dialogs.append(modal)
+            if keep_large:
+                _keep_box(modal).click()
             self._operate(modal, dpi, tab, accept)
 
         QtCore.QTimer.singleShot(10, poll)
@@ -350,6 +366,28 @@ def test_fix_dpi_action_hands_the_new_dpi_to_rendering_and_batch(
     }
 
 
+def test_only_keeping_a_large_size_marks_modified_without_drawing_again(
+    project_window: MainWindowManager,
+    fix_dpi: FixDpiDriver,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    assert project_window.project is not None
+    poster = project_window.project.images[0]
+    poster.metadata = poster.metadata.with_dpi(Dpi.uniform(20))
+    assert poster.metadata.needs_dpi_check()
+    project_window.modified = False
+    drawn: list[str] = []
+    for name in ("_request_render", "_invalidate_thumbnails"):
+        monkeypatch.setattr(project_window, name, lambda name=name: drawn.append(name))
+    fix_dpi.schedule(None, keep_large=True)
+
+    project_window.actionFixDpi.trigger()
+
+    assert poster.metadata.size_confirmed
+    assert project_window.modified
+    assert drawn == []
+
+
 def test_fix_dpi_action_without_changes_leaves_the_project_unmodified(
     project_window: MainWindowManager,
     fix_dpi: FixDpiDriver,
@@ -403,7 +441,10 @@ def test_dialog_reports_only_changed_images_keyed_by_image_id(qtbot):
 
     dialog.findChild(QtWidgets.QPushButton, "applyBtn").click()
 
-    assert dialog.get_dpi_changes() == {bad.id: Dpi(horizontal=400, vertical=600)}
+    changes = dialog.get_changes()
+    assert {image: meta.dpi for image, meta in changes.items()} == {
+        bad.id: Dpi(horizontal=400, vertical=600)
+    }
     assert dialog.images_needing_fix() == []
 
 
@@ -461,13 +502,189 @@ def test_dialog_has_no_warning_for_a_good_dpi(qtbot):
     assert dialog.findChild(QtWidgets.QLineEdit, "xDpi").toolTip() == ""
 
 
+def _ok_button(dialog: FixDpiDialog) -> QtWidgets.QPushButton:
+    """Return the dialog's OK button."""
+    buttons = dialog.findChild(QtWidgets.QDialogButtonBox, "buttonBox")
+    return buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok)
+
+
+def _keep_box(dialog: FixDpiDialog) -> QtWidgets.QCheckBox:
+    """Return the box that keeps the DPI of oversized pages."""
+    return dialog.findChild(QtWidgets.QCheckBox, "keepLargeSizes")
+
+
+def test_dialog_can_apply_the_first_dpi_again_after_another_one(qtbot):
+    dialog = _dialog_for([_image("a4.png", Dpi.uniform(300))], qtbot)
+    dialog.findChild(QtWidgets.QTabWidget, "tabWidget").setCurrentIndex(1)
+    dialog.findChild(QtWidgets.QTreeView, "allPagesView").selectAll()
+    apply_button = dialog.findChild(QtWidgets.QPushButton, "applyBtn")
+
+    for preset in ("600", "300"):
+        dialog.findChild(QtWidgets.QComboBox, "dpiCombo").setCurrentText(preset)
+        apply_button.click()
+
+    assert dialog.get_changes() == {}
+
+
 def test_dialog_ok_is_available_after_applying_a_low_dpi(qtbot):
-    dialog = _select_bad_image_and_type(qtbot, "100")
+    dialog = _select_bad_image_and_type(qtbot, "149")
 
     dialog.findChild(QtWidgets.QPushButton, "applyBtn").click()
 
-    buttons = dialog.findChild(QtWidgets.QDialogButtonBox, "buttonBox")
-    assert buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).isEnabled()
+    assert _ok_button(dialog).isEnabled()
+    assert _keep_box(dialog).isHidden()
+
+
+def test_an_oversized_page_blocks_ok_until_its_dpi_is_corrected(qtbot):
+    oversized = _image("a4_tagged_72.png", Dpi.uniform(72))
+    dialog = _dialog_for([oversized], qtbot)
+    view = dialog.findChild(QtWidgets.QTreeView, "undefinedDpiView")
+    assert view.model().index(0, 2).data() == "875 x 1238 mm"
+    assert not _ok_button(dialog).isEnabled()
+    assert not _keep_box(dialog).isHidden()
+
+    view.selectAll()
+    dialog.findChild(QtWidgets.QComboBox, "dpiCombo").setCurrentText("300")
+    dialog.findChild(QtWidgets.QPushButton, "applyBtn").click()
+
+    assert view.model().index(0, 2).data() == "210 x 297 mm"
+    assert _ok_button(dialog).isEnabled()
+    assert _keep_box(dialog).isHidden()
+
+
+def _size_colour(dialog: FixDpiDialog) -> QtGui.QColor | None:
+    """Colour of the first listed page's size, None for the default."""
+    view = dialog.findChild(QtWidgets.QTreeView, "undefinedDpiView")
+    brush = view.model().index(0, 2).data(QtCore.Qt.ItemDataRole.ForegroundRole)
+    return brush.color() if brush else None
+
+
+def test_an_oversized_page_is_red_until_it_is_kept(qtbot):
+    dialog = _dialog_for([_image("poster.png", Dpi.uniform(72))], qtbot)
+    assert _size_colour(dialog) == QtGui.QColor("red")
+
+    _keep_box(dialog).click()
+
+    assert _size_colour(dialog) is None
+
+
+def test_an_oversized_dpi_applied_after_the_tick_needs_a_new_tick(qtbot):
+    dialog = _dialog_for([_image("poster.png", Dpi.uniform(72))], qtbot)
+    _keep_box(dialog).click()
+    dialog.findChild(QtWidgets.QTreeView, "undefinedDpiView").selectAll()
+    dialog.findChild(QtWidgets.QLineEdit, "xDpi").setText("30")
+    dialog.findChild(QtWidgets.QLineEdit, "yDpi").setText("30")
+
+    dialog.findChild(QtWidgets.QPushButton, "applyBtn").click()
+
+    assert not _keep_box(dialog).isChecked()
+    assert not _ok_button(dialog).isEnabled()
+
+
+def test_keeping_large_sizes_confirms_only_the_oversized_pages(qtbot):
+    poster = _image("poster.png", Dpi.uniform(72))
+    dialog = _dialog_for([poster, _image("a4.png", Dpi.uniform(300))], qtbot)
+
+    _keep_box(dialog).click()
+
+    assert _ok_button(dialog).isEnabled()
+    changes = dialog.get_changes()
+    assert list(changes) == [poster.id]
+    assert changes[poster.id].size_confirmed
+    assert changes[poster.id].dpi == Dpi.uniform(72)
+
+
+def test_keeping_large_sizes_does_not_settle_an_undefined_dpi(qtbot):
+    dialog = _dialog_for(
+        [_image("poster.png", Dpi.uniform(72)), _image("bad.png", Dpi())], qtbot
+    )
+
+    _keep_box(dialog).click()
+
+    assert not _ok_button(dialog).isEnabled()
+
+
+@pytest.mark.parametrize("confirmed_before", [True, False])
+def test_a_scan_that_decodes_larger_while_the_dialog_is_open_stays_unconfirmed(
+    qtbot, confirmed_before
+):
+    poster = _image("poster.png", Dpi.uniform(72))
+    poster.metadata.size_confirmed = confirmed_before
+    project = Project(images=[poster])
+    dialog = _dialog_for(project.images, qtbot)
+    if not confirmed_before:
+        _keep_box(dialog).click()
+
+    project.store_source_size(poster.id, 20000, 30000)
+
+    assert dialog.get_changes() == {}
+
+
+def test_a_dpi_applied_before_a_scan_decodes_larger_keeps_the_decoded_size(qtbot):
+    scan = _image("a4.png", Dpi())
+    project = Project(images=[scan])
+    dialog = _dialog_for(project.images, qtbot)
+    dialog.findChild(QtWidgets.QTreeView, "undefinedDpiView").selectAll()
+    dialog.findChild(QtWidgets.QComboBox, "dpiCombo").setCurrentText("300")
+    dialog.findChild(QtWidgets.QPushButton, "applyBtn").click()
+
+    project.store_source_size(scan.id, 2500, 3600)
+
+    assert dialog.get_changes() == {
+        scan.id: ImageMetadata(width=2500, height=3600, dpi=Dpi.uniform(300))
+    }
+
+
+def _write_oversized_scan(directory: pathlib.Path) -> None:
+    """Write a page whose 72 dpi tag makes it 706 x 1058 mm."""
+    directory.mkdir()
+    Image.new("1", (2000, 3000), 1).save(directory / "big.png", dpi=(72, 72))
+
+
+def test_a_kept_poster_is_not_asked_about_again_when_its_project_is_reopened(
+    main_window: MainWindowManager,
+    fix_dpi: FixDpiDriver,
+    respond_to_modal: Callable[..., None],
+    tmp_path: pathlib.Path,
+):
+    _write_oversized_scan(tmp_path / "raw")
+    fix_dpi.schedule(None, keep_large=True)
+    _new_project(
+        main_window,
+        _files_dialog_factory(tmp_path / "raw", ["big.png"], tmp_path / "out"),
+        respond_to_modal,
+    )
+    assert fix_dpi.listed == [["big.png"]]
+    assert main_window.project is not None
+    path = tmp_path / "poster.json"
+    main_window.project.save(path)
+    main_window.modified = False
+
+    assert main_window.open_project_file(path)
+
+    assert len(fix_dpi.dialogs) == 1
+    assert main_window.project.images[0].metadata.dpi == Dpi.uniform(72)
+
+
+def test_opening_a_project_with_an_unconfirmed_oversized_page_asks(
+    main_window: MainWindowManager,
+    fix_dpi: FixDpiDriver,
+    tmp_path: pathlib.Path,
+):
+    _write_oversized_scan(tmp_path / "raw")
+    project = Project(output_directory=tmp_path / "out")
+    project.output_directory.mkdir()
+    for image_id, metadata in list_image_pages(tmp_path / "raw" / "big.png"):
+        project.add_image(image_id, metadata)
+    project.save(tmp_path / "old.json")
+    fix_dpi.schedule(300)
+
+    assert main_window.open_project_file(tmp_path / "old.json")
+
+    assert fix_dpi.listed == [["big.png"]]
+    assert main_window.project is not None
+    assert main_window.project.images[0].metadata.dpi == Dpi.uniform(300)
+    assert main_window.modified
 
 
 def test_dialog_combo_follows_typed_values(qtbot):
@@ -486,7 +703,7 @@ def test_dialog_tells_pages_of_one_multi_page_file_apart(qtbot):
 
     dialog.findChild(QtWidgets.QPushButton, "applyBtn").click()
 
-    assert list(dialog.get_dpi_changes()) == [first.id]
+    assert list(dialog.get_changes()) == [first.id]
 
 
 def test_dialog_presets_fill_both_dpi_fields(qtbot):

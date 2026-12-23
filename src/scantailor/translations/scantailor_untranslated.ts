@@ -628,6 +628,26 @@
         <source>%1 (page %2)</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>File</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Page size</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Undefined</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keep the DPI of pages larger than A2 (posters, maps)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Tick this if the paper really is that large. Pages this large can need many gigabytes of memory.</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>ImageViewBase</name>

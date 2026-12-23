@@ -72,6 +72,19 @@ def test_folder_without_dpi_is_refused_until_dpi_is_given(
     assert Project.load(tmp_path / "p.json").images[0].metadata.dpi.horizontal == 300
 
 
+def test_oversized_page_is_accepted_with_a_warning(tmp_path, log_messages):
+    folder = tmp_path / "scans"
+    folder.mkdir()
+    Image.new("1", (2000, 3000), 1).save(folder / "big.png", dpi=(72, 72))
+
+    _create(folder, tmp_path / "p.json")
+
+    assert (tmp_path / "p.json").exists()
+    assert any(
+        "1 of 1 pages" in message and "big.png" in message for message in log_messages
+    )
+
+
 def test_existing_project_is_kept_unless_force_is_given(
     project_path: Path, sample_scans: Path
 ) -> None:
