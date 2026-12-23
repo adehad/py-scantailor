@@ -44,6 +44,11 @@ Mixed output
 
 .. automodule:: scantailor.filters.output.mixed
 
+Packed masks
+------------
+
+.. automodule:: scantailor.imageproc.packed_mask
+
 Splitting options
 -----------------
 

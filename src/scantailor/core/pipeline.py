@@ -81,6 +81,7 @@ from scantailor.filters.select_content.content_box_finder import (
     PROCESSING_DPI as SELECT_CONTENT_DPI,
 )
 from scantailor.imageproc.filters import bgr_to_gray
+from scantailor.imageproc.packed_mask import PackedMask
 
 from .stage_sequence import FilterStage, StageSequence
 
@@ -101,8 +102,8 @@ class OutputExtras:
     Attributes:
         page: The page at output resolution as it is before dewarping and
             binarisation, in the pixels the output image has.
-        despeckle_source: The text as a bilevel page just before despeckling,
-            0 being ink; None when the output is not binarised.
+        despeckle_source: The page just before despeckling, not set where there
+            is text ink; None when the output is not binarised.
         despeckle_dpi: Resolution of ``despeckle_source``, the smaller axis.
         picture_mask: True where the output keeps the original; only for mixed
             output whose pixels are those of ``page`` (not dewarped).
@@ -111,9 +112,9 @@ class OutputExtras:
     """
 
     page: NDArray[np.uint8]
-    despeckle_source: NDArray[np.uint8] | None
+    despeckle_source: PackedMask | None
     despeckle_dpi: int
-    picture_mask: NDArray[np.bool_] | None = None
+    picture_mask: PackedMask | None = None
     dewarp_metrics: DewarpMetrics | None = None
 
 
@@ -1506,11 +1507,11 @@ def _settled_polarity(
 
 def _mask_on_page(
     mask: NDArray[np.bool_] | None, page: NDArray[np.uint8]
-) -> NDArray[np.bool_] | None:
+) -> PackedMask | None:
     """Return the picture mask if it lies on the pixels of ``page``."""
     if mask is None or mask.shape != page.shape[:2]:
         return None
-    return mask
+    return PackedMask.of(mask)
 
 
 @dataclass

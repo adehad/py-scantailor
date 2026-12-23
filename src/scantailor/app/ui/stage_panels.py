@@ -1034,7 +1034,8 @@ class StagePanels(QtCore.QObject):
             view.set_tab_image(ImageViewTab.FILL_ZONES, None)
             if shown is not None:
                 shown.apply_to(view)
-            view.set_picture_mask(extras.picture_mask)
+            mask = extras.picture_mask
+            view.set_picture_mask(None if mask is None else mask.unpacked())
             view.set_despeckle_source(
                 extras.despeckle_source,
                 extras.despeckle_dpi,

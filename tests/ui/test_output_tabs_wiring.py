@@ -80,7 +80,7 @@ def test_the_pipeline_returns_the_tab_pictures_only_when_asked() -> None:
         assert extras is not None
         assert extras.page.shape[:2] == result.image.shape[:2]
         assert extras.despeckle_source is not None
-        assert set(np.unique(extras.despeckle_source)) <= {0, 255}
+        assert extras.despeckle_source.shape == extras.page.shape[:2]
         assert extras.despeckle_dpi == result.dpi.horizontal
 
 
