@@ -114,13 +114,24 @@ _EDGE_SMOOTHING_PATTERNS = (
 _BILEVEL_GRAY_SPLIT = 128
 _COLOR_CHANNELS = 3
 
-# Settings that do not change the ink before despeckling, the gray page and
-# picture mask before binarising, the skew left after dewarping, and the page
-# curves. Leaving one out only costs a recomputation, while listing one that
-# matters shows the user a stale page. Each step's list holds all of the list
-# of the step after it, so a kept result always comes with the ones it was made
-# from.
-_UNREAD_BEFORE_DESPECKLING = {"despeckle_level": True, "despeckle_factor": True}
+# Settings that do not change the ink after despeckling, the ink before it, the
+# gray page and picture mask before binarising, the skew left after dewarping,
+# and the page curves. Leaving one out only costs a recomputation, while listing
+# one that matters shows the user a stale page. Each step's list holds all of the
+# list of the step after it, so a kept result always comes with the ones it was
+# made from. Only the picture mask reads ``picture_shape``, which ``start``
+# compares for it separately.
+_UNREAD_THROUGH_DESPECKLING = {
+    "picture_shape": True,
+    "picture_zones": True,
+    "auto_picture_zones_shape": True,
+    "fill_zones": True,
+}
+_UNREAD_BEFORE_DESPECKLING = {
+    **_UNREAD_THROUGH_DESPECKLING,
+    "despeckle_level": True,
+    "despeckle_factor": True,
+}
 _UNREAD_BEFORE_BINARISING = {
     **_UNREAD_BEFORE_DESPECKLING,
     "binarization": {
@@ -154,10 +165,6 @@ _UNREAD_BY_POST_DESKEW = {
         "posterization",
     },
     "dewarping": {"post_deskew_angle"},
-    "picture_shape": True,
-    "picture_zones": True,
-    "auto_picture_zones_shape": True,
-    "fill_zones": True,
 }
 _UNREAD_BY_DETECTION = {**_UNREAD_BY_POST_DESKEW, "depth_perception": True}
 
@@ -179,8 +186,11 @@ class OutputSteps:
         was_dewarped: True when ``gray`` and ``ink`` are dewarped.
         keep: The dewarped mask of the kept area that goes with ``gray``, eight
             pixels to a byte; None when it was not dewarped or all is kept.
-        picture: Mixed output only: the detected picture mask.
+        picture: Mixed output only: the detected picture mask, eight pixels to a
+            byte.
         ink: The binary page before despeckling, 0 is ink.
+        despeckled: The binary page after despeckling, eight pixels to a byte, a
+            clear bit is ink; None when despeckling is off.
     """
 
     inputs: Hashable
@@ -192,8 +202,9 @@ class OutputSteps:
     gray: NDArray[np.uint8] | None = None
     was_dewarped: bool = False
     keep: NDArray[np.uint8] | None = None
-    picture: NDArray[np.bool_] | None = None
+    picture: NDArray[np.uint8] | None = None
     ink: NDArray[np.uint8] | None = None
+    despeckled: NDArray[np.uint8] | None = None
 
     def start(self, params: Params) -> OutputSteps:
         """Return the steps a render of the same inputs with ``params`` can skip.
@@ -221,13 +232,24 @@ class OutputSteps:
             steps.post_deskew_angle = None
         if not same(_UNREAD_BEFORE_BINARISING):
             steps.gray = steps.keep = steps.picture = None
+        if self.params.picture_shape != params.picture_shape:
+            steps.picture = None
         if not same(_UNREAD_BEFORE_DESPECKLING):
             steps.ink = None
+        if not same(_UNREAD_THROUGH_DESPECKLING):
+            steps.despeckled = None
         return steps
 
     def freeze(self) -> None:
         """Make the arrays read-only, because later renders share them."""
-        for array in (self.view, self.gray, self.keep, self.picture, self.ink):
+        for array in (
+            self.view,
+            self.gray,
+            self.keep,
+            self.picture,
+            self.ink,
+            self.despeckled,
+        ):
             if array is not None:
                 array.flags.writeable = False
 
@@ -443,7 +465,7 @@ def generate_output(
             steps.ink = binary
         # Despeckling stays the last step that changes which pixels are ink.
         source = binary if keep_despeckle_source else None
-        binary = _despeckle(binary, params.despeckle_strength, params.output_dpi, dbg)
+        binary = _despeckle(binary, params, dbg, steps)
         result = _binary_result(binary, ink_colors, params, render, dbg)
         result.despeckle_source = source
     elif params.color_mode == ColorMode.COLOR_GRAYSCALE:
@@ -716,6 +738,11 @@ def _packed(area: Area | None) -> NDArray[np.uint8] | None:
     return np.packbits(area, axis=1) if isinstance(area, np.ndarray) else None
 
 
+def _unpacked(bits: NDArray[np.uint8], width: int) -> NDArray[np.bool_]:
+    """Undo ``np.packbits`` for a mask ``width`` pixels wide."""
+    return np.unpackbits(bits, axis=1, count=width).view(np.bool_)
+
+
 def _dewarp_masks(
     page: _PageGeometry,
     params: Params,
@@ -738,7 +765,7 @@ def _dewarp_masks(
     height, width = page.image.shape[:2]
     keep: NDArray[np.bool_] | None = None
     if steps.ink is None and steps.keep is not None:
-        keep = np.unpackbits(steps.keep, axis=1, count=width).view(np.bool_)
+        keep = _unpacked(steps.keep, width)
     zones = page.fill_zones
     if zones:
         assert isinstance(source, CylindricalSurfaceDewarper)
@@ -1156,8 +1183,10 @@ def _generate_mixed_output(
 
     dpi = params.output_dpi
     dpi_pair = (dpi.horizontal, dpi.vertical)
-    binary, picture = (None, None) if steps is None else (steps.ink, steps.picture)
-    if binary is None or picture is None:
+    # A kept picture mask stays packed while the page is binarised again, where
+    # memory peaks.
+    binary, packed = (None, None) if steps is None else (steps.ink, steps.picture)
+    if binary is None or packed is None:
         text_gray = _wiener_gray(
             raw_gray if normalized_gray is None else normalized_gray, color_options
         )
@@ -1171,12 +1200,16 @@ def _generate_mixed_output(
                 dbg.add(binary, "binarized_and_cropped")
             if render.morphological_smoothing:
                 binary = _morphological_smooth(binary, dbg)
-        if picture is None:
+        if packed is None:
             picture = detect_picture_mask(
                 text_gray, dpi_pair, params.picture_shape, dbg
             )
+            packed = np.packbits(picture, axis=1)
+            del picture
+        del text_gray
     if steps is not None:
-        steps.ink, steps.picture = binary, picture
+        steps.ink, steps.picture = binary, packed
+    picture = _unpacked(packed, image.shape[1])
     if dbg is not None:
         dbg.add(~picture, "bwMask")
 
@@ -1201,7 +1234,7 @@ def _generate_mixed_output(
         if keep_despeckle_source:
             source = np.where(raw_ink & text_region, np.uint8(0), np.uint8(255))
         if params.despeckle_strength > 0.0:
-            ink = _despeckle(binary, params.despeckle_strength, dpi, dbg) == 0
+            ink = _despeckle(binary, params, dbg, steps) == 0
         result = _compose_text(
             layer, ink, text_region, params, render, layout, dpi_pair, dbg
         )
@@ -1500,29 +1533,35 @@ def _binarize(
 
 def _despeckle(
     binary: NDArray[np.uint8],
-    strength: float,
-    dpi: Dpi,
+    params: Params,
     dbg: DebugImages | None = None,
+    steps: OutputSteps | None = None,
 ) -> NDArray[np.uint8]:
     """Remove small noise components that are not near text.
 
     Args:
         binary (numpy.ndarray of numpy.uint8): Binary image, 0 is ink. Not modified.
-        strength (float): Despeckle strength, 0 for off; 1, 2 and 3 are the
-            cautious, normal and aggressive presets.
-        dpi (Dpi): Resolution of ``binary``; the smaller axis sets the thresholds.
+        params (scantailor.filters.output.params.Params): Hold the strength, 0
+            for off, and the resolution, whose smaller axis sets the thresholds.
         dbg (DebugImages | None): Receives the despeckler's steps and its result.
+        steps (OutputSteps | None): As for ``generate_output``.
 
     Returns:
         numpy.ndarray of numpy.uint8: Despeckled binary image.
     """
+    strength, dpi = params.despeckle_strength, params.output_dpi
     if strength <= 0.0:
         return binary
+    if steps is not None and steps.despeckled is not None:
+        white = _unpacked(steps.despeckled, binary.shape[1])
+        return np.where(white, np.uint8(255), np.uint8(0))
     despeckled = despeckle_image(
         binary, min(dpi.horizontal, dpi.vertical), strength, dbg
     )
     if dbg is not None:
         dbg.add(despeckled, "despeckled")
+    if steps is not None:
+        steps.despeckled = np.packbits(despeckled, axis=1)
     return despeckled
 
 
