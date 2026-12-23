@@ -10,7 +10,7 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from scantailor.core import batch, pipeline
-from scantailor.core.image_io import load_image
+from scantailor.core.image_io import load_image, shrink_decoded
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.page_source import LoadedPage, load_page, shrink_page
 from scantailor.core.pipeline import (
@@ -57,10 +57,12 @@ def test_a_600_dpi_jpeg_decodes_at_half_size_and_reports_its_full_size(
     assert metadata.dpi == Dpi.uniform(600)
 
 
-def test_a_600_dpi_jpeg_of_odd_size_still_decodes_at_half_size(
-    tmp_path: Path,
+@pytest.mark.parametrize("suffix", [".jpg", ".png"])
+def test_a_600_dpi_page_of_odd_size_decodes_at_half_size_rounded_up(
+    tmp_path: Path, suffix: str
 ) -> None:
-    path = _save(tmp_path / "page.jpg", np.full((1201, 801), 200, np.uint8), 600)
+    pixels = np.full((1201, 801), 200, np.uint8)
+    path = _save(tmp_path / f"page{suffix}", pixels, 600)
 
     shrunk, _ = load_image(_image(path), min_dpi=300)
 
@@ -87,6 +89,67 @@ def test_a_600_dpi_png_is_decoded_in_full_then_averaged_to_half_size(
         shrunk, cv2.resize(pixels, (150, 200), interpolation=cv2.INTER_AREA)
     )
     assert (metadata.width, metadata.height) == (300, 400)
+
+
+@pytest.mark.parametrize(
+    ("shape", "factor"),
+    [
+        pytest.param((40, 60), 4, id="both sides divide"),
+        pytest.param((41, 60), 2, id="odd height"),
+        pytest.param((40, 63), 4, id="uneven width"),
+        pytest.param((43, 61, 3), 8, id="colour, both uneven"),
+    ],
+)
+def test_shrinking_averages_whole_blocks_repeating_the_last_row_and_column(
+    shape: tuple[int, ...], factor: int
+) -> None:
+    wide = (shape[0], shape[1] + 9, *shape[2:])
+    pixels = np.random.default_rng(0).integers(0, 256, wide, dtype=np.uint8)[:, 9:]
+    pixels.flags.writeable = False
+    missing = [(0, -side % factor) for side in shape[:2]]
+    padded = np.pad(pixels, missing + [(0, 0)] * (len(shape) - 2), mode="edge")
+    size = (padded.shape[1] // factor, padded.shape[0] // factor)
+
+    shrunk = shrink_decoded(pixels, factor)
+
+    np.testing.assert_array_equal(
+        shrunk, cv2.resize(padded, size, interpolation=cv2.INTER_AREA)
+    )
+
+
+def test_a_factor_beyond_the_shorter_side_shrinks_by_that_side():
+    pixels = np.random.default_rng(0).integers(0, 256, (2, 47), dtype=np.uint8)
+
+    shrunk = shrink_decoded(pixels, 1000)
+
+    assert shrunk.shape == (1, 24)
+    np.testing.assert_array_equal(shrunk, shrink_decoded(pixels, 2))
+
+
+def test_an_odd_sized_page_gets_the_geometry_of_its_even_sized_crop() -> None:
+    """Boxes agree within the full-size pixel the last block is short of."""
+    even = _page_on_a_bed(2)
+    odd = np.pad(even, ((0, 1), (0, 1)), mode="edge")
+    boxes, angles = [], []
+    for pixels in (even, odd):
+        stages = StageSequence()
+        page = PageId(
+            image_id=ImageId(file_path=Path("bed.png")), sub_page=SubPage.SINGLE_PAGE
+        )
+        height, width = pixels.shape
+        detect_geometry(
+            shrink_decoded(pixels, 2),
+            page,
+            stages,
+            PipelineOptions(dpi=600.0, end_stage=FilterStage.SELECT_CONTENT),
+            full_size=(width, height),
+        )
+        box = stages.select_content_filter.get_params(page).content_box
+        boxes.append((box.x, box.y, box.x + box.width, box.y + box.height))
+        angles.append(stages.deskew_filter.get_params(page).deskew_angle_deg)
+
+    assert angles[1] == angles[0]
+    assert boxes[1] == pytest.approx(boxes[0], abs=1)
 
 
 def test_a_page_under_twice_the_least_resolution_decodes_in_full(

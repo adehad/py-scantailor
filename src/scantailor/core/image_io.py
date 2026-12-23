@@ -804,19 +804,62 @@ def decodes_shrunk(image_id: ImageId) -> bool:
 def shrink_decoded(pixels: NDArray[np.uint8], factor: int) -> NDArray[np.uint8]:
     """Average decoded pixels down by a whole factor, as ``load_image`` does.
 
+    Every pixel of the result averages a whole ``factor`` by ``factor`` block.
+    A side that does not divide by the factor rounds up, as a JPEG decoder
+    rounds it, and its last block repeats the last row or column. Taking the
+    result to cover exactly the full-size image is then off by less than one
+    shrunk pixel, at the right and bottom edge of ``pixels``.
+
     Args:
         pixels (NDArray[np.uint8]): ``(H, W)`` or ``(H, W, 3)`` pixels; only read.
-        factor (int): Whole factor to shrink by.
+        factor (int): Whole factor to shrink by. One beyond the shorter side is
+            cut to that side, or a file with an absurd DPI would have its last
+            block padded to gigabytes.
 
     Returns:
         NDArray[np.uint8]: New pixels, or ``pixels`` itself for a factor of 1.
     """
+    height, width = pixels.shape[:2]
+    factor = min(factor, height, width)
     if factor <= 1:
         return pixels
-    height, width = pixels.shape[:2]
-    size = (max(1, round(width / factor)), max(1, round(height / factor)))
+    rows, columns = height // factor, width // factor
+    whole = pixels[: rows * factor, : columns * factor]
+    if whole.shape == pixels.shape:
+        return _average_blocks(pixels, factor)
+    shrunk = np.empty(
+        (-(-height // factor), -(-width // factor), *pixels.shape[2:]), dtype=np.uint8
+    )
+    shrunk[:rows, :columns] = _average_blocks(whole, factor)
+    if columns < shrunk.shape[1]:
+        right = _pad_to_blocks(pixels[:, columns * factor :], factor)
+        shrunk[:, columns:] = _average_blocks(right, factor)
+    if rows < shrunk.shape[0]:
+        bottom = _pad_to_blocks(pixels[rows * factor :], factor)
+        shrunk[rows:] = _average_blocks(bottom, factor)
+    return shrunk
+
+
+def _pad_to_blocks(strip: NDArray[np.uint8], factor: int) -> NDArray[np.uint8]:
+    """Repeat the last row and column until both sides divide by ``factor``."""
+    height, width = strip.shape[:2]
     return np.asarray(
-        cv2.resize(pixels, size, interpolation=cv2.INTER_AREA), dtype=np.uint8
+        cv2.copyMakeBorder(
+            strip, 0, -height % factor, 0, -width % factor, cv2.BORDER_REPLICATE
+        ),
+        dtype=np.uint8,
+    )
+
+
+def _average_blocks(pixels: NDArray[np.uint8], factor: int) -> NDArray[np.uint8]:
+    """Average each ``factor`` by ``factor`` block; both sides must divide by it."""
+    height, width = pixels.shape[:2]
+    size = (width // factor, height // factor)
+    # OpenCV sums whole blocks only when both sides divide evenly. Any other
+    # size weighs every pixel, at 15 times the instructions or more.
+    averaged = cv2.resize(pixels, size, interpolation=cv2.INTER_AREA)
+    return np.asarray(averaged, dtype=np.uint8).reshape(
+        size[1], size[0], *pixels.shape[2:]
     )
 
 
