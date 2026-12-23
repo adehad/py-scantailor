@@ -44,6 +44,7 @@ from scantailor.imageproc.binary_morphology import hit_miss_replace_all_directio
 from scantailor.imageproc.despeckle import despeckle as despeckle_image
 from scantailor.imageproc.filters import (
     bgr_to_gray,
+    replace_brightness,
     savgol_filter_2d,
     wiener_color_filter,
     wiener_filter,
@@ -856,7 +857,7 @@ def _segmentation_source(
     """
     if not render.color_segmentation:
         return None
-    page = _with_brightness(image, gray) if render.normalize_illumination else image
+    page = replace_brightness(image, gray) if render.normalize_illumination else image
     options = params.color_common
     return wiener_color_filter(page, options.wiener_window_size, options.wiener_coef)
 
@@ -939,7 +940,7 @@ def _generate_grayscale_output(
     result = image
     if render.normalize_illumination:
         brightness = _normalized_gray(bgr_to_gray(image), layout, dbg)
-        result = _with_brightness(image, brightness)
+        result = replace_brightness(image, brightness)
     if dbg is not None:
         dbg.add(result, "maybeNormalized")
     if color_options.wiener_coef > 0.0:
@@ -1010,7 +1011,7 @@ def _generate_mixed_output(
         dbg.add(
             image
             if normalized_gray is None
-            else _with_brightness(image, normalized_gray),
+            else replace_brightness(image, normalized_gray),
             "maybeNormalized",
         )
 
@@ -1051,7 +1052,7 @@ def _generate_mixed_output(
     normalize = (
         None
         if normalized_gray is None
-        else partial(_with_brightness, image, normalized_gray)
+        else partial(replace_brightness, image, normalized_gray)
     )
     layer = build_mixed_layer(image, normalize, render, color_options)
     ink: NDArray[np.bool_] | None = None
@@ -1267,67 +1268,6 @@ def _invert_in_place(image: NDArray[np.uint8]) -> None:
     """Invert the gray levels or colour channels of an image; alpha is kept."""
     levels = image if image.ndim == 2 else image[..., :3]
     np.subtract(np.uint8(255), levels, out=levels)
-
-
-# Luma weights (R, G, B) in 1/32 units.
-_WEIGHT_R = 11
-_WEIGHT_G = 16
-_WEIGHT_B = 5
-
-
-def _with_brightness(
-    image: NDArray[np.uint8],
-    brightness: NDArray[np.uint8],
-) -> NDArray[np.uint8]:
-    """Give an image a new brightness while keeping its colour differences.
-
-    Args:
-        image (numpy.ndarray of numpy.uint8): 2-D gray or BGR(A) image. Not modified.
-        brightness (numpy.ndarray of numpy.uint8): Target luma, same height and width.
-
-    Returns:
-        numpy.ndarray of numpy.uint8: A new array; for gray input the brightness itself.
-    """
-    if image.ndim == 2:
-        return brightness.copy()
-    return _replace_brightness(image, brightness)
-
-
-def _replace_brightness(
-    image: NDArray[np.uint8],
-    brightness: NDArray[np.uint8],
-) -> NDArray[np.uint8]:
-    """Give a colour image a new luma while keeping its colour differences.
-
-    Each channel ``c`` becomes ``clip(c + b - round(S / 32), 0, 255)``, with
-    ``S = 5 B + 16 G + 11 R`` and halves rounded down, which is
-    ``c + b - ((S + 15) >> 5)``. The arithmetic stays in int16: S is at most
-    8160 and the unclipped value lies between -255 and 510.
-
-    Args:
-        image (numpy.ndarray of numpy.uint8): BGR(A) image. Not modified.
-        brightness (numpy.ndarray of numpy.uint8): Target luma, same height and width.
-
-    Returns:
-        numpy.ndarray of numpy.uint8:
-            New image; an alpha channel is carried over unchanged.
-    """
-    result = image.copy()
-    shift = image[..., 0].astype(np.int16)
-    shift *= _WEIGHT_B
-    term = np.empty_like(shift)
-    np.multiply(image[..., 1], _WEIGHT_G, out=term, dtype=np.int16)
-    shift += term
-    np.multiply(image[..., 2], _WEIGHT_R, out=term, dtype=np.int16)
-    shift += term
-    shift += 15
-    shift >>= 5
-    np.subtract(brightness, shift, out=shift, dtype=np.int16)
-    for channel in range(3):
-        np.add(image[..., channel], shift, out=term, dtype=np.int16)
-        np.clip(term, 0, 255, out=term)
-        result[..., channel] = term
-    return result
 
 
 def _margin_color(

@@ -37,6 +37,8 @@ _WIENER_BYTES_PER_PIXEL = 72
 _SAVGOL_BYTES_PER_PIXEL = 7
 # Float32 temporaries per pixel of rescaling three colour channels.
 _RESCALE_BYTES_PER_PIXEL = 56
+# The int16 shift and one channel's sum, per pixel of a strip.
+_BRIGHTNESS_BYTES_PER_PIXEL = 4
 # Bands that fit a core's cache.
 _SAVGOL_BAND_BYTES = 1 << 20
 # Windows gathered at once, each as float64.
@@ -300,6 +302,60 @@ def wiener_color_filter(
 
     map_row_strips(image.shape, _RESCALE_BYTES_PER_PIXEL, rescale)
     return result
+
+
+def replace_brightness(
+    image: NDArray[np.uint8],
+    brightness: NDArray[np.uint8],
+) -> NDArray[np.uint8]:
+    """Give an image a new luma while keeping its colour differences.
+
+    Each channel ``c`` becomes ``clip(c + b - round(S / 32), 0, 255)``, with
+    ``S = 5 B + 16 G + 11 R`` and halves rounded down, which is
+    ``c + b - ((S + 15) >> 5)``. The arithmetic stays in int16: S is at most
+    8160 and the unclipped value lies between -255 and 510.
+
+    Args:
+        image (NDArray[np.uint8]): 2-D gray or BGR(A) image. Not modified.
+        brightness (NDArray[np.uint8]): Target luma, same height and width.
+
+    Returns:
+        NDArray[np.uint8]: New image; for gray input a copy of the brightness.
+            An alpha channel is carried over unchanged.
+    """
+    if image.ndim == 2:
+        return brightness.copy()
+    result = image.copy()
+
+    def replace(strip: RowBand) -> None:
+        _write_at_brightness(
+            image[strip.rows], brightness[strip.rows], result[strip.rows]
+        )
+
+    map_row_strips(image.shape, _BRIGHTNESS_BYTES_PER_PIXEL, replace)
+    return result
+
+
+def _write_at_brightness(
+    pixels: NDArray[np.uint8],
+    brightness: NDArray[np.uint8],
+    out: NDArray[np.uint8],
+) -> None:
+    """Write the colour channels of BGR(A) rows at a new luma into ``out``."""
+    shift = pixels[..., 0].astype(np.int16)
+    shift *= _LUMA_B
+    term = np.empty_like(shift)
+    np.multiply(pixels[..., 1], _LUMA_G, out=term, dtype=np.int16)
+    shift += term
+    np.multiply(pixels[..., 2], _LUMA_R, out=term, dtype=np.int16)
+    shift += term
+    shift += 15
+    shift >>= 5
+    np.subtract(brightness, shift, out=shift, dtype=np.int16)
+    for channel in range(3):
+        np.add(pixels[..., channel], shift, out=term, dtype=np.int16)
+        np.clip(term, 0, 255, out=term)
+        out[..., channel] = term
 
 
 def _apply_scale(
