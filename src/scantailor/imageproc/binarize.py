@@ -24,6 +24,7 @@ from numpy.typing import NDArray
 from .background_color import otsu_threshold
 from .filters import gray_histogram
 from .row_bands import RowBand, map_row_strips, row_bands
+from .window_sums import WindowSize, covering_window, window_extent, window_sum
 
 _GRAY_LEVELS = 256
 # Divisor of the local deviation in Sauvola's formula.
@@ -47,9 +48,6 @@ _STATISTICS_HALOS_PER_BAND = 16
 # With fewer bands, a band's sums and the page's rounded statistics together
 # take more than the sums of the whole page.
 _FEWEST_STATISTICS_BANDS = 3
-
-# Side of a square window, or (width, height) of a rectangular one.
-WindowSize = int | tuple[int, int]
 
 
 def peak_threshold(image: NDArray[np.uint8]) -> int:
@@ -723,10 +721,9 @@ def _window_statistics_of_rows(
         tuple[NDArray[np.float64], NDArray[np.float64]]: The mean and the
             deviation of the band's rows.
     """
-    gray = image[band.padded].astype(np.float32)
-    mean = _window_sum(gray, window_size)[band.inside]
-    deviation = _window_sum(gray, window_size, squared=True)[band.inside]
-    del gray
+    gray = image[band.padded]
+    mean = window_sum(gray, window_size)[band.inside]
+    deviation = window_sum(gray, window_size, squared=True)[band.inside]
     row_extent, column_extent = _window_extents(image.shape, window_size)
     row_extent = row_extent[band.rows]
 
@@ -766,7 +763,7 @@ def _window_statistics_in_single_precision(
     # threads, and bands side by side would each hold their sums.
     bands = row_bands(
         image.shape[0],
-        _window_shape(window_size)[1] // 2,
+        covering_window(image.shape, window_size)[1] // 2,
         image.shape[1] * _STATISTICS_BYTES_PER_PIXEL,
         band_bytes=_STATISTICS_BAND_BYTES,
         min_halos=_STATISTICS_HALOS_PER_BAND,
@@ -794,7 +791,7 @@ def _window_mean(
     image: NDArray[np.uint8], window_size: WindowSize
 ) -> NDArray[np.float64]:
     """Mean over a window clipped at the image border; a new array."""
-    mean = _window_sum(image.astype(np.float32), window_size)
+    mean = window_sum(image, window_size)
     row_extent, column_extent = _window_extents(image.shape, window_size)
 
     def from_sums(strip: RowBand) -> None:
@@ -820,49 +817,8 @@ def _window_extents(
         tuple[NDArray[np.float64], NDArray[np.float64]]: Per row and per
             column; their outer product is the window's pixel count.
     """
-    window_width, window_height = _window_shape(window_size)
+    window_width, window_height = covering_window(shape, window_size)
     return (
-        _window_extent(shape[0], window_height),
-        _window_extent(shape[1], window_width),
+        window_extent(shape[0], window_height),
+        window_extent(shape[1], window_width),
     )
-
-
-def _window_extent(length: int, window_size: int) -> NDArray[np.float64]:
-    """Number of the ``length`` positions that the window around each one covers."""
-    before = window_size >> 1
-    after = window_size - before
-    centre = np.arange(length)
-    return (np.minimum(length, centre + after) - np.maximum(0, centre - before)).astype(
-        np.float64
-    )
-
-
-def _window_shape(window_size: WindowSize) -> tuple[int, int]:
-    """Return ``(width, height)`` of a square or rectangular window."""
-    if isinstance(window_size, int):
-        return window_size, window_size
-    return window_size
-
-
-def _window_sum(
-    values: NDArray[np.float32], window_size: WindowSize, *, squared: bool = False
-) -> NDArray[np.float64]:
-    """Sum of the values, or of their squares, over a window around each pixel.
-
-    Pixels outside the image count as zero. An even window reaches one pixel
-    further before the centre than after, as OpenCV's default anchor sits at
-    ``size // 2``.
-
-    The values are float32 because OpenCV sums those in float64, where sums of
-    whole numbers are exact in any order. It sums a whole-number image in 32
-    bits, which the squares of a window overflow from 182 pixels square.
-    """
-    box_filter = cv2.sqrBoxFilter if squared else cv2.boxFilter
-    summed = box_filter(
-        values,
-        cv2.CV_64F,
-        _window_shape(window_size),
-        normalize=False,
-        borderType=cv2.BORDER_CONSTANT,
-    )
-    return np.asarray(summed, dtype=np.float64)

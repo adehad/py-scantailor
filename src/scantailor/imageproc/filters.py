@@ -9,6 +9,13 @@ import numpy as np
 from numpy.typing import NDArray
 
 from scantailor.imageproc.row_bands import RowBand, map_row_bands, map_row_strips
+from scantailor.imageproc.window_sums import (
+    WindowSize,
+    covering_window,
+    window_extent,
+    window_shape,
+    window_sum,
+)
 
 _VARIANCE_EPSILON = 1e-6
 # Added before truncating to 8 bits so that a value that is an integer up to
@@ -173,32 +180,9 @@ def qgray(image: NDArray[np.uint8]) -> NDArray[np.uint8]:
     return np.asarray(gray, dtype=np.uint8)
 
 
-def _window_shape(window_size: int | tuple[int, int]) -> tuple[int, int]:
-    """Return (width, height) for a square side or a (width, height) pair."""
-    width, height = (
-        (window_size, window_size) if isinstance(window_size, int) else window_size
-    )
-    if width < 1 or height < 1:
-        msg = f"window size must be positive, got {width}x{height}"
-        raise ValueError(msg)
-    return width, height
-
-
-def _samples_in_window(length: int, size: int) -> NDArray[np.float64]:
-    """Count of positions inside ``[0, length)`` covered by each window.
-
-    The window around position ``i`` spans ``i - size // 2`` up to, excluding,
-    ``i + size - size // 2``.
-    """
-    index = np.arange(length)
-    low = np.clip(index - size // 2, 0, length)
-    high = np.clip(index + size - size // 2, 0, length)
-    return (high - low).astype(np.float64)
-
-
 def wiener_filter(
     image: NDArray[np.uint8],
-    window_size: int | tuple[int, int] = 5,
+    window_size: WindowSize = 5,
     noise_sigma: float = 0.0,
 ) -> NDArray[np.uint8]:
     """Adaptive Wiener filter over a window that is clipped at the image border.
@@ -218,24 +202,25 @@ def wiener_filter(
     Raises:
         ValueError: If the window is empty or ``noise_sigma`` is negative.
     """
-    width, height = _window_shape(window_size)
+    window_shape(window_size)
     if noise_sigma < 0:
         msg = "noise_sigma must not be negative"
         raise ValueError(msg)
     if image.size == 0:
         return image.copy()
 
+    window = covering_window(image.shape, window_size)
     noise_variance = noise_sigma * noise_sigma
     result = np.empty_like(image)
 
     def band(rows: RowBand) -> None:
         result[rows.rows] = _wiener_rows(
-            image[rows.padded], rows, image.shape, (width, height), noise_variance
+            image[rows.padded], rows, image.shape, window, noise_variance
         )
 
     map_row_bands(
         image.shape[0],
-        height,
+        window[1] // 2,
         image.shape[1] * _WIENER_BYTES_PER_PIXEL,
         band,
         band_bytes=_WIENER_BAND_BYTES,
@@ -252,8 +237,8 @@ def _wiener_rows(
 ) -> NDArray[np.uint8]:
     """Wiener filter the rows of one band of a gray image.
 
-    Box sums of whole numbers are exact, so a band that reads a window's height
-    of rows beyond its own gives the whole image's values.
+    Box sums of whole numbers are exact, so a band that reads half a window
+    beyond each side gives the whole image's values.
 
     Args:
         padded_gray (NDArray[np.uint8]): The band's rows with their halo,
@@ -267,20 +252,13 @@ def _wiener_rows(
         NDArray[np.uint8]: The filtered rows ``rows.rows``.
     """
     width, height = window
-    box = {
-        "ksize": (width, height),
-        "anchor": (width // 2, height // 2),
-        "normalize": False,
-        "borderType": cv2.BORDER_CONSTANT,
-    }
-    area = _samples_in_window(shape[0], height)[rows.rows, None] * _samples_in_window(
+    area = window_extent(shape[0], height)[rows.rows, None] * window_extent(
         shape[1], width
     )
-    padded = padded_gray.astype(np.float64)
-    pixels = padded[rows.inside]
-    mean = cv2.boxFilter(padded, cv2.CV_64F, **box)[rows.inside]
+    pixels = padded_gray[rows.inside].astype(np.float64)
+    mean = window_sum(padded_gray, window)[rows.inside]
     mean /= area
-    variance = cv2.boxFilter(padded * padded, cv2.CV_64F, **box)[rows.inside]
+    variance = window_sum(padded_gray, window, squared=True)[rows.inside]
     variance /= area
     variance -= mean * mean
     flat = variance <= _VARIANCE_EPSILON
@@ -299,7 +277,7 @@ def _wiener_rows(
 
 def wiener_color_filter(
     image: NDArray[np.uint8],
-    window_size: int | tuple[int, int] = 5,
+    window_size: WindowSize = 5,
     coef: float = 0.0,
     brightness: NDArray[np.uint8] | None = None,
 ) -> NDArray[np.uint8]:
@@ -321,7 +299,7 @@ def wiener_color_filter(
     Returns:
         NDArray[np.uint8]: New image of the same shape.
     """
-    width, height = _window_shape(window_size)
+    window_shape(window_size)
     if image.size == 0:
         return image.copy()
     if coef <= 0.0:
@@ -329,6 +307,7 @@ def wiener_color_filter(
             return image.copy()
         return replace_brightness(image, brightness)
 
+    window = covering_window(image.shape, window_size)
     noise_sigma = 255.0 * coef
     noise_variance = noise_sigma * noise_sigma
     result = image.copy()
@@ -338,9 +317,9 @@ def wiener_color_filter(
         if brightness is not None:
             pixels = _rows_at_brightness(pixels, brightness[rows.padded])
         gray = bgr_to_gray(pixels)
-        after = _wiener_rows(
-            gray, rows, image.shape, (width, height), noise_variance
-        ).astype(np.float32)
+        after = _wiener_rows(gray, rows, image.shape, window, noise_variance).astype(
+            np.float32
+        )
         before = gray[rows.inside].astype(np.float32)
         scale = (after + 1.0) / (before + 1.0)
         delta = after - before * scale
@@ -354,7 +333,7 @@ def wiener_color_filter(
 
     map_row_bands(
         image.shape[0],
-        height,
+        window[1] // 2,
         image.shape[1] * _WIENER_BYTES_PER_PIXEL,
         band,
         band_bytes=_WIENER_BAND_BYTES,
@@ -535,7 +514,7 @@ def _savgol_axis(
 
 def savgol_filter_2d(
     image: NDArray[np.uint8],
-    window_size: int | tuple[int, int] = 5,
+    window_size: WindowSize = 5,
     hor_degree: int = 2,
     vert_degree: int = 2,
 ) -> NDArray[np.uint8]:
@@ -558,7 +537,7 @@ def savgol_filter_2d(
     Raises:
         ValueError: If a degree is negative or not below its window side.
     """
-    width, height = _window_shape(window_size)
+    width, height = window_shape(window_size)
     if hor_degree < 0 or vert_degree < 0:
         msg = "polynomial degree must not be negative"
         raise ValueError(msg)
