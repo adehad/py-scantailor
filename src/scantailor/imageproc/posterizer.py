@@ -1,11 +1,23 @@
 """Colour reduction: split RGB space into a grid and keep one colour per cell."""
 
+import cv2
 import numpy as np
 from numpy.typing import NDArray
 
+from .row_bands import RowBand, map_row_strips
+
 _MIN_LEVEL = 2
 _MAX_LEVEL = 255
-# Pixels packed at a time when a page is split into a palette: 4 MB of uint32.
+_BLACK = 0x000000
+_WHITE = 0xFFFFFF
+# Bits that red, green and blue are shifted by in a packed colour or cell.
+_RGB_SHIFTS = (16, 8, 0)
+# Temporaries per pixel of a strip that is repainted: its cells, their places
+# among the occupied cells and the packed colours looked up.
+_REPAINT_BYTES_PER_PIXEL = 16
+# Pixels packed at a time: 4 MB of uint32. When colours are counted, smaller
+# chunks spend more on merging their colours into those already found, and
+# larger ones hold more colours of a photograph at once, at some 40 bytes each.
 _CHUNK_PIXELS = 1 << 20
 # Share of the pixels each end of the range may drop as sensor noise. Counted
 # cumulatively, not per level: scanned ink is spread thinly over dozens of levels
@@ -62,112 +74,205 @@ def posterize(
     if level == _MAX_LEVEL and not normalize and not force_black_and_white:
         return image.copy()
 
-    rgb = _as_rgb(image)
-    packed = (
-        (rgb[..., 0].astype(np.uint32) << 16)
-        | (rgb[..., 1].astype(np.uint32) << 8)
-        | rgb[..., 2].astype(np.uint32)
-    )
-    colors, inverse, counts = np.unique(
-        packed.ravel(), return_inverse=True, return_counts=True
-    )
-    palette = np.stack(
-        [(colors >> 16) & 0xFF, (colors >> 8) & 0xFF, colors & 0xFF], axis=1
-    ).astype(np.int64)
+    if image.size == 0:
+        return image.copy()
 
-    normalized = _normalize_palette(
-        palette,
+    colours, counts = _count_colours(image)
+    stretch = _stretch_table(
+        colours,
         counts,
-        packed.size,
+        image.shape[0] * image.shape[1],
         normalize_black_level,
         normalize_white_level,
     )
-    cells = (normalized / (255.0 / level)).astype(np.int64)
-    cell_id = (cells[:, 0] << 16) | (cells[:, 1] << 8) | cells[:, 2]
+    cell_of_level = (stretch / (255.0 / level)).astype(np.int32)
+    cell_tables = tuple(cell_of_level << shift for shift in _RGB_SHIFTS)
+    cells = cell_tables[0][colours >> 16]
+    cells |= cell_tables[1][(colours >> 8) & 0xFF]
+    cells |= cell_tables[2][colours & 0xFF]
 
     # Within each cell the most frequent colour wins; ties go to the lowest colour.
-    _, cell = np.unique(cell_id, return_inverse=True)
-    order = np.lexsort((np.arange(len(counts)), -counts, cell))
-    sorted_cell = cell[order]
+    order = np.lexsort((-counts, cells))
+    sorted_cells = cells[order]
     first_in_cell = np.ones(len(order), dtype=bool)
-    first_in_cell[1:] = sorted_cell[1:] != sorted_cell[:-1]
-    winner = order[first_in_cell][cell]
+    first_in_cell[1:] = sorted_cells[1:] != sorted_cells[:-1]
+    occupied = sorted_cells[first_in_cell]
+    winners = np.stack(_rgb_of(colours[order[first_in_cell]]), axis=1).astype(np.uint8)
+    del order, sorted_cells, first_in_cell, cells, colours, counts
 
-    new_palette = normalized[winner] if normalize else palette[winner]
+    stretched = stretch[winners]
+    new_palette = stretched if normalize else winners
     if force_black_and_white:
-        gray_winner = _is_gray(normalized)[winner]
-        lightness = _gray_lightness(normalized[winner])
-        to_black = gray_winner & (lightness <= _BLACK_LIGHTNESS)
-        to_white = gray_winner & (lightness >= _WHITE_LIGHTNESS) & ~to_black
+        is_gray = _is_gray(stretched)
+        lightness = _gray_lightness(stretched)
+        to_black = is_gray & (lightness <= _BLACK_LIGHTNESS)
+        to_white = is_gray & (lightness >= _WHITE_LIGHTNESS) & ~to_black
         new_palette = new_palette.copy()
         new_palette[to_black] = 0
         new_palette[to_white] = 255
-
-    result_rgb = new_palette.astype(np.uint8)[inverse.reshape(packed.shape)]
-    return _from_rgb(image, result_rgb)
+    return _repainted(image, cell_tables, occupied, new_palette)
 
 
-def _as_rgb(image: NDArray[np.uint8]) -> NDArray[np.uint8]:
-    """Return an (H, W, 3) RGB view or copy of a gray or BGR(A) image."""
+def _count_colours(
+    image: NDArray[np.uint8],
+) -> tuple[NDArray[np.uint32], NDArray[np.int64]]:
+    """Find the distinct colours of an image and how many pixels have each.
+
+    Args:
+        image (NDArray[np.uint8]): 2-D gray or (H, W, 3|4) BGR(A) image.
+
+    Returns:
+        tuple[NDArray[np.uint32], NDArray[np.int64]]: The colours packed as
+            0xRRGGBB in ascending order, and the pixel count of each.
+    """
+    colours = np.empty(0, dtype=np.uint32)
+    counts = np.empty(0, dtype=np.int64)
+    rows_per_chunk = max(1, _CHUNK_PIXELS // image.shape[1])
+    for top in range(0, image.shape[0], rows_per_chunk):
+        found, found_counts = _sorted_colour_counts(image[top : top + rows_per_chunk])
+        place = np.searchsorted(colours, found)
+        known = np.zeros(len(found), dtype=bool)
+        inside = place < len(colours)
+        known[inside] = colours[place[inside]] == found[inside]
+        counts[place[known]] += found_counts[known]
+        new_place = place[~known]
+        new_colours = found[~known]
+        new_counts = found_counts[~known]
+        del found, found_counts, place, inside
+        colours = np.insert(colours, new_place, new_colours)
+        counts = np.insert(counts, new_place, new_counts)
+    return colours, counts
+
+
+def _sorted_colour_counts(
+    image: NDArray[np.uint8],
+) -> tuple[NDArray[np.uint32], NDArray[np.int64]]:
+    """Distinct packed colours of a few rows, ascending, and their pixel counts."""
+    red, green, blue = _channels(image)
+    packed = red.astype(np.uint32).ravel()
+    packed <<= 8
+    packed |= green.ravel()
+    packed <<= 8
+    packed |= blue.ravel()
+    # np.unique would sort a second copy of the packed pixels.
+    packed.sort()
+    is_first = np.empty(len(packed), dtype=bool)
+    is_first[0] = True
+    np.not_equal(packed[1:], packed[:-1], out=is_first[1:])
+    first = np.flatnonzero(is_first)
+    colours = packed[first]
+    pixel_count = len(packed)
+    del packed, is_first
+    counts = np.empty(len(first), dtype=np.int64)
+    np.subtract(first[1:], first[:-1], out=counts[:-1])
+    counts[-1] = pixel_count - first[-1]
+    return colours, counts
+
+
+def _channels(
+    image: NDArray[np.uint8],
+) -> tuple[NDArray[np.uint8], NDArray[np.uint8], NDArray[np.uint8]]:
+    """Red, green and blue of a gray or BGR(A) image, as views."""
     if image.ndim == 2:
-        return np.repeat(image[..., None], 3, axis=2)
-    return image[..., 2::-1]
+        return image, image, image
+    return image[..., 2], image[..., 1], image[..., 0]
 
 
-def _from_rgb(image: NDArray[np.uint8], rgb: NDArray[np.uint8]) -> NDArray[np.uint8]:
-    """Write RGB values back into the layout of ``image``."""
-    if image.ndim == 2:
-        return np.ascontiguousarray(rgb[..., 0])
+def _rgb_of(
+    colours: NDArray[np.integer],
+) -> tuple[NDArray[np.integer], NDArray[np.integer], NDArray[np.integer]]:
+    """Red, green and blue of colours packed as 0xRRGGBB."""
+    return (colours >> 16) & 0xFF, (colours >> 8) & 0xFF, colours & 0xFF
+
+
+def _repainted(
+    image: NDArray[np.uint8],
+    cell_tables: tuple[NDArray[np.int32], ...],
+    occupied: NDArray[np.int32],
+    palette: NDArray[np.uint8],
+) -> NDArray[np.uint8]:
+    """Give every pixel the colour of its grid cell.
+
+    Args:
+        image (NDArray[np.uint8]): 2-D gray or (H, W, 3|4) BGR(A) image.
+        cell_tables (tuple[NDArray[np.int32], ...]): Per channel, red first,
+            the shifted cell number of each of the 256 levels.
+        occupied (NDArray[np.int32]): The cells the image uses, ascending.
+        palette (NDArray[np.uint8]): (n, 3) RGB colour of each occupied cell.
+
+    Returns:
+        NDArray[np.uint8]: New image of the same shape; an alpha channel is
+            copied from ``image``.
+    """
     result = image.copy()
-    result[..., :3] = rgb[..., ::-1]
+    # Four bytes a colour, blue first, so that one flat lookup paints a pixel.
+    bgrx = np.zeros((len(palette), 4), dtype=np.uint8)
+    bgrx[:, :3] = palette[:, ::-1]
+    packed_palette = bgrx.view(np.uint32).ravel()
+    # Blue alone for a gray image; an alpha channel is left as copied.
+    painted_channels = [0, 0] if image.ndim == 2 else [0, 0, 1, 1, 2, 2]
+
+    def repaint(strip: RowBand) -> None:
+        red, green, blue = _channels(image[strip.rows])
+        cells = np.asarray(cv2.LUT(red, cell_tables[0]))
+        np.bitwise_or(cells, cv2.LUT(green, cell_tables[1]), out=cells)
+        np.bitwise_or(cells, cv2.LUT(blue, cell_tables[2]), out=cells)
+        painted = packed_palette[np.searchsorted(occupied, cells)]
+        bgrx_pixels = painted.view(np.uint8).reshape(*cells.shape, 4)
+        cv2.mixChannels([bgrx_pixels], [result[strip.rows]], painted_channels)
+
+    map_row_strips(image.shape, _REPAINT_BYTES_PER_PIXEL, repaint)
     return result
 
 
-def _normalize_palette(
-    palette: NDArray[np.int64],
+def _stretch_table(
+    colours: NDArray[np.uint32],
     counts: NDArray[np.int64],
     pixel_count: int,
     black_level: int,
     white_level: int,
-) -> NDArray[np.int64]:
+) -> NDArray[np.uint8]:
     """Stretch the channel range left after dropping a noise share at each end.
 
-    Pure black and pure white are excluded from the stretch and kept as they are,
-    but they count towards the range at the levels given for them.
+    Pure black and pure white pixels count towards the range at the levels given
+    for them. The stretch maps level 0 to 0 and 255 to 255, so those two colours
+    stay as they are.
 
     Args:
-        palette (NDArray[np.int64]): (n, 3) distinct RGB colours, 0 to 255.
-        counts (NDArray[np.int64]): (n,) pixels of each colour.
+        colours (NDArray[np.uint32]): Distinct colours packed as 0xRRGGBB,
+            ascending.
+        counts (NDArray[np.int64]): Pixels of each colour.
         pixel_count (int): Pixels in the image.
         black_level (int): Level at which pure black pixels count.
         white_level (int): Level at which pure white pixels count.
 
     Returns:
-        NDArray[np.int64]: (n, 3) stretched colours, 0 to 255, in palette order.
+        NDArray[np.uint8]: (256,) stretched level of every channel level.
     """
-    is_black = ~palette.any(axis=1)
-    is_white = (palette == 255).all(axis=1)
-    special = is_black | is_white
-
-    histogram = np.zeros((3, 256), dtype=np.float64)
-    for channel in range(3):
-        histogram[channel] = np.bincount(
-            palette[~special, channel], weights=counts[~special], minlength=256
-        )
-    histogram[:, black_level] += counts[is_black].sum()
-    histogram[:, white_level] += counts[is_white].sum()
+    black = int(counts[0]) if colours[0] == _BLACK else 0
+    white = int(counts[-1]) if colours[-1] == _WHITE else 0
+    weights = counts.astype(np.float64)
+    histogram = np.stack(
+        [
+            np.bincount((colours >> shift) & 0xFF, weights=weights, minlength=256)
+            for shift in _RGB_SHIFTS
+        ]
+    )
+    histogram[:, 0] -= black
+    histogram[:, 255] -= white
+    histogram[:, black_level] += black
+    histogram[:, white_level] += white
     share = histogram / pixel_count
     at_or_below = np.cumsum(share, axis=1)
     at_or_above = np.cumsum(share[:, ::-1], axis=1)[:, ::-1]
     low = int(np.flatnonzero((at_or_below >= _NOISE_SHARE).any(axis=0))[0])
     high = int(np.flatnonzero((at_or_above >= _NOISE_SHARE).any(axis=0))[-1])
 
+    levels = np.arange(256, dtype=np.int64)
     if high <= low:
-        return palette.copy()
-    stretched = np.floor((palette - low) / (high - low) * 255 + 0.5).astype(np.int64)
-    stretched = np.clip(stretched, 0, 255)
-    stretched[special] = palette[special]
-    return stretched
+        return levels.astype(np.uint8)
+    stretched = np.floor((levels - low) / (high - low) * 255 + 0.5)
+    return np.clip(stretched, 0, 255).astype(np.uint8)  # npd: ok 256 levels
 
 
 def to_indexed(
@@ -217,7 +322,7 @@ def to_indexed(
             found = np.searchsorted(colours, packed)
         indices[start : start + _CHUNK_PIXELS] = found
     indices = indices.reshape(image.shape[:2])
-    rgb = np.stack([colours >> 16, (colours >> 8) & 0xFF, colours & 0xFF], axis=1)
+    rgb = np.stack(_rgb_of(colours), axis=1)
     return rgb.astype(np.uint8), indices
 
 
@@ -238,7 +343,7 @@ def _packed_rgb(bgr: NDArray[np.uint8]) -> NDArray[np.integer]:
     )
 
 
-def _hsv_saturation_value(rgb: NDArray[np.int64]) -> tuple[NDArray, NDArray]:
+def _hsv_saturation_value(rgb: NDArray[np.uint8]) -> tuple[NDArray, NDArray]:
     """HSV saturation and value, both from 0 to 1."""
     peak = rgb.max(axis=1).astype(np.float64)
     low = rgb.min(axis=1).astype(np.float64)
@@ -246,7 +351,7 @@ def _hsv_saturation_value(rgb: NDArray[np.int64]) -> tuple[NDArray, NDArray]:
     return saturation, peak / 255.0
 
 
-def _is_gray(rgb: NDArray[np.int64]) -> NDArray[np.bool_]:
+def _is_gray(rgb: NDArray[np.uint8]) -> NDArray[np.bool_]:
     """True for colours with too little saturation or brightness to read as a hue."""
     saturation, value = _hsv_saturation_value(rgb)
     strength = np.maximum(
@@ -255,7 +360,7 @@ def _is_gray(rgb: NDArray[np.int64]) -> NDArray[np.bool_]:
     return saturation * value < _GRAY_LIMIT * (strength + 1)
 
 
-def _gray_lightness(rgb: NDArray[np.int64]) -> NDArray[np.float64]:
+def _gray_lightness(rgb: NDArray[np.uint8]) -> NDArray[np.float64]:
     """HSL lightness of the gray level of each colour (11/16/5 luma), 0 to 1."""
-    luma = (11 * rgb[:, 0] + 16 * rgb[:, 1] + 5 * rgb[:, 2]) // 32
+    luma = (rgb @ np.array((11, 16, 5), dtype=np.int32)) // 32
     return luma / 255.0
