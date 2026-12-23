@@ -8,13 +8,20 @@ would add 4 to 8 bytes a pixel and break the budget.
 
 import tracemalloc
 from collections.abc import Callable
+from functools import partial
 
 import cv2
 import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from scantailor.core.zones import FillZoneProperties, Zone, ZoneSpline
+from scantailor.dewarping.page_dewarper import dewarper_from_polylines
 from scantailor.filters.output.color_mode import ColorMode
+from scantailor.filters.output.dewarping_options import (
+    DewarpingMode,
+    DewarpingOptions,
+)
 from scantailor.filters.output.generator import generate_output
 from scantailor.filters.output.mixed import compose_mixed, compose_mixed_colored
 from scantailor.filters.output.params import Params
@@ -132,6 +139,21 @@ def _mixed_output() -> Callable[[], object]:
     return lambda: generate_output(page, params)
 
 
+def _ten_fill_zones(*, dewarped: bool) -> Callable[[], object]:
+    page = _text_page(_HEIGHT, _WIDTH)
+    corners = np.array(
+        [(9, 9), (_WIDTH - 9, 9), (_WIDTH - 9, _HEIGHT - 9), (9, _HEIGHT - 9)]
+    )
+    zone = Zone(spline=ZoneSpline(corners), properties=FillZoneProperties())
+    params = Params(color_mode=ColorMode.BLACK_AND_WHITE)
+    dewarper = None
+    if dewarped:
+        params = params.with_dewarping(DewarpingOptions(mode=DewarpingMode.MANUAL))
+        dewarper = dewarper_from_polylines(corners[:2], corners[:1:-1], 2.0)
+        assert dewarper is not None
+    return lambda: generate_output(page, params, dewarper, fill_zones=[zone] * 10)
+
+
 def _detect_pictures() -> Callable[[], object]:
     gray = _gray_page()
     return lambda: detect_pictures(gray)
@@ -167,6 +189,8 @@ def _wiener() -> Callable[[], object]:
 # detect_pictures the gray maps that one step and its reconstruction hold at
 # once. generate_output inverts a white-on-black colour page into the copy
 # it returns, beside the three masks its margin colour is read through.
+# fill_zones takes what despeckling does, and dewarped_fill_zones the warp's
+# maps with the gray pages and one zone's masks.
 # mixed_output holds the binary page and the text region beside despeckling's six.
 # posterize returns BGR, and a fourth byte covers the table of a
 # photograph's colours, which grows with their number.
@@ -179,6 +203,8 @@ KERNELS: dict[str, tuple[int, Callable[[], Callable[[], object]]]] = {
     "compose_mixed": (9, _compose_mixed),
     "compose_mixed_colored": (8, _compose_mixed_colored),
     "detect_pictures": (9, _detect_pictures),
+    "dewarped_fill_zones": (15, partial(_ten_fill_zones, dewarped=True)),
+    "fill_zones": (6, partial(_ten_fill_zones, dewarped=False)),
     "generate_output": (5, _white_on_black_colour_output),
     "mixed_output": (8, _mixed_output),
     "posterize": (4, _posterize),

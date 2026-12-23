@@ -8,6 +8,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from scantailor.imageproc.filters import shift_levels
+from scantailor.imageproc.packed_mask import PackedMask
 
 _MIN_POLYGON_VERTICES = 3
 _WHITE = 255
@@ -48,14 +49,15 @@ class PolygonArea:
 
     Attributes:
         shape: (height, width) of the image the polygons lie on.
-        polygons: The polygons, each as (x, y) vertices in pixel coordinates.
+        polygons: The polygons as (x, y) vertices in pixel coordinates, each as
+            pairs or an (N, 2) array.
     """
 
     shape: tuple[int, int]
-    polygons: tuple[Polygon, ...]
+    polygons: tuple[Polygon | NDArray[np.float64], ...]
 
 
-type Area = PolygonArea | NDArray[np.bool_]
+type Area = PolygonArea | PackedMask
 """Part of an image: polygons to draw, or a mask that is already drawn."""
 
 
@@ -63,14 +65,13 @@ def draw_area(area: Area) -> NDArray[np.bool_]:
     """Return the mask of an area, True inside.
 
     Args:
-        area (PolygonArea | NDArray[np.bool_]): The area.
+        area (PolygonArea | PackedMask): The area.
 
     Returns:
-        NDArray[np.bool_]: A new mask for polygons, and the mask itself when
-            the area is one already. Only read it.
+        NDArray[np.bool_]: A new mask.
     """
-    if not isinstance(area, PolygonArea):
-        return area
+    if isinstance(area, PackedMask):
+        return area.unpacked()
     mask = np.ones(area.shape, dtype=np.bool_)
     for polygon in area.polygons:
         mask &= polygon_mask(area.shape, polygon)
@@ -81,13 +82,11 @@ def draw_outside(area: Area) -> NDArray[np.bool_]:
     """Return the mask of everything but an area, True outside.
 
     Args:
-        area (PolygonArea | NDArray[np.bool_]): The area.
+        area (PolygonArea | PackedMask): The area.
 
     Returns:
         NDArray[np.bool_]: A new mask.
     """
-    if not isinstance(area, PolygonArea):
-        return ~area
     mask = draw_area(area)
     return np.logical_not(mask, out=mask)
 
