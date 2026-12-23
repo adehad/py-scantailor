@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 import pytest
 
+from scantailor.imageproc import despeckle as despeckle_module
 from scantailor.imageproc.despeckle import (
     _VERTICAL_SCALE,
     _border_pairs,
@@ -278,29 +279,38 @@ class TestWorkPerSpeck:
         assert many_calls <= few_calls * 1.05
 
 
-def test_a_page_dense_with_dots_despeckles_within_46_bytes_a_pixel(one_opencv_thread):
-    """On a halftone the lookups by label set the peak."""
+@pytest.mark.parametrize(
+    ("pitch", "dot", "dpi", "bytes_per_pixel"),
+    [(6, 4, 300, 27), (3, 1, 150, 35.5)],
+    ids=["a halftone", "single dots, each with its own pairs of neighbours"],
+)
+def test_a_page_dense_with_dots_despeckles_within_its_bytes_a_pixel(
+    one_opencv_thread, pitch, dot, dpi, bytes_per_pixel
+):
+    """Most pixels of such a page have a border, and a label of their own behind it."""
     rows, columns = np.mgrid[0:900, 0:1200]
-    page = np.where((rows % 6 < 4) & (columns % 6 < 4), np.uint8(0), np.uint8(255))
-    _ink(page, 300, 300, 40, 600)
-    despeckle(page[:200, :200], 300, CAUTIOUS)
+    dots = (rows % pitch < dot) & (columns % pitch < dot)
+    page = np.where(dots, np.uint8(0), np.uint8(255))
+    page[:3] = page[-3:] = 0
+    page[:, :3] = page[:, -3:] = 0
+    despeckle(page[:200, :200], dpi, CAUTIOUS)
 
     tracemalloc.start()
     try:
         before, _ = tracemalloc.get_traced_memory()
         tracemalloc.reset_peak()
-        despeckle(page, 300, CAUTIOUS)
+        despeckle(page, dpi, CAUTIOUS)
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
 
-    assert peak - before <= 46 * page.size
+    assert peak - before <= bytes_per_pixel * page.size
 
 
-def test_a_dense_page_at_600_dpi_is_despeckled_in_bands_within_24_bytes_a_pixel(
+def test_a_dense_page_at_600_dpi_is_despeckled_in_bands_within_16_bytes_a_pixel(
     one_opencv_thread,
 ):
-    """The halo is 258 rows at 600 dpi; in one band the page takes 35 bytes a pixel."""
+    """The halo is 258 rows at 600 dpi; in one band the page takes 24 bytes a pixel."""
     rows, columns = np.mgrid[0:2400, 0:1800]
     page = np.where((rows % 12 < 8) & (columns % 12 < 8), np.uint8(0), np.uint8(255))
     _ink(page, 800, 450, 80, 900)
@@ -315,7 +325,34 @@ def test_a_dense_page_at_600_dpi_is_despeckled_in_bands_within_24_bytes_a_pixel(
     finally:
         tracemalloc.stop()
 
-    assert peak - before <= 24 * page.size
+    assert peak - before <= 16 * page.size
+
+
+def test_border_pairs_do_not_depend_on_how_tall_the_strips_are(
+    monkeypatch, one_opencv_thread
+):
+    rows, columns = np.mgrid[0:120, 0:90]
+    page = np.where((rows % 6 < 4) & (columns % 6 < 4), np.uint8(0), np.uint8(255))
+    _ink(page, 40, 20, 20, 40)
+    find_pairs = despeckle_module._border_pairs
+
+    def pairs_in_strips_of(pixels: int) -> list[list[list[int]]]:
+        found = []
+
+        def recording(*args):
+            pairs = find_pairs(*args)
+            found.append([part.tolist() for part in pairs])
+            return pairs
+
+        monkeypatch.setattr(despeckle_module, "_BORDER_STRIP_PIXELS", pixels)
+        monkeypatch.setattr(despeckle_module, "_border_pairs", recording)
+        despeckle(page, 300, CAUTIOUS)
+        return found
+
+    in_one_strip = pairs_in_strips_of(page.size)
+
+    assert sum(len(lo) for lo, _, _ in in_one_strip) > 100
+    assert pairs_in_strips_of(1) == in_one_strip
 
 
 def test_sources_60000_columns_apart_keep_a_squared_distance_past_int32():
@@ -329,7 +366,7 @@ def test_sources_60000_columns_apart_keep_a_squared_distance_past_int32():
     far = np.full(width, np.inf)
 
     lo, hi, sq_dist = _border_pairs(
-        cells, source_flat, source_node, None, slice(0, 2), (far[:2], far)
+        cells, source_flat, source_node, None, slice(0, 2), (far[:2], far), 3
     )
 
     assert source_flat.dtype == source_node.dtype == np.int32

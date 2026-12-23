@@ -67,6 +67,8 @@ _BAND_BYTES_PER_PIXEL = 24
 # band's temporaries with its height: fewer halos repeat more of the work on
 # the rows two bands share and hold less at once.
 _BAND_HALOS = 4
+# Pixels of a band whose borders are worked out at a time.
+_BORDER_STRIP_PIXELS = 1 << 16
 
 # Lower node id, higher node id and squared distance, one entry per pair.
 type _Pairs = tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]
@@ -129,9 +131,10 @@ def despeckle(
         return binary.copy()
     thresholds = _Thresholds(level, dpi if dpi > 0 else _DEFAULT_DPI)
 
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(
+    # The centroids, 16 bytes a component, are not held.
+    count, labels, stats = cv2.connectedComponentsWithStats(
         (binary == 0).view(np.uint8), connectivity=8
-    )
+    )[:3]
     if count == 1:
         return binary.copy()
     labels = np.asarray(labels, dtype=np.int32)
@@ -426,7 +429,7 @@ def _band_pairs(
     fixed = None
     if not claims.all():
         fixed = np.where(sources, np.int32(-1), node_of_label[band_labels])
-    lo, hi, sq_dist = _border_pairs(
+    return _border_pairs(
         cells,
         source_flat,
         source_node,
@@ -436,8 +439,8 @@ def _band_pairs(
             _steps_outside(rows, labels.shape[0], scale),
             _steps_outside(cols, labels.shape[1], 1),
         ),
+        claims.size,
     )
-    return _min_per_pair(lo, hi, sq_dist, claims.size)
 
 
 def _steps_outside(span: slice, size: int, scale: int) -> NDArray[np.float64]:
@@ -501,6 +504,7 @@ def _border_pairs(
     fixed: NDArray[np.int32] | None,
     rows: slice,
     steps_outside: tuple[NDArray[np.float64], NDArray[np.float64]],
+    node_count: int,
 ) -> _Pairs:
     """List the squared source distance at every border between two components.
 
@@ -520,11 +524,12 @@ def _border_pairs(
         steps_outside (tuple[NDArray[np.float64], NDArray[np.float64]]): Per row
             and per column, the distance to the nearest place outside the array
             that may hold ink, in the metric with doubled vertical distances.
+        node_count (int): Number of nodes.
 
     Returns:
-        tuple: Parallel arrays of the lower node, the higher node and the squared
-            distance, one entry per border pixel pair between components, in no
-            particular order.
+        tuple: Parallel arrays of the lower node, the higher node and the
+            smallest squared distance, one entry per pair of components with a
+            border between them.
     """
     first = max(rows.start - 1, 0)
     cell = cells[first : rows.stop]
@@ -561,16 +566,30 @@ def _border_pairs(
 
     # The upper row is context only when the band does not start at the top.
     own_first = rows.start - first
-    y, x = _true_pixels(node[own_first:, 1:] != node[own_first:, :-1])
-    y += own_first
-    left = pairs_between((y, x + 1), (y, x))
-    y, x = _true_pixels(node[1:] != node[:-1])
-    up = pairs_between((y + 1, x), (y, x))
-    return (
-        np.concatenate([left[0], up[0]]),
-        np.concatenate([left[1], up[1]]),
-        np.concatenate([left[2], up[2]]),
-    )
+    # A page dense with small marks has a border at most of its pixels, and a
+    # border takes over a hundred bytes of indexes and distances while its
+    # pair is worked out, so the pairs are reduced a strip of rows at a time.
+    strip = max(1, _BORDER_STRIP_PIXELS // width)
+    parts: list[_Pairs] = []
+    for top in range(0, node.shape[0], strip):
+        bottom = min(node.shape[0], top + strip)
+        own_top = max(top, own_first)
+        y, x = _true_pixels(node[own_top:bottom, 1:] != node[own_top:bottom, :-1])
+        y += own_top
+        left = pairs_between((y, x + 1), (y, x))
+        lower_top = max(top, 1)
+        y, x = _true_pixels(node[lower_top:bottom] != node[lower_top - 1 : bottom - 1])
+        y += lower_top - 1
+        up = pairs_between((y + 1, x), (y, x))
+        parts.append(
+            _min_per_pair(
+                np.concatenate([left[0], up[0]]),
+                np.concatenate([left[1], up[1]]),
+                np.concatenate([left[2], up[2]]),
+                node_count,
+            )
+        )
+    return _merged(parts, node_count)
 
 
 def _true_pixels(mask: NDArray[np.bool_]) -> tuple[NDArray[np.intp], ...]:
@@ -580,11 +599,26 @@ def _true_pixels(mask: NDArray[np.bool_]) -> tuple[NDArray[np.intp], ...]:
 
 
 def _merged(parts: list[_Pairs], node_count: int) -> _Pairs:
-    """Join lists of pairs, keeping the smallest squared distance of each pair."""
+    """Join lists of pairs, keeping the smallest squared distance of each pair.
+
+    Args:
+        parts (list[_Pairs]): The lists; emptied, so that they are not held
+            beside their joined copy.
+        node_count (int): Number of nodes.
+
+    Returns:
+        _Pairs: Each pair once.
+    """
     empty = np.empty(0, dtype=np.int64)
-    lo, hi, sq_dist = zip((empty, empty, empty), *parts, strict=True)
+    # Three tuples of arrays: every list's lower nodes, higher nodes, distances.
+    # Each is popped as it is joined, so that only ``_min_per_pair`` holds it.
+    columns = list(zip((empty, empty, empty), *parts, strict=True))
+    parts.clear()
     return _min_per_pair(
-        np.concatenate(lo), np.concatenate(hi), np.concatenate(sq_dist), node_count
+        np.concatenate(columns.pop(0)),
+        np.concatenate(columns.pop(0)),
+        np.concatenate(columns.pop(0)),
+        node_count,
     )
 
 
@@ -594,22 +628,35 @@ def _min_per_pair(
     sq_dist: NDArray[np.int64],
     node_count: int,
 ) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
-    """Collapse repeated ``(lo, hi)`` pairs to their smallest squared distance."""
+    """Collapse repeated ``(lo, hi)`` pairs to their smallest squared distance.
+
+    A page dense with small marks has millions of pairs, so each array is let
+    go as soon as the next is made from it; that frees the ones a caller
+    passes without keeping.
+    """
     if lo.size == 0:
         return lo, hi, sq_dist
-    pair = lo * node_count + hi
+    pair = lo * node_count
+    pair += hi
+    del lo, hi
     dist_bits = int(sq_dist.max()).bit_length()
     if (node_count * node_count).bit_length() + dist_bits > 62:
         order = np.lexsort((sq_dist, pair))
         pair, sq_dist = pair[order], sq_dist[order]
     else:
         # One sort of packed (pair, distance) values beats a two-key lexsort.
-        packed = np.sort((pair << dist_bits) | sq_dist)
-        pair = packed >> dist_bits
-        sq_dist = packed & ((1 << dist_bits) - 1)
-    first = np.concatenate([[True], pair[1:] != pair[:-1]])
+        pair <<= dist_bits
+        pair |= sq_dist
+        pair.sort()
+        sq_dist = pair & ((1 << dist_bits) - 1)
+        pair >>= dist_bits
+    first = np.empty(pair.size, dtype=bool)
+    first[0] = True
+    np.not_equal(pair[1:], pair[:-1], out=first[1:])
     pair, sq_dist = pair[first], sq_dist[first]
-    return pair // node_count, pair % node_count, sq_dist
+    lo = pair // node_count
+    pair %= node_count
+    return lo, pair, sq_dist
 
 
 def _anchor_tags(
@@ -652,17 +699,20 @@ def _reachable_from_big(
     A node attaches to a neighbour when it is close enough and the neighbour is
     not much lighter; attachment is followed transitively.
     """
-    attach_source = []
-    attach_target = []
-    for source, target in ((lo, hi), (hi, lo)):
-        can_attach = (sq_dist <= node_pixels[source] * thresholds.pixels_to_sq_dist) & (
+
+    def can_attach(
+        source: NDArray[np.int64], target: NDArray[np.int64]
+    ) -> NDArray[np.bool_]:
+        close = sq_dist <= node_pixels[source] * thresholds.pixels_to_sq_dist
+        heavy = (
             node_pixels[target]
             >= node_pixels[source] * thresholds.min_relative_parent_weight
         )
-        attach_source.append(source[can_attach])
-        attach_target.append(target[can_attach])
-    source = np.concatenate(attach_source)
-    target = np.concatenate(attach_target)
+        return close & heavy
+
+    upwards, downwards = can_attach(lo, hi), can_attach(hi, lo)
+    source = np.concatenate([lo[upwards], hi[downwards]])
+    target = np.concatenate([hi[upwards], lo[downwards]])
 
     keep = np.zeros(node_pixels.size, dtype=bool)
     keep[0] = True
