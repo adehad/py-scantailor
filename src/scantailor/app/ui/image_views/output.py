@@ -75,6 +75,7 @@ from scantailor.core.zones import (
 )
 from scantailor.filters.output.despeckle import DespeckleLevel, DespeckleStrength
 from scantailor.filters.output.params import DistortionModelSpec
+from scantailor.imageproc.packed_mask import PackedMask
 
 
 class ZoneKind(Enum):
@@ -769,7 +770,7 @@ class OutputImageView(ImageViewBase):
 
     def set_despeckle_source(
         self,
-        binary: NDArray[np.uint8] | None,
+        binary: PackedMask | None,
         dpi: int,
         level: DespeckleLevel | DespeckleStrength,
         page: NDArray[np.uint8] | None = None,
@@ -780,8 +781,8 @@ class OutputImageView(ImageViewBase):
         it is next opened.
 
         Args:
-            binary (NDArray[np.uint8] | None): Bilevel page, 0 is ink, not changed
-                afterwards by the caller; None removes the preview.
+            binary (PackedMask | None): The page, not set where there is ink;
+                None removes the preview.
             dpi (int): Resolution of the page.
             level (DespeckleLevel | DespeckleStrength):
                 The level or in-between strength to preview.

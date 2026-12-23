@@ -201,11 +201,13 @@ def _different(one: PipelineResult, other: PipelineResult) -> list[str]:
 
 def _pictures(result: PipelineResult) -> _Values:
     extras, split = result.output_extras, result.split
-    extra_names = ("page", "despeckle_source", "picture_mask")
+    assert extras is not None
+    mask_names = ("despeckle_source", "picture_mask")
+    masks = {name: getattr(extras, name) for name in mask_names}
     split_names = ("foreground", "background", "original_background")
     return (
-        {"image": result.image}
-        | {name: getattr(extras, name) for name in extra_names}
+        {"image": result.image, "page": extras.page}
+        | {name: mask and mask.unpacked() for name, mask in masks.items()}
         | {name: getattr(split, name, None) for name in split_names}
     )
 

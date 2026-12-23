@@ -16,6 +16,7 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
 from scantailor.filters.output.despeckle import DespeckleLevel, DespeckleStrength
 from scantailor.imageproc.despeckle import despeckle
+from scantailor.imageproc.packed_mask import PackedMask
 
 SPECKLE_RGB = (255, 0, 0)
 _INK = 0
@@ -125,14 +126,14 @@ class DespeckleSource:
     """What a despeckling preview is drawn from.
 
     Attributes:
-        binary: Bilevel page before despeckling, 0 is ink.
+        binary: The page before despeckling, not set where there is ink.
         dpi: Resolution of ``binary``; the smaller of both axes.
         level: The level or in-between strength to preview.
         page: The output page, gray or RGB, of the same height and width; None
             for a white page.
     """
 
-    binary: NDArray[np.uint8]
+    binary: PackedMask
     dpi: int
     level: DespeckleLevel | DespeckleStrength
     page: NDArray[np.uint8] | None = None
@@ -153,7 +154,8 @@ class DespeckleSource:
         return (
             self.dpi == other.dpi
             and self.level.to_factor() == other.level.to_factor()
-            and np.array_equal(self.binary, other.binary)
+            and self.binary.shape == other.binary.shape
+            and np.array_equal(self.binary.bits, other.binary.bits)
             and _same_outside_ink(self.page, other.page, self.binary)
         )
 
@@ -161,14 +163,14 @@ class DespeckleSource:
 def _same_outside_ink(
     page: NDArray[np.uint8] | None,
     other: NDArray[np.uint8] | None,
-    binary: NDArray[np.uint8],
+    binary: PackedMask,
 ) -> bool:
     if page is None or other is None:
         return page is other
     if page.shape != other.shape:
         return False
-    # The background of ``binary`` is nonzero, which is what a cv2 mask selects.
-    return cv2.norm(page, other, cv2.NORM_INF, mask=binary) == 0
+    background = binary.unpacked().view(np.uint8)
+    return cv2.norm(page, other, cv2.NORM_INF, mask=background) == 0
 
 
 class _Signals(QObject):
@@ -185,7 +187,7 @@ class _Job(QRunnable):
     def run(self) -> None:
         source = self._source
         preview = despeckle_preview(
-            source.binary, source.dpi, source.level, source.page
+            source.binary.bilevel(), source.dpi, source.level, source.page
         )
         try:
             self._signals.done.emit(self._token, preview)

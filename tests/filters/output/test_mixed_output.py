@@ -13,7 +13,10 @@ from scantailor.core.zones import (
     Zone,
     ZoneSpline,
 )
-from scantailor.filters.output.binarization import BinarizationOptions
+from scantailor.filters.output.binarization import (
+    BinarizationOptions,
+    ColorSegmenterOptions,
+)
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.output.color_options import (
     ColorCommonOptions,
@@ -25,6 +28,8 @@ from scantailor.filters.output.generator import generate_output
 from scantailor.filters.output.params import Params
 from scantailor.filters.output.picture_shape import PictureShape, PictureShapeOptions
 from scantailor.filters.output.render_params import RenderParams
+from scantailor.filters.output.splitting_options import SplittingOptions
+from scantailor.imageproc import row_bands
 
 PAGE_HEIGHT = 600
 PAGE_WIDTH = 480
@@ -73,6 +78,11 @@ _PLAIN_BINARIZATION = BinarizationOptions(
     savitzky_golay_smoothing=False,
     morphological_smoothing=False,
 )
+
+_SEGMENTED = _PLAIN_BINARIZATION.model_copy(
+    update={"color_segmenter": ColorSegmenterOptions(enabled=True)}
+)
+_ORIGINAL_BACKGROUND = SplittingOptions(split_output=True, original_background=True)
 
 
 def _mixed_params(**overrides) -> Params:
@@ -209,6 +219,42 @@ class TestMixedOutput:
             np.abs(inverted.image[inner].astype(int) - (255 - page)[inner]).max() <= 1
         )
         assert (normal.image[30:230] == 255 - inverted.image[30:230]).mean() > 0.98
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {},
+            {"binarization": _SEGMENTED},
+            {"splitting": _ORIGINAL_BACKGROUND},
+        ],
+        ids=["black text", "coloured text", "original background"],
+    )
+    def test_a_page_composed_in_strips_is_the_page_composed_at_once(
+        self, monkeypatch, overrides
+    ):
+        gray, _ = _synthetic_page()
+        page = np.stack([gray, gray // 2, gray], axis=2)
+        params = _mixed_params(**overrides)
+        zones = _picture_zones(_rectangle(20, 100, 460, 580), PictureLayer.FOREGROUND)
+
+        monkeypatch.setattr(row_bands, "_STRIP_BYTES", 1 << 30)
+        at_once = generate_output(page, params, picture_zones=zones)
+        monkeypatch.setattr(row_bands, "_STRIP_BYTES", 1 << 16)
+        in_strips = generate_output(page, params, picture_zones=zones)
+
+        np.testing.assert_array_equal(in_strips.image, at_once.image)
+        np.testing.assert_array_equal(in_strips.picture_mask, at_once.picture_mask)
+
+    def test_a_page_stored_by_columns_gives_the_same_output(self):
+        page, _ = _synthetic_page()
+        kept = [(40, 20), (440, 20), (440, 560), (40, 560)]
+
+        by_rows = generate_output(page, _mixed_params(), content_polygon=kept)
+        by_columns = generate_output(
+            np.asfortranarray(page), _mixed_params(), content_polygon=kept
+        )
+
+        np.testing.assert_array_equal(by_columns.image, by_rows.image)
 
     def test_margins_outside_content_are_white_by_default_and_black_on_request(self):
         page, _ = _synthetic_page()

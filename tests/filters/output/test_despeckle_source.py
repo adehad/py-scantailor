@@ -44,10 +44,9 @@ def test_black_and_white_returns_the_page_before_despeckling() -> None:
         keep_despeckle_source=True,
     )
 
-    source = result.despeckle_source
-    assert source is not None
+    assert result.despeckle_source is not None
+    source = result.despeckle_source.bilevel()
     assert source.shape == result.image.shape
-    assert set(np.unique(source)) <= {0, 255}
     assert np.all(source[SPECK] == 0)
     assert np.all(result.image[SPECK] == 255)
     assert np.all(source[120:180, 60:260] == 0)
@@ -61,7 +60,7 @@ def test_the_source_is_kept_even_when_despeckling_is_off() -> None:
     )
 
     assert result.despeckle_source is not None
-    assert np.array_equal(result.despeckle_source, result.image)
+    assert np.array_equal(result.despeckle_source.bilevel(), result.image)
 
 
 def test_nothing_is_kept_unless_asked_for() -> None:
@@ -79,8 +78,8 @@ def test_mixed_output_returns_the_text_before_despeckling() -> None:
         keep_despeckle_source=True,
     )
 
-    source = result.despeckle_source
-    assert source is not None
+    assert result.despeckle_source is not None
+    source = result.despeckle_source.bilevel()
     assert np.all(source[SPECK] == 0)
     assert result.ink_mask is not None
     assert not result.ink_mask[SPECK].any()
@@ -117,7 +116,7 @@ def test_the_source_keeps_ink_as_zero_whatever_the_page_polarity(
     result = generate_output(page, params, keep_despeckle_source=True)
 
     assert result.despeckle_source is not None
-    assert np.all(result.despeckle_source[120:180, 60:260] == 0)
+    assert np.all(result.despeckle_source.bilevel()[120:180, 60:260] == 0)
 
 
 def test_a_fill_zone_does_not_take_the_pre_despeckle_page_away() -> None:
@@ -134,5 +133,5 @@ def test_a_fill_zone_does_not_take_the_pre_despeckle_page_away() -> None:
     )
 
     assert result.despeckle_source is not None
-    assert result.despeckle_source[150, 100] == 0
+    assert result.despeckle_source.bilevel()[150, 100] == 0
     assert result.image[150, 100] == 255

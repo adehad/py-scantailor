@@ -10,6 +10,7 @@ from scantailor.app.ui.image_views.despeckle_preview import (
 )
 from scantailor.app.ui.image_views.output import ImageViewTab, OutputImageView
 from scantailor.filters.output.despeckle import DespeckleLevel
+from scantailor.imageproc.packed_mask import PackedMask
 
 DPI = 300
 HEIGHT = 300
@@ -181,7 +182,9 @@ class TestInTheTab:
         output = np.full((HEIGHT, WIDTH, 3), 255, dtype=np.uint8)
         output[220:280, 20:120] = (30, 120, 200)
 
-        view.set_despeckle_source(_binary(), DPI, DespeckleLevel.AGGRESSIVE, output)
+        view.set_despeckle_source(
+            PackedMask.of(_binary()), DPI, DespeckleLevel.AGGRESSIVE, output
+        )
         qtbot.waitUntil(lambda: self._pixel(view, 20, 20) == SPECKLE_RGB, timeout=10000)
 
         assert self._pixel(view, 70, 250) == (30, 120, 200)
@@ -190,7 +193,9 @@ class TestInTheTab:
         view = self._view(qtbot)
         output = np.full((HEIGHT + 4, WIDTH, 3), 0, dtype=np.uint8)
 
-        view.set_despeckle_source(_binary(), DPI, DespeckleLevel.AGGRESSIVE, output)
+        view.set_despeckle_source(
+            PackedMask.of(_binary()), DPI, DespeckleLevel.AGGRESSIVE, output
+        )
         qtbot.waitUntil(lambda: self._pixel(view, 20, 20) == SPECKLE_RGB, timeout=10000)
 
         assert self._pixel(view, 5, 290) == (255, 255, 255)
@@ -199,7 +204,9 @@ class TestInTheTab:
         view = self._view(qtbot)
         output = np.full((HEIGHT, WIDTH, 3), 255, dtype=np.uint8)
         output[220:280, 20:120] = (30, 120, 200)
-        view.set_despeckle_source(_binary(), DPI, DespeckleLevel.AGGRESSIVE, output)
+        view.set_despeckle_source(
+            PackedMask.of(_binary()), DPI, DespeckleLevel.AGGRESSIVE, output
+        )
         qtbot.waitUntil(lambda: self._pixel(view, 20, 20) == SPECKLE_RGB, timeout=10000)
 
         view.set_despeckle_level(DespeckleLevel.OFF)

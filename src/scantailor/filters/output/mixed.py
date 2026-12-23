@@ -345,8 +345,8 @@ def build_mixed_layer(
         options (ColorCommonOptions): Wiener filter settings.
 
     Returns:
-        numpy.ndarray of numpy.uint8: ``original`` itself when it is used unchanged,
-            otherwise a new array. Callers must not modify it.
+        numpy.ndarray of numpy.uint8: ``original`` itself when text is binarised and
+            the colours are not normalised, otherwise a new array.
 
     Raises:
         ValueError: If the layer must be normalised but ``brightness`` is None.

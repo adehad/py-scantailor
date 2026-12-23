@@ -21,6 +21,7 @@ from scantailor.core.models import Dpi
 from scantailor.core.transformation import ImageTransformation
 from scantailor.filters.output.despeckle import DespeckleLevel, DespeckleStrength
 from scantailor.filters.output.params import DistortionModelSpec
+from scantailor.imageproc.packed_mask import PackedMask
 from tests.ui.conftest import flush_events
 
 IMAGE_WIDTH = 600
@@ -457,7 +458,9 @@ class TestDespecklingTab:
     ):
         view.set_tabs(ALL_TABS, ImageViewTab.DESPECKLING)
 
-        view.set_despeckle_source(self._binary(), 300, DespeckleLevel.AGGRESSIVE)
+        view.set_despeckle_source(
+            PackedMask.of(self._binary()), 300, DespeckleLevel.AGGRESSIVE
+        )
         qtbot.waitUntil(lambda: self._pixel(view, 20, 20) == SPECKLE_RGB, timeout=10000)
 
         assert self._pixel(view, 200, 350) == (0, 0, 0)
@@ -467,7 +470,9 @@ class TestDespecklingTab:
         self, qtbot: QtBot, view: OutputImageView
     ):
         view.set_tabs(ALL_TABS, ImageViewTab.DESPECKLING)
-        view.set_despeckle_source(self._binary(), 300, DespeckleLevel.AGGRESSIVE)
+        view.set_despeckle_source(
+            PackedMask.of(self._binary()), 300, DespeckleLevel.AGGRESSIVE
+        )
         qtbot.waitUntil(lambda: self._pixel(view, 20, 20) == SPECKLE_RGB, timeout=10000)
 
         view.set_despeckle_level(DespeckleLevel.OFF)
@@ -478,7 +483,9 @@ class TestDespecklingTab:
         self, qtbot: QtBot, view: OutputImageView
     ):
         view.set_tabs(ALL_TABS, ImageViewTab.DESPECKLING)
-        view.set_despeckle_source(self._binary(), 300, DespeckleLevel.AGGRESSIVE)
+        view.set_despeckle_source(
+            PackedMask.of(self._binary()), 300, DespeckleLevel.AGGRESSIVE
+        )
         qtbot.waitUntil(lambda: self._pixel(view, 20, 20) == SPECKLE_RGB, timeout=10000)
 
         view.set_despeckle_source(None, 300, DespeckleLevel.AGGRESSIVE)
@@ -494,7 +501,9 @@ class TestDespecklingTab:
         self, view: OutputImageView, previews: _PreviewSpy
     ):
         view.set_tabs(ALL_TABS, ImageViewTab.OUTPUT)
-        view.set_despeckle_source(self._binary(), 300, DespeckleLevel.OFF)
+        view.set_despeckle_source(
+            PackedMask.of(self._binary()), 300, DespeckleLevel.OFF
+        )
         view.set_despeckle_level(DespeckleLevel.CAUTIOUS)
         view.set_despeckle_level(DespeckleLevel.AGGRESSIVE)
         previews.finish()
@@ -512,7 +521,9 @@ class TestDespecklingTab:
     ):
         previews.go.clear()
         view.set_tabs(ALL_TABS, ImageViewTab.DESPECKLING)
-        view.set_despeckle_source(self._binary(), 300, DespeckleLevel.AGGRESSIVE)
+        view.set_despeckle_source(
+            PackedMask.of(self._binary()), 300, DespeckleLevel.AGGRESSIVE
+        )
 
         view.set_current_tab(ImageViewTab.OUTPUT)
         view.set_current_tab(ImageViewTab.DESPECKLING)
@@ -527,7 +538,9 @@ class TestDespecklingTab:
     ):
         previews.go.clear()
         view.set_tabs(ALL_TABS, ImageViewTab.DESPECKLING)
-        view.set_despeckle_source(self._binary(), 300, DespeckleLevel.AGGRESSIVE)
+        view.set_despeckle_source(
+            PackedMask.of(self._binary()), 300, DespeckleLevel.AGGRESSIVE
+        )
         if finished:
             previews.finish()
             previews.go.clear()
@@ -545,7 +558,9 @@ class TestDespecklingTab:
     ):
         previews.go.clear()
         view.set_tabs(ALL_TABS, ImageViewTab.DESPECKLING)
-        view.set_despeckle_source(self._binary(), 300, DespeckleLevel.AGGRESSIVE)
+        view.set_despeckle_source(
+            PackedMask.of(self._binary()), 300, DespeckleLevel.AGGRESSIVE
+        )
 
         view.set_despeckle_source(None, 300, DespeckleLevel.OFF)
         previews.finish()
@@ -557,13 +572,15 @@ class TestDespecklingTab:
     ):
         view.set_tabs(ALL_TABS, ImageViewTab.DESPECKLING)
         binary = self._binary()
-        view.set_despeckle_source(binary, 300, DespeckleLevel.OFF, binary.copy())
+        view.set_despeckle_source(
+            PackedMask.of(binary), 300, DespeckleLevel.OFF, binary.copy()
+        )
         view.set_despeckle_level(DespeckleLevel.AGGRESSIVE)
         despeckled = binary.copy()
         despeckled[self.SPECK] = 255
 
         view.set_despeckle_source(
-            binary.copy(), 300, DespeckleStrength(3.0), despeckled
+            PackedMask.of(binary), 300, DespeckleStrength(3.0), despeckled
         )
         previews.finish()
 
@@ -577,13 +594,13 @@ class TestDespecklingTab:
         view.set_tabs(ALL_TABS, ImageViewTab.DESPECKLING)
         images = {"ink": self._binary(), "page": _page()}
         view.set_despeckle_source(
-            images["ink"], 300, DespeckleLevel.OFF, images["page"]
+            PackedMask.of(images["ink"]), 300, DespeckleLevel.OFF, images["page"]
         )
         images[changed] = images[changed].copy()
         images[changed][700, 500] = 0
 
         view.set_despeckle_source(
-            images["ink"], 300, DespeckleLevel.OFF, images["page"]
+            PackedMask.of(images["ink"]), 300, DespeckleLevel.OFF, images["page"]
         )
         previews.finish()
 
@@ -596,9 +613,13 @@ class TestDespecklingTab:
         gray = _page()
         red = np.zeros((*gray.shape, 3), dtype=np.uint8)
         red[..., 0] = 255
-        view.set_despeckle_source(self._binary(), 300, DespeckleLevel.OFF, gray)
+        view.set_despeckle_source(
+            PackedMask.of(self._binary()), 300, DespeckleLevel.OFF, gray
+        )
 
-        view.set_despeckle_source(self._binary(), 300, DespeckleLevel.OFF, red)
+        view.set_despeckle_source(
+            PackedMask.of(self._binary()), 300, DespeckleLevel.OFF, red
+        )
         previews.finish()
 
         assert self._pixel(view, 5, 700) == (255, 0, 0)

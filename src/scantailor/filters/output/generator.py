@@ -115,7 +115,9 @@ _EDGE_SMOOTHING_PATTERNS = (
 _BILEVEL_GRAY_SPLIT = 128
 _COLOR_CHANNELS = 3
 # Bytes per pixel a strip of a mixed page takes while its text is drawn: the
-# composed strip and the masks of each colour change.
+# composed strip and the masks of each colour change. No less than the kernels
+# in ``mixed`` take for strips of their own, or these would be cut up again on
+# further threads.
 _COMPOSE_BYTES_PER_PIXEL = 9
 
 # Settings that do not change the ink after despeckling, the ink before it, the
@@ -190,11 +192,9 @@ class OutputSteps:
         was_dewarped: True when ``gray`` and ``ink`` are dewarped.
         keep: The dewarped mask of the kept area that goes with ``gray``; None
             when it was not dewarped or all is kept.
-        picture: Mixed output only: the detected picture mask, eight pixels to a
-            byte.
-        ink: The binary page before despeckling, 0 is ink.
-        despeckled: The binary page after despeckling, eight pixels to a byte, a
-            clear bit is ink; None when despeckling is off.
+        picture: Mixed output only: the detected picture mask.
+        ink: The binary page before despeckling, not set where there is ink.
+        despeckled: The same after despeckling; None when despeckling is off.
     """
 
     inputs: Hashable
@@ -206,9 +206,9 @@ class OutputSteps:
     gray: NDArray[np.uint8] | None = None
     was_dewarped: bool = False
     keep: PackedMask | None = None
-    picture: NDArray[np.uint8] | None = None
-    ink: NDArray[np.uint8] | None = None
-    despeckled: NDArray[np.uint8] | None = None
+    picture: PackedMask | None = None
+    ink: PackedMask | None = None
+    despeckled: PackedMask | None = None
 
     def start(self, params: Params) -> OutputSteps:
         """Return the steps a render of the same inputs with ``params`` can skip.
@@ -246,13 +246,7 @@ class OutputSteps:
 
     def freeze(self) -> None:
         """Make the arrays read-only, because later renders share them."""
-        for array in (
-            self.view,
-            self.gray,
-            self.picture,
-            self.ink,
-            self.despeckled,
-        ):
+        for array in (self.view, self.gray):
             if array is not None:
                 array.flags.writeable = False
 
@@ -272,8 +266,8 @@ class OutputResult:
         split: Layers of the page when split output is on, always with black
             text on a white page whatever ``black_on_white`` says; None otherwise.
         despeckle_source: Only when asked for with ``keep_despeckle_source`` and
-            the page is binarised: the text as a 0 (ink) and 255 bilevel page
-            just before despeckling, whatever the despeckle level. None otherwise.
+            the page is binarised: the page just before despeckling, whatever
+            the despeckle level, not set where there is text ink. None otherwise.
         auto_picture_zones: Mixed mode only: the auto picture zones that replace
             the page's stored ones, in the coordinates of the input image; empty
             when the page should have none. None when the stored ones stay.
@@ -285,7 +279,7 @@ class OutputResult:
     picture_mask: NDArray[np.bool_] | None = None
     ink_mask: NDArray[np.bool_] | None = None
     split: SplitImages | None = None
-    despeckle_source: NDArray[np.uint8] | None = None
+    despeckle_source: PackedMask | None = None
     auto_picture_zones: tuple[Zone, ...] | None = None
 
 
@@ -455,23 +449,26 @@ def generate_output(
                 steps.gray, steps.was_dewarped = gray, was_dewarped
                 keep = page.layout.keep
                 steps.keep = keep if isinstance(keep, PackedMask) else None
-        binary = None if steps is None else steps.ink
-        keep = page.layout.keep if binary is None else None
+        ink = None if steps is None else steps.ink
+        keep = page.layout.keep if ink is None else None
         # The steps from here on set a page's memory peak, and the page's own
         # pixels and masks would only add to it.
         del page
-        if binary is None:
+        if ink is None:
             binary = _binarized_and_cropped(gray, keep, params, dbg)
             del gray, keep
             if render.morphological_smoothing:
                 binary = _morphological_smooth(binary, dbg)
+            if steps is not None or keep_despeckle_source:
+                ink = PackedMask.of(binary)
+        else:
+            binary = ink.bilevel()
         if steps is not None:
-            steps.ink = binary
+            steps.ink = ink
         # Despeckling stays the last step that changes which pixels are ink.
-        source = binary if keep_despeckle_source else None
         binary = _despeckle(binary, params, dbg, steps)
         result = _binary_result(binary, ink_colors, params, render, dbg)
-        result.despeckle_source = source
+        result.despeckle_source = ink if keep_despeckle_source else None
     elif params.color_mode == ColorMode.COLOR_GRAYSCALE:
         result = _generate_grayscale_output(
             page.image, params, render, page.layout, dbg
@@ -735,11 +732,6 @@ class _Warp:
     def fill_zones(self, zones: Sequence[_FillArea]) -> tuple[_FillArea, ...]:
         """Warp the areas of fill zones."""
         return tuple(replace(zone, area=self.area(zone.area)) for zone in zones)
-
-
-def _unpacked(bits: NDArray[np.uint8], width: int) -> NDArray[np.bool_]:
-    """Undo ``np.packbits`` for a mask ``width`` pixels wide."""
-    return np.unpackbits(bits, axis=1, count=width).view(np.bool_)
 
 
 def _dewarp_masks(
@@ -1130,7 +1122,7 @@ class _MixedParts:
     """What a mixed page is composed from.
 
     Attributes:
-        layer: Picture layer from ``build_mixed_layer``. Only read it.
+        layer: Picture layer from ``build_mixed_layer``.
         binary: The whole page binarised, pictures included, 0 is ink; not
             despeckled.
         text_region: True where the output is binarised.
@@ -1220,8 +1212,9 @@ def _binary_and_pictures(
     """
     # A kept picture mask stays packed while the page is binarised again, where
     # memory peaks.
-    binary, packed = (None, None) if steps is None else (steps.ink, steps.picture)
-    if binary is None or packed is None:
+    ink, pictures = (None, None) if steps is None else (steps.ink, steps.picture)
+    binary = None if ink is None else ink.bilevel()
+    if binary is None or pictures is None:
         text_gray = _wiener_gray(gray, params.color_common)
         if binary is None:
             smoothed = _smoothed(text_gray, params, render, dbg)
@@ -1233,16 +1226,17 @@ def _binary_and_pictures(
                 dbg.add(binary, "binarized_and_cropped")
             if render.morphological_smoothing:
                 binary = _morphological_smooth(binary, dbg)
-        if packed is None:
+        if pictures is None:
             dpi = params.output_dpi
             picture = detect_picture_mask(
                 text_gray, (dpi.horizontal, dpi.vertical), params.picture_shape, dbg
             )
-            packed = np.packbits(picture, axis=1)
+            pictures = PackedMask.of(picture)
             del picture
     if steps is not None:
-        steps.ink, steps.picture = binary, packed
-    return binary, _unpacked(packed, gray.shape[1])
+        steps.ink = PackedMask.of(binary) if ink is None else ink
+        steps.picture = pictures
+    return binary, pictures.unpacked()
 
 
 def _composed_mixed(
@@ -1250,9 +1244,9 @@ def _composed_mixed(
     params: Params,
     render: RenderParams,
     layout: _PageLayout,
-    keep_despeckle_source: bool = False,
-    dbg: DebugImages | None = None,
-    steps: OutputSteps | None = None,
+    keep_despeckle_source: bool,
+    dbg: DebugImages | None,
+    steps: OutputSteps | None,
 ) -> OutputResult:
     """Put the despeckled text of a mixed page over its pictures.
 
@@ -1272,12 +1266,10 @@ def _composed_mixed(
     """
     text_region = parts.text_region
     if not render.need_binarization:
-        return OutputResult(image=parts.layer.copy(), picture_mask=~text_region)
-    source: NDArray[np.uint8] | None = None
+        return OutputResult(image=parts.layer, picture_mask=~text_region)
+    before: PackedMask | None = None
     if keep_despeckle_source:
-        raw_ink: NDArray[np.bool_] = parts.binary == 0
-        source = np.where(raw_ink & text_region, np.uint8(0), np.uint8(255))
-        del raw_ink
+        before = PackedMask.of(~((parts.binary == 0) & text_region))
     ink = _despeckle(parts.binary, params, dbg, steps) == 0
     image = _compose_text(parts.layer, ink, text_region, params, render, layout, dbg)
     if dbg is not None:
@@ -1287,7 +1279,7 @@ def _composed_mixed(
         image=image,
         picture_mask=~text_region,
         ink_mask=ink,
-        despeckle_source=source,
+        despeckle_source=before,
     )
 
 
@@ -1353,7 +1345,7 @@ def _compose_text(
         )
         if dbg is not None:
             dbg.add(colored, "segmented")
-    composed = np.empty_like(layer)
+    composed = np.empty(layer.shape, dtype=np.uint8)
 
     def compose(strip: RowBand) -> None:
         rows = strip.rows
@@ -1616,15 +1608,14 @@ def _despeckle(
     if strength <= 0.0:
         return binary
     if steps is not None and steps.despeckled is not None:
-        white = _unpacked(steps.despeckled, binary.shape[1])
-        return np.where(white, np.uint8(255), np.uint8(0))
+        return steps.despeckled.bilevel()
     despeckled = despeckle_image(
         binary, min(dpi.horizontal, dpi.vertical), strength, dbg
     )
     if dbg is not None:
         dbg.add(despeckled, "despeckled")
     if steps is not None:
-        steps.despeckled = np.packbits(despeckled, axis=1)
+        steps.despeckled = PackedMask.of(despeckled)
     return despeckled
 
 
