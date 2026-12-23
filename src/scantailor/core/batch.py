@@ -35,13 +35,18 @@ from scantailor.core.image_io import (
     ImageLoadError,
     PageSource,
     list_page_sources,
+    read_image_metadata,
     tiff_compressions_in_use,
     write_image,
 )
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage, page_name
-from scantailor.core.output_reuse import build_record, is_reusable, output_params_hash
+from scantailor.core.output_reuse import (
+    build_record,
+    is_reusable,
+    output_params_hash,
+)
 from scantailor.core.page_geometry import build_transformation, transformation_dpi
-from scantailor.core.page_source import DpiOverrides, load_page
+from scantailor.core.page_source import DpiOverrides, effective_dpi, load_page
 from scantailor.core.pipeline import (
     DETECTION_DPI,
     SELECT_CONTENT_DPI,
@@ -52,6 +57,7 @@ from scantailor.core.pipeline import (
     process_page,
 )
 from scantailor.core.project import (
+    FileStamp,
     LayoutDirection,
     PageOutputRecord,
     StageParamsEntry,
@@ -108,7 +114,7 @@ class PageDetected:
 
     Attributes:
         page: The measured page.
-        source_size: Width and height of the source image the worker decoded,
+        source_size: Width and height of the source image the worker read,
             before Fix Orientation; None when not reported.
     """
 
@@ -231,8 +237,8 @@ class BatchResult:
         replaced: Pages that Page Split replaced with a different number of
             pages of the same image; their output files were deleted, and
             their records are for ``Project.forget_output_records``.
-        source_sizes: Width and height each worker decoded an image's source
-            to, before Fix Orientation, for images whose file may have been
+        source_sizes: Width and height each worker read from an image's
+            source, before Fix Orientation, for images whose file may have been
             replaced since the project recorded its size.
     """
 
@@ -648,9 +654,7 @@ def largest_page_bytes(
             continue
         source = listed_page.metadata
         params = stages.output_filter.get_params(page)
-        dpi = overrides.get(page.image_id) or source.dpi
-        if dpi.is_null():
-            dpi = Dpi.uniform(round(default_dpi))
+        dpi = effective_dpi(overrides.get(page.image_id) or source.dpi, default_dpi)
         output_dpi = params.output_dpi
         scan_pixels = float(source.width * source.height)
         gray_in_output = 0.0
@@ -981,10 +985,23 @@ class _PhaseConfig:
 
 @dataclass(frozen=True)
 class _PageJob:
+    """One page's work in a phase.
+
+    Attributes:
+        page: The page.
+        config: Settings of the phase.
+        output_path: Where a render writes; None when detecting.
+        dpi_override: Project resolution of the page's image.
+        rendered_source: Stamp of the source file the page's output was rendered
+            from, which is known to decode. Detection decodes any other file even
+            when it needs no pixels, so that a damaged one fails the page.
+    """
+
     page: PageId
     config: _PhaseConfig
     output_path: Path | None = None
     dpi_override: Dpi | None = None
+    rendered_source: FileStamp | None = None
 
 
 def _job_page_name(job: _PageJob) -> str:
@@ -1008,29 +1025,43 @@ def _worker_stages_for(config: _PhaseConfig) -> StageSequence:
 def _detect_page(job: _PageJob) -> tuple[StageParamsData, tuple[int, int]]:
     """Detect one page's geometry in a worker, from a decode shrunk for detection.
 
+    A page whose geometry is settled is not decoded when its source is known
+    to decode.
+
     Returns:
         tuple[StageParamsData, tuple[int, int]]: The page's parameters as data,
-            and the width and height of its decoded source.
+            and the width and height of its source.
     """
     with logger.contextualize(page=page_name(job.page)):
         stages = _worker_stages_for(job.config)
         overrides = {job.page.image_id: job.dpi_override} if job.dpi_override else None
-        loaded = load_page(
+        load = functools.partial(
+            load_page,
             job.page.image_id,
             overrides,
             min_dpi=DETECTION_DPI,
             default_dpi=job.config.default_dpi,
         )
+        path = job.page.image_id.file_path
+        if job.rendered_source and FileStamp.of(path) == job.rendered_source:
+            header = read_image_metadata(job.page.image_id, job.dpi_override)
+            source_size, dpi = (header.width, header.height), header.dpi
+
+            def scan() -> NDArray[np.uint8]:
+                return load().pixels
+
+        else:
+            loaded = load()
+            source_size, dpi = loaded.size, loaded.dpi
+            scan = hand_over(loaded.pixels)
+            # The scan is the pipeline's to free only once nothing here names it.
+            del loaded
         options = PipelineOptions(
-            dpi=loaded.resolution(job.config.default_dpi),
+            dpi=effective_dpi(dpi, job.config.default_dpi),
             end_stage=job.config.end_stage,
             black_on_white_detection=job.config.black_on_white_detection,
         )
-        source_size, full_size = loaded.size, loaded.full_size
-        scan = hand_over(loaded.pixels)
-        # The scan is the pipeline's to free only once nothing here names it.
-        del loaded
-        detect_geometry(scan, job.page, stages, options, full_size=full_size)
+        detect_geometry(scan, job.page, stages, options, full_size=source_size)
         params = _dump_entries(collect_stage_params(stages, [job.page]))
         return params, source_size
 
@@ -1048,6 +1079,7 @@ def _detect_geometry(
     result: BatchResult,
     end_stage: FilterStage,
     black_on_white_detection: BlackOnWhiteDetection,
+    output_records: Mapping[PageId, PageOutputRecord],
 ) -> list[PageId]:
     """Detect every page's geometry up to ``end_stage`` and store it in ``stages``.
 
@@ -1069,7 +1101,14 @@ def _detect_geometry(
         black_on_white_detection=black_on_white_detection,
     )
     jobs = [
-        _PageJob(page, config, dpi_override=overrides.get(page.image_id))
+        _PageJob(
+            page,
+            config,
+            dpi_override=overrides.get(page.image_id),
+            rendered_source=output_records[page].source
+            if page in output_records
+            else None,
+        )
         for page in pages
     ]
     detected: set[PageId] = set()
@@ -1387,6 +1426,7 @@ def run_batch(
                 result,
                 last_stage,
                 polarity,
+                output_records or {},
             )
 
         # Labels follow the pages as given, so a same-named source that the

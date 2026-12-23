@@ -648,6 +648,39 @@ def _strip_to_array(image: Image.Image, gray_palette: bool) -> NDArray[np.uint8]
     return bgr.reshape(rgb.height, rgb.width, 3)
 
 
+def _select_and_describe(
+    image: Image.Image, path: Path, image_id: ImageId, dpi: Dpi | None
+) -> ImageMetadata:
+    """Go to a page of an opened file and return its metadata, at ``dpi`` if given."""
+    _select_page(image, path, image_id.zero_based_page())
+    metadata = _metadata_of(image)
+    if dpi is not None and not dpi.is_null():
+        metadata = metadata.model_copy(update={"dpi": dpi})
+    return metadata
+
+
+def read_image_metadata(image_id: ImageId, dpi: Dpi | None = None) -> ImageMetadata:
+    """Read the metadata ``load_image`` returns, without decoding pixels.
+
+    Damage past the header goes unnoticed.
+
+    Args:
+        image_id (ImageId): File and page, as for ``load_image``.
+        dpi (Dpi | None): As for ``load_image``.
+
+    Returns:
+        ImageMetadata: Size and DPI of the full-size upright image.
+
+    Raises:
+        FileNotFoundError: If the file does not exist.
+        UnsupportedImageFormatError: If the format is not recognised.
+        ImageLoadError: If the file cannot be opened or the page does not exist.
+    """
+    path = Path(image_id.file_path)
+    with _open(path) as image:
+        return _select_and_describe(image, path, image_id, dpi)
+
+
 def load_image(
     image_id: ImageId,
     dpi: Dpi | None = None,
@@ -689,10 +722,7 @@ def load_image(
     path = Path(image_id.file_path)
     with _open(path) as image:
         try:
-            _select_page(image, path, image_id.zero_based_page())
-            metadata = _metadata_of(image)
-            if dpi is not None and not dpi.is_null():
-                metadata = metadata.model_copy(update={"dpi": dpi})
+            metadata = _select_and_describe(image, path, image_id, dpi)
             factor = shrink_factor(metadata.dpi, min_dpi, unknown_dpi)
             drafted = _draft(image, factor)
             image.load()

@@ -203,7 +203,7 @@ def test_a_quarter_turn_swaps_the_full_size_of_a_shrunk_source() -> None:
         np.zeros((100, 80), np.uint8), 600.0, full_size=(160, 200)
     )
 
-    state.replace_source(np.zeros((80, 100), np.uint8), 90)
+    state.turn_source(np.rot90, 90)
 
     assert state.full_size == (200, 160)
     assert state.source_scale == (0.5, 0.5)
