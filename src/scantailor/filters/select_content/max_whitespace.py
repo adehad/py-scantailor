@@ -10,6 +10,8 @@ from numpy.typing import NDArray
 _TOP, _LEFT, _BOTTOM, _RIGHT = range(4)
 # Quality of a removed rectangle; real qualities are never negative.
 _GONE = -1
+# Largest side that fits a quarter of a 64-bit sort key.
+_MAX_KEY_SIDE = np.iinfo(np.uint16).max
 
 
 class WhitespaceRect(NamedTuple):
@@ -90,12 +92,19 @@ def _each_once(rectangles: NDArray[np.int32]) -> NDArray[np.int32]:
         rectangles (NDArray[np.int32]): Rectangle table.
 
     Returns:
-        NDArray[np.int32]: The distinct rectangles, in sorted order.
+        NDArray[np.int32]: The distinct rectangles, sorted by right, bottom,
+            left and top side.
     """
-    ordered = rectangles[:, np.lexsort(rectangles)]
-    first = np.ones(ordered.shape[1], dtype=bool)
-    first[1:] = (ordered[:, 1:] != ordered[:, :-1]).any(axis=0)
-    return ordered[:, first]
+    if rectangles.max(initial=0) > _MAX_KEY_SIDE:
+        return np.unique(rectangles[::-1], axis=1)[::-1]
+    # One integer per rectangle sorts and compares faster than four sides. On a
+    # little-endian machine the right side is its highest part.
+    sides = np.ascontiguousarray(rectangles.T, dtype=np.uint16)
+    keys = np.sort(sides.view(np.uint64).ravel())
+    first = np.ones(keys.size, dtype=bool)
+    first[1:] = keys[1:] != keys[:-1]
+    distinct = keys[first].view(np.uint16).reshape(-1, len(rectangles))
+    return distinct.T.astype(np.int32, order="C")
 
 
 def _maximal_rectangles(obstacles: NDArray[np.bool_]) -> NDArray[np.int32]:
