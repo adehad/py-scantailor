@@ -4,14 +4,22 @@ Provides common image filters including blur, edge detection,
 and noise reduction.
 """
 
+from collections.abc import Iterator
+
 import cv2
 import numpy as np
 from numpy.typing import NDArray
 
-from scantailor.imageproc.row_bands import RowBand, map_row_bands, map_row_strips
+from scantailor.imageproc.row_bands import (
+    RowBand,
+    map_row_bands,
+    map_row_strips,
+    row_bands,
+)
 from scantailor.imageproc.window_sums import (
     WindowSize,
     covering_window,
+    running_window_sums,
     window_extent,
     window_shape,
     window_sum,
@@ -42,6 +50,9 @@ _WIENER_BYTES_PER_PIXEL = 50
 # A band of 16 MiB is some 160 rows of a page 2000 pixels wide, which keeps the
 # window's rows that a band reads twice under a tenth of it.
 _WIENER_BAND_BYTES = 16 << 20
+# A band is at least eight half windows tall. Where that takes it past this, the
+# window's sums run down the page instead and the bands read no rows twice.
+_WIENER_TALLEST_BAND_BYTES = 64 << 20
 # Bytes per pixel of a band: the float32 sums, their two roundings and the mask
 # of the pixels where these differ.
 _SAVGOL_BYTES_PER_PIXEL = 7
@@ -212,9 +223,13 @@ def wiener_filter(
     window = covering_window(image.shape, window_size)
     noise_variance = noise_sigma * noise_sigma
     result = np.empty_like(image)
+    if _needs_tall_wiener_bands(image.shape, window):
+        for rows, filtered in _wiener_down_the_page(image, window, noise_variance):
+            result[rows.rows] = filtered
+        return result
 
     def band(rows: RowBand) -> None:
-        result[rows.rows] = _wiener_rows(
+        result[rows.rows] = _wiener_band(
             image[rows.padded], rows, image.shape, window, noise_variance
         )
 
@@ -228,7 +243,52 @@ def wiener_filter(
     return result
 
 
-def _wiener_rows(
+def _needs_tall_wiener_bands(shape: tuple[int, ...], window: tuple[int, int]) -> bool:
+    """Whether the window forces bands past ``_WIENER_TALLEST_BAND_BYTES``."""
+    row_bytes = shape[1] * _WIENER_BYTES_PER_PIXEL
+    bands = row_bands(
+        shape[0], window[1] // 2, row_bytes, band_bytes=_WIENER_BAND_BYTES
+    )
+    tallest = max(band.bottom - band.top for band in bands)
+    return tallest * row_bytes > _WIENER_TALLEST_BAND_BYTES
+
+
+def _wiener_down_the_page(
+    gray: NDArray[np.uint8], window: tuple[int, int], noise_variance: float
+) -> Iterator[tuple[RowBand, NDArray[np.uint8]]]:
+    """Wiener filter a gray image from the top down, for a window of any height.
+
+    Args:
+        gray (NDArray[np.uint8]): 2-D gray image. Not modified.
+        window (tuple[int, int]): Window (width, height).
+        noise_variance (float): Noise variance in squared gray levels.
+
+    Yields:
+        tuple[RowBand, NDArray[np.uint8]]: Each band and its filtered rows.
+    """
+    row_bytes = gray.shape[1] * _WIENER_BYTES_PER_PIXEL
+    bands = row_bands(gray.shape[0], 0, row_bytes, band_bytes=_WIENER_BAND_BYTES)
+    for band, sums, squares in zip(
+        bands,
+        running_window_sums(gray, window, bands),
+        running_window_sums(gray, window, bands, squared=True),
+        strict=True,
+    ):
+        area = _window_area(gray.shape, window, band)
+        yield band, _wiener_rows(gray[band.rows], sums, squares, area, noise_variance)
+
+
+def _window_area(
+    shape: tuple[int, ...], window: tuple[int, int], rows: RowBand
+) -> NDArray[np.float64]:
+    """Pixels of the image in the window around each pixel of a band."""
+    width, height = window
+    return window_extent(shape[0], height)[rows.rows, None] * window_extent(
+        shape[1], width
+    )
+
+
+def _wiener_band(
     padded_gray: NDArray[np.uint8],
     rows: RowBand,
     shape: tuple[int, ...],
@@ -251,14 +311,38 @@ def _wiener_rows(
     Returns:
         NDArray[np.uint8]: The filtered rows ``rows.rows``.
     """
-    width, height = window
-    area = window_extent(shape[0], height)[rows.rows, None] * window_extent(
-        shape[1], width
+    return _wiener_rows(
+        padded_gray[rows.inside],
+        window_sum(padded_gray, window)[rows.inside],
+        window_sum(padded_gray, window, squared=True)[rows.inside],
+        _window_area(shape, window, rows),
+        noise_variance,
     )
-    pixels = padded_gray[rows.inside].astype(np.float64)
-    mean = window_sum(padded_gray, window)[rows.inside]
+
+
+def _wiener_rows(
+    gray: NDArray[np.uint8],
+    sums: NDArray[np.float64],
+    squares: NDArray[np.float64],
+    area: NDArray[np.float64],
+    noise_variance: float,
+) -> NDArray[np.uint8]:
+    """Wiener filter rows whose window sums are known.
+
+    Args:
+        gray (NDArray[np.uint8]): The rows. Not modified.
+        sums (NDArray[np.float64]): Sum of the gray levels in each pixel's
+            window. Overwritten.
+        squares (NDArray[np.float64]): Sum of their squares. Overwritten.
+        area (NDArray[np.float64]): Pixels in each window.
+        noise_variance (float): Noise variance in squared gray levels.
+
+    Returns:
+        NDArray[np.uint8]: The filtered rows.
+    """
+    pixels = gray.astype(np.float64)
+    mean, variance = sums, squares
     mean /= area
-    variance = window_sum(padded_gray, window, squared=True)[rows.inside]
     variance /= area
     variance -= mean * mean
     flat = variance <= _VARIANCE_EPSILON
@@ -312,24 +396,44 @@ def wiener_color_filter(
     noise_variance = noise_sigma * noise_sigma
     result = image.copy()
 
-    def band(rows: RowBand) -> None:
-        pixels = image[rows.padded]
-        if brightness is not None:
-            pixels = _rows_at_brightness(pixels, brightness[rows.padded])
-        gray = bgr_to_gray(pixels)
-        after = _wiener_rows(gray, rows, image.shape, window, noise_variance).astype(
-            np.float32
-        )
-        before = gray[rows.inside].astype(np.float32)
+    def lit(rows: slice) -> NDArray[np.uint8]:
+        if brightness is None:
+            return image[rows]
+        return _rows_at_brightness(image[rows], brightness[rows])
+
+    def rescale(
+        rows: RowBand,
+        pixels: NDArray[np.uint8],
+        gray: NDArray[np.uint8],
+        filtered: NDArray[np.uint8],
+    ) -> None:
+        after = filtered.astype(np.float32)
+        before = gray.astype(np.float32)
         scale = (after + 1.0) / (before + 1.0)
         delta = after - before * scale
-        pixels = pixels[rows.inside]
         if image.ndim == 2:
             result[rows.rows] = _apply_scale(pixels, scale, delta)
         else:
             result[rows.rows, :, :3] = _apply_scale(
                 pixels[..., :3], scale[..., None], delta[..., None]
             )
+
+    if _needs_tall_wiener_bands(image.shape, window):
+        page_gray = np.empty(image.shape[:2], dtype=np.uint8)
+
+        def fill(strip: RowBand) -> None:
+            page_gray[strip.rows] = bgr_to_gray(lit(strip.rows))
+
+        map_row_strips(image.shape, _BRIGHTNESS_BYTES_PER_PIXEL, fill)
+        for rows, filtered in _wiener_down_the_page(page_gray, window, noise_variance):
+            rescale(rows, lit(rows.rows), page_gray[rows.rows], filtered)
+        return result
+
+    def band(rows: RowBand) -> None:
+        pixels = lit(rows.padded)
+        gray = bgr_to_gray(pixels)
+        filtered = _wiener_band(gray, rows, image.shape, window, noise_variance)
+        rescale(rows, pixels[rows.inside], gray[rows.inside], filtered)
 
     map_row_bands(
         image.shape[0],

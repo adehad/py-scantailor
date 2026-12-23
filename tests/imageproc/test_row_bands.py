@@ -21,7 +21,11 @@ from scantailor.imageproc.binarize import (
 )
 from scantailor.imageproc.binary_morphology import hit_miss_replace
 from scantailor.imageproc.despeckle import despeckle
-from scantailor.imageproc.filters import savgol_filter_2d, wiener_filter
+from scantailor.imageproc.filters import (
+    savgol_filter_2d,
+    wiener_color_filter,
+    wiener_filter,
+)
 from scantailor.imageproc.row_bands import RowBand
 
 Kernel = Callable[[NDArray[np.uint8]], NDArray[np.uint8]]
@@ -56,6 +60,10 @@ KERNELS: dict[str, tuple[Kernel, Callable[[int, int], NDArray[np.uint8]]]] = {
     "savgol 5x11": (lambda page: savgol_filter_2d(page, (5, 11), 3, 4), _gray_page),
     "wiener 5": (lambda page: wiener_filter(page, 5, 30.0), _gray_page),
     "wiener 3x9": (lambda page: wiener_filter(page, (3, 9), 10.0), _gray_page),
+    "wiener colour 3x9": (
+        lambda page: wiener_color_filter(page, (3, 9), 0.1),
+        _gray_page,
+    ),
     "sauvola 25": (lambda page: binarize_sauvola(page, 25, 0.34), _gray_page),
     "sauvola 9x41": (
         lambda page: binarize_sauvola(page, (9, 41), 0.2, 4.0),

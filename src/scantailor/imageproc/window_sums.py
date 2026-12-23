@@ -4,12 +4,23 @@ A window is clipped at the image border. An even side reaches one pixel further
 before the centre than after, as OpenCV's default anchor sits at ``size // 2``.
 """
 
+from collections.abc import Iterator, Sequence
+
 import cv2
 import numpy as np
 from numpy.typing import NDArray
 
+from .row_bands import RowBand, row_bands
+
 # Side of a square window, or (width, height) of a rectangular one.
 WindowSize = int | tuple[int, int]
+
+# OpenCV's box filter keeps a row of float64 sums per window row. A window that
+# would make it keep more than this is summed by running column sums, which
+# hold one row but cost more per pixel.
+_LARGEST_BOX_BUFFER_BYTES = 32 << 20
+# Sums that running column sums hand over at once.
+_BAND_BYTES = 1 << 20
 
 
 def window_shape(window_size: WindowSize) -> tuple[int, int]:
@@ -90,12 +101,73 @@ def window_sum(
     Returns:
         NDArray[np.float64]: New array of the image's shape.
     """
+    window = covering_window(gray.shape, window_size)
+    row_bytes = gray.shape[1] * np.dtype(np.float64).itemsize
+    if window[1] * row_bytes > _LARGEST_BOX_BUFFER_BYTES:
+        sums = np.empty(gray.shape, dtype=np.float64)
+        bands = row_bands(gray.shape[0], 0, row_bytes, band_bytes=_BAND_BYTES)
+        running = running_window_sums(gray, window, bands, squared=squared)
+        for band, band_sums in zip(bands, running, strict=True):
+            sums[band.rows] = band_sums
+        return sums
     box_filter = cv2.sqrBoxFilter if squared else cv2.boxFilter
     summed = box_filter(
         gray.astype(np.float32),
         cv2.CV_64F,
-        covering_window(gray.shape, window_size),
+        window,
         normalize=False,
         borderType=cv2.BORDER_CONSTANT,
     )
     return np.asarray(summed, dtype=np.float64)
+
+
+def running_window_sums(
+    gray: NDArray[np.uint8],
+    window: tuple[int, int],
+    bands: Sequence[RowBand],
+    *,
+    squared: bool = False,
+) -> Iterator[NDArray[np.float64]]:
+    """Give the sums of ``window_sum`` a band at a time, for a window of any height.
+
+    One sum per column follows the window down the image, taking in the row that
+    enters it and dropping the row that leaves. Sums of whole numbers are exact,
+    so they do not drift.
+
+    Args:
+        gray (NDArray[np.uint8]): 2-D gray image. Not modified.
+        window (tuple[int, int]): Window width and height, from ``covering_window``.
+        bands (Sequence[RowBand]): Bands that cover the image from the top down.
+        squared (bool): Sum the squares.
+
+    Yields:
+        NDArray[np.float64]: New array with the sums of the band's own rows.
+    """
+    width, height = window
+    before = height // 2
+    after = height - before
+    rows, columns = gray.shape
+
+    def levels(row: int) -> NDArray[np.uint8] | NDArray[np.uint16]:
+        return np.square(gray[row], dtype=np.uint16) if squared else gray[row]
+
+    column_sums = np.zeros(columns, dtype=np.float64)
+    for row in range(min(rows, after - 1)):
+        column_sums += levels(row)
+    for band in bands:
+        sums = np.empty((band.stop - band.first, columns), dtype=np.float64)
+        for row in range(band.first, band.stop):
+            entering, leaving = row + after - 1, row - before - 1
+            if entering < rows:
+                column_sums += levels(entering)
+            if leaving >= 0:
+                column_sums -= levels(leaving)
+            sums[row - band.first] = column_sums
+        summed = cv2.boxFilter(
+            sums,
+            cv2.CV_64F,
+            (width, 1),
+            normalize=False,
+            borderType=cv2.BORDER_CONSTANT,
+        )
+        yield np.asarray(summed, dtype=np.float64)
