@@ -22,7 +22,7 @@ import numpy as np
 import pikepdf
 from jbig2 import encode_pdf_stream
 from numpy.typing import NDArray
-from PIL import Image
+from PIL import Image, TiffImagePlugin
 
 from scantailor.core.pdf_outline import carry_outline_and_labels
 from scantailor.core.pdf_pool import PdfCancelled, map_pool_progress
@@ -194,16 +194,21 @@ def _black_mask(image: NDArray[Any]) -> NDArray[np.bool_]:
 
 
 def _encode_g4(black: NDArray[np.bool_]) -> bytes:
-    """Return raw CCITT Group 4 data where black pixels are coded as black runs."""
+    """Return raw CCITT Group 4 data where black pixels are coded as black runs.
+
+    Each TIFF strip is coded on its own, while a PDF image is one Group 4 stream,
+    so the whole page has to be a single strip.
+    """
     pil = Image.fromarray(black).convert("1")
     buffer = io.BytesIO()
-    pil.save(buffer, format="TIFF", compression="group4")
+    whole_page = {TiffImagePlugin.ROWSPERSTRIP: pil.height}
+    pil.save(buffer, format="TIFF", compression="group4", tiffinfo=whole_page)
     buffer.seek(0)
     with Image.open(buffer) as tiff:
         tags = getattr(tiff, "tag_v2")
-        offsets, counts = tags[273], tags[279]
-    raw = buffer.getvalue()
-    return b"".join(raw[o : o + c] for o, c in zip(offsets, counts, strict=True))
+        (offset,) = tags[TiffImagePlugin.STRIPOFFSETS]
+        (count,) = tags[TiffImagePlugin.STRIPBYTECOUNTS]
+    return buffer.getvalue()[offset : offset + count]
 
 
 @dataclass(frozen=True)

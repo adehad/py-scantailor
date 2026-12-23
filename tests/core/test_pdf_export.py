@@ -70,8 +70,15 @@ def test_bilevel_page_round_trips_through_rendering(tmp_path: Path, codec: str):
     assert mismatch < 0.001
 
 
-def test_g4_stream_decodes_to_the_input_with_pikepdf(tmp_path: Path):
-    black = _text_page()
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [
+        pytest.param(400, 300, id="one TIFF strip"),
+        pytest.param(1600, 1200, id="taller than a default TIFF strip"),
+    ],
+)
+def test_g4_stream_decodes_to_the_input_with_pikepdf(tmp_path, width, height):
+    black = _text_page(width, height)
     out = tmp_path / "g4.pdf"
     export_pdf([(black, 300)], out, bilevel_codec="g4")
 
