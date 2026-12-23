@@ -5,11 +5,14 @@ pull the detected angle towards zero or towards their own edge. Only those are
 removed; other garbage is left in place.
 """
 
+from functools import partial
+
 import cv2
 import numpy as np
 from numpy.typing import NDArray
 
 from scantailor.core.models import Dpi
+from scantailor.imageproc.row_bands import RowBand, map_row_strips
 
 # Resolution below which no further halving is done; the brick is defined at
 # 150 DPI and scaled to the reduced resolution.
@@ -20,6 +23,10 @@ _BRICK_HEIGHT_AT_BRICK_DPI = 14
 _MIN_BRICK_PX = 1
 _INK = 0
 _WHITE = 255
+# Bytes of temporaries per pixel of a strip: the labels under the shadow at
+# most, and the mask of the touched pixels.
+_MARK_BYTES_PER_PIXEL = 5
+_WHITEN_BYTES_PER_PIXEL = 1
 
 
 def remove_horizontal_shadows(binary: NDArray[np.uint8], dpi: Dpi) -> NDArray[np.uint8]:
@@ -61,14 +68,39 @@ def remove_horizontal_shadows(binary: NDArray[np.uint8], dpi: Dpi) -> NDArray[np
     if not opened.any():
         return binary.copy()
 
-    seed = _upscale_integer_times(opened, ink.shape) & ink
     count, labels = cv2.connectedComponents(ink, connectivity=8)
+    # The labels take four bytes a pixel, so nothing else of the page's size is
+    # kept beside them and the rest is done a strip of rows at a time.
+    del ink
+    shadow = _upscale_integer_times(opened, binary.shape)
     touched = np.zeros(count, dtype=bool)
-    touched[np.unique(labels[seed == 1])] = True
-    touched[0] = False
+    mark = partial(_mark_touched, touched, labels, shadow)
+    map_row_strips(binary.shape, _MARK_BYTES_PER_PIXEL, mark)
+    del shadow, mark
     cleaned = binary.copy()
-    cleaned[touched[labels]] = _WHITE
+    whiten = partial(_whiten_touched, cleaned, touched, labels)
+    map_row_strips(binary.shape, _WHITEN_BYTES_PER_PIXEL, whiten)
     return cleaned
+
+
+def _mark_touched(
+    touched: NDArray[np.bool_],
+    labels: NDArray[np.int32],
+    shadow: NDArray[np.uint8],
+    strip: RowBand,
+) -> None:
+    """Set ``touched`` for every label that lies under the shadow in a strip."""
+    touched[labels[strip.rows][shadow[strip.rows] == 1]] = True
+
+
+def _whiten_touched(
+    cleaned: NDArray[np.uint8],
+    touched: NDArray[np.bool_],
+    labels: NDArray[np.int32],
+    strip: RowBand,
+) -> None:
+    """Paint the pixels of the touched labels white in a strip of ``cleaned``."""
+    cleaned[strip.rows][touched[labels[strip.rows]]] = _WHITE
 
 
 def _from_150_dpi(size: int, target_dpi: int) -> int:
