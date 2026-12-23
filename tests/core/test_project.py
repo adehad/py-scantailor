@@ -100,6 +100,48 @@ class TestImageMetadata:
 
         assert metadata.horizontal_dpi_status() == expected
 
+    @pytest.mark.parametrize(
+        ("width", "height", "dpi", "oversized"),
+        [
+            pytest.param(2480, 3508, 72, True, id="A4 at 300 tagged 72"),
+            pytest.param(1748, 2480, 72, True, id="A5 at 300 tagged 72"),
+            pytest.param(2480, 3508, 96, True, id="A4 at 300 tagged 96"),
+            pytest.param(1654, 2339, 72, True, id="A4 at 200 tagged 72"),
+            pytest.param(1238, 1750, 72, True, id="A4 at 150 tagged 72, trimmed"),
+            pytest.param(7016, 4961, 300, False, id="A3 spread"),
+            pytest.param(595, 842, 72, False, id="real A4 at 72"),
+            pytest.param(2480, 3508, 0, False, id="undefined"),
+        ],
+    )
+    def test_only_pages_larger_than_a2_are_oversized(
+        self, width, height, dpi, oversized
+    ):
+        metadata = ImageMetadata(width=width, height=height, dpi=Dpi.uniform(dpi))
+
+        assert metadata.is_oversized() is oversized
+
+    def test_a_new_dpi_needs_its_own_size_confirmation(self):
+        poster = ImageMetadata(
+            width=7000, height=10000, dpi=Dpi.uniform(200), size_confirmed=True
+        )
+
+        assert not poster.with_dpi(Dpi.uniform(200)).needs_dpi_check()
+        assert poster.with_dpi(Dpi.uniform(100)).needs_dpi_check()
+
+    def test_a_replaced_scan_needs_its_own_size_confirmation(self):
+        image_id = ImageId(file_path=Path("poster.tif"))
+        project = Project()
+        project.add_image(
+            image_id,
+            ImageMetadata(
+                width=7000, height=10000, dpi=Dpi.uniform(200), size_confirmed=True
+            ),
+        )
+
+        project.store_source_size(image_id, 20000, 30000)
+
+        assert project.images[0].metadata.needs_dpi_check()
+
     def test_dpi_status_uses_height_for_vertical_dpi(self):
         metadata = ImageMetadata(
             width=100, height=6000, dpi=Dpi(horizontal=300, vertical=300)

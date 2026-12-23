@@ -1,4 +1,4 @@
-"""Fix DPI dialog for images whose resolution is undefined."""
+"""Fix DPI dialog for images whose resolution is undefined or doubtful."""
 
 from pathlib import Path
 from typing import ClassVar, cast
@@ -44,30 +44,15 @@ _DPI_WARNINGS: dict[DpiStatus, str] = {
 _DPI_FIELD_MAX_LENGTH = 4
 
 
-def _is_dpi_ok(info: ImageInfo, dpi: Dpi) -> bool:
-    """Whether ``dpi`` is defined for the image; odd values only warrant a warning."""
-    return _metadata_with(info, dpi).is_dpi_ok()
-
-
-def _metadata_with(info: ImageInfo, dpi: Dpi) -> ImageMetadata:
-    """Return the image's metadata as it would be with ``dpi`` applied."""
-    return ImageMetadata(
-        width=info.metadata.width, height=info.metadata.height, dpi=dpi
-    )
-
-
 def _worst_status(statuses: list[DpiStatus]) -> DpiStatus:
     """Pick the status to show for several images: the first one that is not OK."""
     return next((status for status in statuses if status != DpiStatus.OK), DpiStatus.OK)
 
 
-def _dpi_text(dpi: Dpi) -> str:
-    """Format a DPI for display, with a placeholder when it is undefined."""
-    if dpi.is_null():
-        return "Undefined"
-    if dpi.horizontal == dpi.vertical:
-        return str(dpi.horizontal)
-    return f"{dpi.horizontal}x{dpi.vertical}"
+def _size_text(metadata: ImageMetadata) -> str:
+    """Format the page size the DPI gives, empty when the DPI is undefined."""
+    size = metadata.size_mm()
+    return f"{size[0]:.0f} x {size[1]:.0f} mm" if size else ""
 
 
 def _file_label(info: ImageInfo) -> str:
@@ -79,9 +64,10 @@ def _file_label(info: ImageInfo) -> str:
 class FixDpiDialog(QtWidgets.QDialog):
     """Dialog for correcting the DPI of images.
 
-    The first tab lists images whose DPI is undefined, the second all images.
-    Doubtful but defined values are accepted and flagged in the fields. OK
-    stays disabled until no image needs fixing.
+    The first tab lists images whose DPI is undefined or makes the page oversized,
+    the second all images. Other doubtful values are accepted and flagged in the
+    fields. OK stays disabled until no image needs fixing; ticking the box that
+    keeps large sizes settles the oversized ones.
     """
 
     DPI_PRESETS: ClassVar[list[tuple[str, int, int]]] = [
@@ -105,7 +91,7 @@ class FixDpiDialog(QtWidgets.QDialog):
         """
         super().__init__(parent)
         self._images = list(images)
-        self._effective: list[Dpi] = [info.metadata.dpi for info in self._images]
+        self._effective = [info.metadata for info in self._images]
         self._initial_text: tuple[str, str] = ("", "")
 
         self.ui = load_ui_widget(_UI_FOLDER / "FixDpiDialog.ui", self)
@@ -126,6 +112,9 @@ class FixDpiDialog(QtWidgets.QDialog):
         self._x_dpi = get_cwidget(self.ui, QtWidgets.QLineEdit, "xDpi")
         self._y_dpi = get_cwidget(self.ui, QtWidgets.QLineEdit, "yDpi")
         self._apply_btn = get_cwidget(self.ui, QtWidgets.QPushButton, "applyBtn")
+        self._keep_large_sizes = get_cwidget(
+            self.ui, QtWidgets.QCheckBox, "keepLargeSizes"
+        )
         self._button_box = get_cwidget(self.ui, QtWidgets.QDialogButtonBox, "buttonBox")
 
         self._dpi_combo.clear()
@@ -145,14 +134,17 @@ class FixDpiDialog(QtWidgets.QDialog):
         self._undefined_model = QtGui.QStandardItemModel(self)
         self._all_model = QtGui.QStandardItemModel(self)
         for model in (self._undefined_model, self._all_model):
-            model.setHorizontalHeaderLabels(["File", "DPI"])
+            model.setHorizontalHeaderLabels(
+                [self.tr("File"), self.tr("DPI"), self.tr("Page size")]
+            )
         self._undefined_view.setModel(self._undefined_model)
         self._all_pages_view.setModel(self._all_model)
 
         for row, info in enumerate(self._images):
             self._all_model.appendRow(self._make_row(row, info))
-            if not _is_dpi_ok(info, self._effective[row]):
+            if info.metadata.needs_dpi_check():
                 self._undefined_model.appendRow(self._make_row(row, info))
+        self._refresh_cells()
 
         for view in (self._undefined_view, self._all_pages_view):
             view.setSelectionMode(
@@ -160,6 +152,7 @@ class FixDpiDialog(QtWidgets.QDialog):
             )
             view.setRootIsDecorated(False)
             view.header().setStretchLastSection(True)
+            view.resizeColumnToContents(0)
 
     def _make_row(self, index: int, info: ImageInfo) -> list[QtGui.QStandardItem]:
         """Build the model row of one image.
@@ -169,15 +162,17 @@ class FixDpiDialog(QtWidgets.QDialog):
             info (ImageInfo): The image.
 
         Returns:
-            list[QtGui.QStandardItem]: Name and DPI cells.
+            list[QtGui.QStandardItem]: The name cell and the empty DPI and size
+                cells.
         """
         name_item = QtGui.QStandardItem(_file_label(info))
         name_item.setData(index, _ROW_INDEX_ROLE)
         name_item.setToolTip(str(info.id.file_path))
         name_item.setEditable(False)
-        dpi_item = QtGui.QStandardItem(_dpi_text(self._effective[index]))
-        dpi_item.setEditable(False)
-        return [name_item, dpi_item]
+        dpi_item, size_item = QtGui.QStandardItem(), QtGui.QStandardItem()
+        for item in (dpi_item, size_item):
+            item.setEditable(False)
+        return [name_item, dpi_item, size_item]
 
     def _connect_signals(self) -> None:
         """Connect widget signals."""
@@ -190,6 +185,8 @@ class FixDpiDialog(QtWidgets.QDialog):
         self._x_dpi.textChanged.connect(self._on_dpi_text_changed)
         self._y_dpi.textChanged.connect(self._on_dpi_text_changed)
         self._apply_btn.clicked.connect(self._apply_dpi)
+        self._keep_large_sizes.toggled.connect(self._refresh_cells)
+        self._keep_large_sizes.toggled.connect(self._update_controls)
 
     def _current_view(self) -> QtWidgets.QTreeView:
         """Return the tree view of the visible tab."""
@@ -220,7 +217,7 @@ class FixDpiDialog(QtWidgets.QDialog):
         """Show the DPI the selected images share; clear the fields if they differ."""
         selected = self._selected_image_indexes()
         shared = {
-            (self._effective[i].horizontal, self._effective[i].vertical)
+            (self._effective[i].dpi.horizontal, self._effective[i].dpi.vertical)
             for i in selected
         }
         horizontal, vertical = shared.pop() if len(shared) == 1 else (0, 0)
@@ -245,7 +242,10 @@ class FixDpiDialog(QtWidgets.QDialog):
             bool(selected)
             and not unchanged
             and entered is not None
-            and all(_is_dpi_ok(self._images[i], entered) for i in selected)
+            and all(self._effective[i].with_dpi(entered).is_dpi_ok() for i in selected)
+        )
+        self._keep_large_sizes.setVisible(
+            any(self._is_unconfirmed(metadata) for metadata in self._effective)
         )
         ok_button = self._button_box.button(
             QtWidgets.QDialogButtonBox.StandardButton.Ok
@@ -279,7 +279,7 @@ class FixDpiDialog(QtWidgets.QDialog):
             for field in (self._x_dpi, self._y_dpi):
                 self._decorate(field, DpiStatus.UNDEFINED)
             return
-        metadata = [_metadata_with(self._images[i], entered) for i in selected]
+        metadata = [self._effective[i].with_dpi(entered) for i in selected]
         self._decorate(
             self._x_dpi, _worst_status([m.horizontal_dpi_status() for m in metadata])
         )
@@ -312,33 +312,74 @@ class FixDpiDialog(QtWidgets.QDialog):
         if entered is None or not selected:
             return
         for index in selected:
-            self._effective[index] = entered
-        self._refresh_dpi_cells()
-        self._update_controls()
+            self._effective[index] = self._images[index].metadata.with_dpi(entered)
+        if any(self._is_unconfirmed(self._effective[i]) for i in selected):
+            # The tick was given for the sizes shown before, not for this one.
+            self._keep_large_sizes.setChecked(False)
+        self._refresh_cells()
+        self._prefill_from_selection()
 
-    def _refresh_dpi_cells(self) -> None:
-        """Show the current DPI of every row in both views."""
+    @staticmethod
+    def _is_unconfirmed(metadata: ImageMetadata) -> bool:
+        """Whether the page is oversized and nobody has said it really is."""
+        return metadata.is_oversized() and not metadata.size_confirmed
+
+    def _dpi_text(self, dpi: Dpi) -> str:
+        """Format a DPI for display, with a placeholder when it is undefined."""
+        if dpi.is_null():
+            return self.tr("Undefined")
+        if dpi.horizontal == dpi.vertical:
+            return str(dpi.horizontal)
+        return f"{dpi.horizontal}x{dpi.vertical}"
+
+    def _refresh_cells(self) -> None:
+        """Show the current DPI and page size of every row in both views."""
+        chosen = self._chosen()
         for model in (self._undefined_model, self._all_model):
             for row in range(model.rowCount()):
-                index = model.item(row, 0).data(_ROW_INDEX_ROLE)
-                model.item(row, 1).setText(_dpi_text(self._effective[index]))
+                metadata = chosen[model.item(row, 0).data(_ROW_INDEX_ROLE)]
+                model.item(row, 1).setText(self._dpi_text(metadata.dpi))
+                size_item = model.item(row, 2)
+                size_item.setText(_size_text(metadata))
+                size_item.setData(
+                    QtGui.QBrush(Qt.GlobalColor.red)
+                    if self._is_unconfirmed(metadata)
+                    else None,
+                    Qt.ItemDataRole.ForegroundRole,
+                )
 
     def images_needing_fix(self) -> list[ImageId]:
-        """Return the images whose current DPI is still undefined."""
+        """Return the images whose DPI is undefined or whose size is unconfirmed."""
         return [
             info.id
-            for info, dpi in zip(self._images, self._effective, strict=True)
-            if not _is_dpi_ok(info, dpi)
+            for info, metadata in zip(self._images, self._chosen(), strict=True)
+            if metadata.needs_dpi_check()
         ]
 
-    def get_dpi_changes(self) -> dict[ImageId, Dpi]:
-        """Return the DPI chosen for every image whose value changed.
+    def _chosen(self) -> list[ImageMetadata]:
+        """Return each image's metadata as the controls now stand."""
+        if not self._keep_large_sizes.isChecked():
+            return self._effective
+        return [
+            metadata.model_copy(update={"size_confirmed": True})
+            if self._is_unconfirmed(metadata)
+            else metadata
+            for metadata in self._effective
+        ]
+
+    def get_changes(self) -> dict[ImageId, ImageMetadata]:
+        """Return the metadata of every image given a DPI or a confirmed size.
+
+        A scan can finish decoding while the dialog is open and turn out to have
+        other pixel sides. It keeps those, and the size shown here stays
+        unconfirmed for it.
 
         Returns:
-            dict[ImageId, Dpi]: New DPI by image.
+            dict[ImageId, ImageMetadata]: New metadata by image.
         """
-        return {
-            info.id: dpi
-            for info, dpi in zip(self._images, self._effective, strict=True)
-            if dpi != info.metadata.dpi
-        }
+        changes = {}
+        for info, metadata in zip(self._images, self._chosen(), strict=True):
+            changed = metadata.with_pixels(info.metadata.width, info.metadata.height)
+            if changed != info.metadata:
+                changes[info.id] = changed
+        return changes

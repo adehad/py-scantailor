@@ -1572,6 +1572,36 @@
         <source>%1 (page %2)</source>
         <translation type="vanished">%1 (página %2)</translation>
     </message>
+    <message>
+        <location filename="../app/ui/dialogs/fix_dpi.py" line="138"/>
+        <source>File</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Arquivo</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/fix_dpi.py" line="138"/>
+        <source>Page size</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Tamanho da página</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/fix_dpi.py" line="330"/>
+        <source>Undefined</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Indefinido</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/FixDpiDialog.ui" line="140"/>
+        <source>Keep the DPI of pages larger than A2 (posters, maps)</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Manter o DPI das páginas maiores que A2 (cartazes, mapas)</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/FixDpiDialog.ui" line="137"/>
+        <source>Tick this if the paper really is that large. Pages this large can need many gigabytes of memory.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Marque se o papel for realmente desse tamanho. Páginas tão grandes podem precisar de muitos gigabytes de memória.</translation>
+    </message>
 </context>
 <context>
     <name>HelpButton</name>

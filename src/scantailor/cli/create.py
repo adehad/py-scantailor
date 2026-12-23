@@ -104,7 +104,7 @@ def _create_from_folder(
         raise CliError(ExitCode.INPUT, msg)
     pages = _read_pages(files)
     if dpi is not None:
-        pages = [(image, _with_dpi(meta, dpi)) for image, meta in pages]
+        pages = [(image, meta.with_dpi(Dpi.uniform(dpi))) for image, meta in pages]
     elif any(not meta.is_dpi_ok() for _, meta in pages):
         msg = "some images have no usable DPI; pass --dpi to set one for all"
         raise CliError(ExitCode.INPUT, msg)
@@ -167,9 +167,17 @@ def _read_pages(files: list[Path]) -> list[tuple[ImageId, ImageMetadata]]:
     return pages
 
 
-def _with_dpi(metadata: ImageMetadata, dpi: int) -> ImageMetadata:
-    """Return a copy of ``metadata`` with the given uniform resolution."""
-    return metadata.model_copy(update={"dpi": Dpi.uniform(dpi)})
+def _warn_of_oversized(pages: list[tuple[ImageId, ImageMetadata]]) -> None:
+    """Log the pages whose resolution makes them larger than A2."""
+    oversized = [image for image, metadata in pages if metadata.is_oversized()]
+    if oversized:
+        logger.warning(
+            "{} of {} pages are larger than A2 at their DPI and may need a lot of "
+            "memory, the first is {}; pass --dpi if their DPI is wrong",
+            len(oversized),
+            len(pages),
+            oversized[0].file_path.name,
+        )
 
 
 def _write_project(
@@ -182,6 +190,7 @@ def _write_project(
     source_kind: str,
 ) -> CreateReport:
     """Save a project holding ``pages`` and create its output folder."""
+    _warn_of_oversized(pages)
     out_dir = output_directory.resolve()
     project = Project(
         output_directory=out_dir,

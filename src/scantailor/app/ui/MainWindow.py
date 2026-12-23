@@ -1261,7 +1261,7 @@ class MainWindowManager:
         dpi = Dpi(horizontal=horizontal, vertical=vertical)
         if info.metadata.dpi == dpi:
             return
-        info.metadata = info.metadata.model_copy(update={"dpi": dpi})
+        info.metadata = info.metadata.with_dpi(dpi)
         self.modified = True
         self._refresh_dpi_overrides()
         self._invalidate_thumbnails()
@@ -2482,25 +2482,23 @@ class MainWindowManager:
         return True
 
     def _fix_dpi_of_opened_project(self, project: Project) -> bool | None:
-        """Ask for the DPI of stored images that have none, as on opening in C++.
+        """Ask about stored images whose DPI is undefined or makes them oversized.
 
         Args:
             project (Project): A freshly loaded project; updated in place.
 
         Returns:
-            bool | None: Whether any DPI was changed, or None if the user cancelled.
+            bool | None: Whether anything was changed, or None if the user cancelled.
         """
-        if all(info.metadata.is_dpi_ok() for info in project.images):
+        if not any(info.metadata.needs_dpi_check() for info in project.images):
             return False
         dialog = self.fix_dpi_dialog_factory(list(project.images), self.ui)
         if not self._run_dialog(dialog):
             return None
-        changes = dialog.get_dpi_changes()
+        changes = dialog.get_changes()
         for info in project.images:
             if info.id in changes:
-                info.metadata = info.metadata.model_copy(
-                    update={"dpi": changes[info.id]}
-                )
+                info.metadata = changes[info.id]
         return bool(changes)
 
     def _warn_cannot_open(self, path: pathlib.Path, error: Exception) -> None:
@@ -2739,18 +2737,19 @@ class MainWindowManager:
         dialog = self.fix_dpi_dialog_factory(list(project.images), self.ui)
         if not self._run_dialog(dialog):
             return
-        changes = dialog.get_dpi_changes()
+        changes = dialog.get_changes()
         if not changes:
             return
+        self.modified = True
+        dpi_changed = False
         for info in project.images:
             if info.id in changes:
-                info.metadata = info.metadata.model_copy(
-                    update={"dpi": changes[info.id]}
-                )
-        self.modified = True
-        self._refresh_dpi_overrides()
-        self._invalidate_thumbnails()
-        self._request_render()
+                dpi_changed |= changes[info.id].dpi != info.metadata.dpi
+                info.metadata = changes[info.id]
+        if dpi_changed:
+            self._refresh_dpi_overrides()
+            self._invalidate_thumbnails()
+            self._request_render()
 
     def showRelinkingDialog(self) -> None:
         """Let the user point the folders of the project's images elsewhere."""
@@ -3020,28 +3019,25 @@ class MainWindowManager:
     def _fix_dpi_of_new_pages(
         self, pages: PageMetadata, *, force: bool = False
     ) -> PageMetadata | None:
-        """Ask for the DPI of new images when any has an undefined one.
+        """Ask for the DPI of new images when any is undefined or oversized.
 
         Args:
             pages (PageMetadata): Metadata read from the image files.
-            force (bool): Ask even when every image has a defined DPI, as the
+            force (bool): Ask even when no image needs it, as the
                 files dialog's "Fix DPIs, even if they look OK" box requests.
 
         Returns:
             PageMetadata | None: The pages with the chosen DPI applied, or None
                 when the user cancelled.
         """
-        if not force and all(metadata.is_dpi_ok() for _, metadata in pages):
+        if not force and not any(meta.needs_dpi_check() for _, meta in pages):
             return pages
         infos = [ImageInfo(id=image_id, metadata=meta) for image_id, meta in pages]
         dialog = self.fix_dpi_dialog_factory(infos, self.ui)
         if not self._run_dialog(dialog):
             return None
-        changes = dialog.get_dpi_changes()
-        return [
-            (image_id, meta.model_copy(update={"dpi": changes.get(image_id, meta.dpi)}))
-            for image_id, meta in pages
-        ]
+        changes = dialog.get_changes()
+        return [(image_id, changes.get(image_id, meta)) for image_id, meta in pages]
 
     def _install_project(
         self,

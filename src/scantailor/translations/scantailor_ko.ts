@@ -1706,6 +1706,36 @@
         <source>%1 (page %2)</source>
         <translation type="vanished">%1 (페이지 %2)</translation>
     </message>
+    <message>
+        <location filename="../app/ui/dialogs/fix_dpi.py" line="138"/>
+        <source>File</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>파일</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/fix_dpi.py" line="138"/>
+        <source>Page size</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>페이지 크기</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/fix_dpi.py" line="330"/>
+        <source>Undefined</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>정의되지 않음</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/FixDpiDialog.ui" line="140"/>
+        <source>Keep the DPI of pages larger than A2 (posters, maps)</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>A2보다 큰 페이지의 DPI 유지(포스터, 지도)</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/FixDpiDialog.ui" line="137"/>
+        <source>Tick this if the paper really is that large. Pages this large can need many gigabytes of memory.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>용지가 실제로 이만큼 크면 선택하세요. 이렇게 큰 페이지에는 수 기가바이트의 메모리가 필요할 수 있습니다.</translation>
+    </message>
 </context>
 <context>
     <name>HelpButton</name>

@@ -25,6 +25,9 @@ _MM_PER_INCH = 25.4
 _MIN_RELIABLE_DPI = 150
 _MAX_DPI = 9999
 _MAX_PHYSICAL_SIZE_MM = 500
+# A2, the size of a two-page A3 spread, plus 2% for rounding. A larger page more
+# often comes from a wrong DPI than from large paper.
+_MAX_USUAL_AREA_MM2 = 420 * 594 * 1.02
 
 
 class DpiStatus(IntEnum):
@@ -44,11 +47,61 @@ class ImageMetadata(BaseModel):
         width (int): Image width in pixels.
         height (int): Image height in pixels.
         dpi (Dpi): Resolution of the image.
+        size_confirmed (bool): Whether the user said an oversized page really is
+            as large as ``dpi`` makes it.
     """
 
     width: int = Field(default=0, ge=0)
     height: int = Field(default=0, ge=0)
     dpi: Dpi = Field(default_factory=Dpi)
+    size_confirmed: bool = False
+
+    def with_dpi(self, dpi: Dpi) -> ImageMetadata:
+        """Return the metadata with another DPI, whose page size is unconfirmed.
+
+        Args:
+            dpi (Dpi): The resolution to set.
+
+        Returns:
+            ImageMetadata: This object if it already has that DPI, else a copy.
+        """
+        if dpi == self.dpi:
+            return self
+        return self.model_copy(update={"dpi": dpi, "size_confirmed": False})
+
+    def with_pixels(self, width: int, height: int) -> ImageMetadata:
+        """Return the metadata with other pixel sides, whose size is unconfirmed.
+
+        Args:
+            width (int): Image width in pixels.
+            height (int): Image height in pixels.
+
+        Returns:
+            ImageMetadata: This object if it already has those sides, else a copy.
+        """
+        if (width, height) == (self.width, self.height):
+            return self
+        return self.model_copy(
+            update={"width": width, "height": height, "size_confirmed": False}
+        )
+
+    def size_mm(self) -> tuple[float, float] | None:
+        """Return the page's width and height in mm, or None without a DPI."""
+        if not self.is_dpi_ok():
+            return None
+        return (
+            _MM_PER_INCH * self.width / self.dpi.horizontal,
+            _MM_PER_INCH * self.height / self.dpi.vertical,
+        )
+
+    def is_oversized(self) -> bool:
+        """Check whether the DPI makes the page larger than A2."""
+        size = self.size_mm()
+        return size is not None and size[0] * size[1] > _MAX_USUAL_AREA_MM2
+
+    def needs_dpi_check(self) -> bool:
+        """Check whether the user has to set the DPI or confirm the page size."""
+        return not self.is_dpi_ok() or (self.is_oversized() and not self.size_confirmed)
 
     def is_dpi_ok(self) -> bool:
         """Check that the DPI is defined on both axes.
@@ -545,9 +598,7 @@ class Project(BaseModel):
             info.metadata.width,
             info.metadata.height,
         )
-        info.metadata = info.metadata.model_copy(
-            update={"width": width, "height": height}
-        )
+        info.metadata = info.metadata.with_pixels(width, height)
         return True
 
     def restore_removed_half(self, image_id: ImageId) -> list[PageId]:

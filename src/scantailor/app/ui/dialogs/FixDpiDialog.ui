@@ -6,7 +6,7 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>339</width>
+    <width>420</width>
     <height>339</height>
    </rect>
   </property>
@@ -129,6 +129,16 @@
        </spacer>
       </item>
      </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QCheckBox" name="keepLargeSizes">
+     <property name="toolTip">
+      <string>Tick this if the paper really is that large. Pages this large can need many gigabytes of memory.</string>
+     </property>
+     <property name="text">
+      <string>Keep the DPI of pages larger than A2 (posters, maps)</string>
+     </property>
     </widget>
    </item>
    <item>
