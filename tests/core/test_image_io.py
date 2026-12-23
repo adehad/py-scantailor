@@ -1,15 +1,18 @@
 """Tests for scantailor.core.image_io."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from PIL import Image
 
+from scantailor.core import image_io
 from scantailor.core.image_io import (
     ImageLoadError,
     UnsupportedImageFormatError,
     list_image_pages,
+    list_page_sources,
     load_image,
     write_image,
 )
@@ -187,6 +190,120 @@ def test_a_multipage_tiff_cut_inside_a_page_directory_raises_a_load_error(
         list_image_pages(path)
     with pytest.raises(ImageLoadError):
         load_image(ImageId(file_path=path, page=1))
+
+
+def _decoding_bytes_per_pixel(path: Path) -> list[float]:
+    """Bytes each page of a file takes to decode, over its pixels."""
+    return [
+        page.decoding_bytes / (page.metadata.width * page.metadata.height)
+        for page in list_page_sources(path)
+    ]
+
+
+def test_decoders_that_hold_more_than_the_page_cost_more_to_decode(
+    tmp_path: Path,
+) -> None:
+    colour = Image.new("RGB", (40, 30))
+    colour.save(tmp_path / "baseline.jpg")
+    colour.save(tmp_path / "progressive.jpg", progressive=True)
+    colour.save(
+        tmp_path / "progressive.mpo",
+        save_all=True,
+        append_images=[colour],
+        progressive=True,
+    )
+    colour.convert("CMYK").save(tmp_path / "four_inks.jpg", progressive=True)
+    colour.save(tmp_path / "lossless.webp", lossless=True)
+    colour.save(tmp_path / "wavelets.jp2")
+    colour.save(tmp_path / "wavelets_named.jpg", format="JPEG2000")
+    colour.convert("RGBA").save(tmp_path / "wavelets_with_alpha.jp2")
+    pages = [Image.new("L", (12, 10 + index)) for index in range(3)]
+    pages[0].save(tmp_path / "pages.tif", save_all=True, append_images=pages[1:])
+
+    (baseline,) = _decoding_bytes_per_pixel(tmp_path / "baseline.jpg")
+    costs = {
+        path.name: _decoding_bytes_per_pixel(path)[0]
+        for path in tmp_path.iterdir()
+        if path.name != "baseline.jpg"
+    }
+    of_pages = [
+        page.decoding_bytes for page in list_page_sources(tmp_path / "pages.tif")
+    ]
+
+    assert (
+        baseline
+        < costs["progressive.jpg"]
+        < costs["four_inks.jpg"]
+        < costs["lossless.webp"]
+        < costs["wavelets.jp2"]
+        < costs["wavelets_with_alpha.jp2"]
+    )
+    assert costs["progressive.mpo"] == costs["progressive.jpg"]
+    assert costs["wavelets_named.jpg"] == costs["wavelets.jp2"]
+    assert of_pages[0] < of_pages[1] < of_pages[2]
+
+
+def test_a_strip_that_does_not_compress_adds_its_size_to_the_decoding_cost(
+    tmp_path: Path,
+) -> None:
+    noise = np.random.default_rng(5).integers(0, 256, (60, 80, 3), dtype=np.uint8)
+    plain = Image.new("RGB", (80, 60))
+    for name, image in (("noise.tif", noise), ("plain.tif", plain)):
+        Image.fromarray(np.asarray(image)).save(
+            tmp_path / name, compression="tiff_lzw", tiffinfo={278: 60}
+        )
+    Image.fromarray(noise).save(tmp_path / "stored.tif", compression="raw")
+
+    (dear,) = list_page_sources(tmp_path / "noise.tif")
+    (cheap,) = list_page_sources(tmp_path / "plain.tif")
+    (stored,) = list_page_sources(tmp_path / "stored.tif")
+
+    assert dear.decoding_bytes - cheap.decoding_bytes > noise.size * 0.9
+    assert stored.decoding_bytes < cheap.decoding_bytes
+
+
+@pytest.mark.parametrize("suffix", [".webp", ".jp2"])
+def test_a_decoder_handed_the_whole_file_costs_its_size_more(
+    tmp_path: Path, suffix: str
+) -> None:
+    noise = np.random.default_rng(5).integers(0, 256, (60, 80, 3), dtype=np.uint8)
+    options = {"lossless": True} if suffix == ".webp" else {}
+    Image.fromarray(noise).save(tmp_path / f"noise{suffix}", **options)
+    Image.new("RGB", (80, 60)).save(tmp_path / f"plain{suffix}", **options)
+
+    (dear,) = list_page_sources(tmp_path / f"noise{suffix}")
+    (cheap,) = list_page_sources(tmp_path / f"plain{suffix}")
+
+    larger_by = (tmp_path / f"noise{suffix}").stat().st_size - (
+        tmp_path / f"plain{suffix}"
+    ).stat().st_size
+    assert larger_by > 1000
+    assert dear.decoding_bytes - cheap.decoding_bytes == larger_by
+
+
+@pytest.mark.parametrize(
+    ("tags", "held"),
+    [
+        ({279: (5, 9, 7)}, 9),
+        ({279: (5,), 325: (4, 12)}, 12),
+        ({279: "9216", 325: b"\x09\x16"}, 0),
+        ({279: (0xFFFFFFFF,)}, 100),
+    ],
+    ids=[
+        "the largest strip, not all of them",
+        "a tile",
+        "counts stored as text or bytes",
+        "no more than the 100-byte file",
+    ],
+)
+def test_a_compressed_tiff_holds_its_largest_strip_or_tile(
+    tmp_path: Path, tags: dict, held: int
+) -> None:
+    path = tmp_path / "page.tif"
+    path.write_bytes(bytes(100))
+    page = SimpleNamespace(format="TIFF", info={"compression": "tiff_lzw"}, tag_v2=tags)
+
+    assert image_io._compressed_bytes_held(page, path) == held
 
 
 def test_single_page_file_enumerates_as_page_zero(tmp_path: Path) -> None:

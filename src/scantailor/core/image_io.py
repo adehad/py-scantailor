@@ -24,7 +24,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, BinaryIO, Final
+from typing import Any, BinaryIO, Final, NamedTuple
 
 import cv2
 import numpy as np
@@ -406,6 +406,56 @@ def _select_page(image: Image.Image, path: Path, zero_based_page: int) -> None:
     _seek_frame(image, zero_based_page)
 
 
+class PageSource(NamedTuple):
+    """One page of an image file, as its headers describe it.
+
+    Attributes:
+        image_id (ImageId): File and page; multi-page TIFFs have 1-based page
+            numbers and any other file is page 0.
+        metadata (ImageMetadata): Size and resolution of the page, upright.
+        decoding_bytes (float): Most a process takes while ``load_image``
+            decodes the page at full size, besides what it held before.
+    """
+
+    image_id: ImageId
+    metadata: ImageMetadata
+    decoding_bytes: float
+
+
+def list_page_sources(path: Path) -> list[PageSource]:
+    """List the pages of an image file from one reading of its headers.
+
+    Args:
+        path (Path): Image file to inspect.
+
+    Returns:
+        list[PageSource]: One entry per page, in file order.
+
+    Raises:
+        FileNotFoundError: If ``path`` does not exist.
+        UnsupportedImageFormatError: If the format is not recognised.
+        ImageLoadError: If the headers are damaged.
+    """
+    path = Path(path)
+    with _open(path) as image:
+        frames = _frame_count(image, path)
+        pages: list[PageSource] = []
+        for index in range(max(frames, 1)):
+            try:
+                image.seek(index)
+                metadata = _metadata_of(image)
+                decoding = _decoding_bytes(image, path)
+            except _DAMAGED_FILE_ERRORS as exc:
+                raise ImageLoadError(
+                    f"Cannot read page {index + 1} of {path}: {exc}"
+                ) from exc
+            page = index + 1 if frames > 1 else 0
+            pages.append(
+                PageSource(ImageId(file_path=path, page=page), metadata, decoding)
+            )
+        return pages
+
+
 def list_image_pages(path: Path) -> list[tuple[ImageId, ImageMetadata]]:
     """List the pages of an image file with metadata, without decoding pixels.
 
@@ -423,22 +473,63 @@ def list_image_pages(path: Path) -> list[tuple[ImageId, ImageMetadata]]:
         UnsupportedImageFormatError: If the format is not recognised.
         ImageLoadError: If the headers are damaged.
     """
-    path = Path(path)
-    with _open(path) as image:
-        frames = _frame_count(image, path)
-        if frames <= 1:
-            return [(ImageId(file_path=path, page=0), _metadata_of(image))]
-        pages: list[tuple[ImageId, ImageMetadata]] = []
-        for index in range(frames):
-            try:
-                image.seek(index)
-                metadata = _metadata_of(image)
-            except _DAMAGED_FILE_ERRORS as exc:
-                raise ImageLoadError(
-                    f"Cannot read page {index + 1} of {path}: {exc}"
-                ) from exc
-            pages.append((ImageId(file_path=path, page=index + 1), metadata))
-        return pages
+    return [(page.image_id, page.metadata) for page in list_page_sources(path)]
+
+
+# What a process takes at most while ``load_image`` decodes a page, in bytes
+# per pixel of the page, read off resident memory on Windows and Linux for
+# colour pages: Pillow's own four bytes and the three of the pixels made from
+# them. On top comes what the decoder holds of the file; see
+# ``_compressed_bytes_held``.
+_DECODING_BYTES_PER_PIXEL: Final = 9.25
+# libjpeg holds the coefficients of a progressive JPEG until its last scan.
+_PROGRESSIVE_JPEG_BYTES_PER_SAMPLE: Final = 1.25
+# OpenJPEG decodes every sample into a 32-bit number.
+_JPEG_2000_BYTES_PER_SAMPLE: Final = 4.5
+# libwebp decodes a lossless page into 32-bit pixels and hands Pillow a copy.
+_WEBP_DECODING_BYTES_PER_PIXEL: Final = 18.5
+_JPEG_FORMATS: Final = frozenset({"JPEG", "MPO"})
+# These decoders are handed the whole file.
+_FORMATS_READ_WHOLE: Final = frozenset({"WEBP", "JPEG2000"})
+_TAG_STRIP_BYTE_COUNTS: Final = 279
+_TAG_TILE_BYTE_COUNTS: Final = 325
+
+
+def _decoding_bytes(image: Image.Image, path: Path) -> float:
+    """Most a process takes to decode the current page of an opened image."""
+    width, height = image.size
+    samples = len(image.getbands())
+    per_pixel = _DECODING_BYTES_PER_PIXEL
+    if image.format == "JPEG2000":
+        per_pixel += _JPEG_2000_BYTES_PER_SAMPLE * samples
+    elif image.format == "WEBP":
+        per_pixel = _WEBP_DECODING_BYTES_PER_PIXEL
+    elif image.format in _JPEG_FORMATS and image.info.get("progression"):
+        per_pixel += _PROGRESSIVE_JPEG_BYTES_PER_SAMPLE * samples
+    return per_pixel * width * height + _compressed_bytes_held(image, path)
+
+
+def _compressed_bytes_held(image: Image.Image, path: Path) -> int:
+    """Bytes of the file its decoder holds at once for the current page.
+
+    libwebp and OpenJPEG are handed the whole file. libtiff holds one strip or
+    tile of a compressed TIFF as it is stored; Pillow reads an uncompressed
+    one itself, a row at a time. A file cannot hold more than its size.
+    """
+    file_size = path.stat().st_size
+    if image.format in _FORMATS_READ_WHOLE:
+        return file_size
+    tags = getattr(image, "tag_v2", None)
+    if image.format != "TIFF" or tags is None or image.info.get("compression") == "raw":
+        return 0
+    counts = [
+        count
+        for tag in (_TAG_STRIP_BYTE_COUNTS, _TAG_TILE_BYTE_COUNTS)
+        if isinstance(listed := tags.get(tag), tuple)
+        for count in listed
+        if isinstance(count, int)
+    ]
+    return min(max(counts, default=0), file_size)
 
 
 def _has_gray_palette(image: Image.Image) -> bool:
