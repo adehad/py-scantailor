@@ -88,6 +88,7 @@ _OTHER_VALUES: _Values = {
     "despeckle_factor": 2.5,
     "binarization.wolf_lower_bound": 220,
     "dewarp_min_span_percent": 100,
+    "dewarping.mode": "marginal",
     "distortion_model": {
         "top": ((20, 40), (180, 30), (340, 40)),
         "bottom": ((20, 330), (340, 330)),
@@ -96,8 +97,30 @@ _OTHER_VALUES: _Values = {
     "fill_zones": (_ZONE | {"properties": {"color": (200, 9, 9)}},),
     "auto_picture_zones_shape": {"sensitivity": 50},
 }
-# Output measures this angle anew in every render.
+# Output measures this angle itself.
 _MEASURED = "dewarping.post_deskew_angle"
+_AUTO: _Values = {"dewarping.mode": "auto"}
+# Evening out the light changes this page only when it is light on dark.
+_MARGINAL: _Values = {"dewarping.mode": "marginal", "black_on_white": False}
+_NOT_LEVELLED = _MARGINAL | {"dewarping.post_deskew": False}
+_NOT_NORMALIZED: _Values = {"binarization.normalize_illumination": False}
+# More settings to change, with others that let a stale result show.
+_MORE_CASES: list[tuple[str, _Values]] = [
+    ("output_dpi.horizontal", _AUTO),
+    ("black_on_white", _AUTO),
+    ("dewarping.mode", _AUTO),
+    ("binarization.normalize_illumination", _MARGINAL),
+    ("color_common.normalize_illumination", _MARGINAL | _NOT_NORMALIZED),
+    ("color_common.fill_outside_page_box", _NOT_LEVELLED),
+    ("color_mode", _MARGINAL | {"color_mode": "colorOrGray"}),
+    ("splitting.color_foreground", _MARGINAL | _SPLIT),
+    (
+        "dewarping.post_deskew",
+        _MARGINAL | {"color_common.fill_outside_page_box": True},
+    ),
+    ("depth_perception", _MARGINAL),
+    ("despeckle_level", _SEGMENTED),
+]
 
 
 def _scan() -> NDArray[np.uint8]:
@@ -149,8 +172,13 @@ def _change(stages: StageSequence, changes: _Values) -> None:
 
 @pytest.fixture(autouse=True)
 def skew_after_dewarping(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Find a skew after dewarping, which the page is too small to show clearly."""
-    monkeypatch.setattr(post_deskew, "find_post_deskew_angle", lambda gray: 2.0)
+    """Find a skew after dewarping, which the page is too small to show clearly.
+
+    It differs from page to page, so that one left from another page shows.
+    """
+    monkeypatch.setattr(
+        post_deskew, "find_post_deskew_angle", lambda gray: 1 + float(gray.mean()) % 1
+    )
 
 
 def _render(
@@ -189,6 +217,7 @@ def _assert_same_as_fresh(stages: StageSequence, memo: OutputMemo) -> PipelineRe
     assert _different(reused, fresh) == []
     assert reused.metadata["OUTPUT"] == fresh.metadata["OUTPUT"]
     assert reused.distortion_model == fresh.distortion_model
+    assert reused.dewarp_metrics == fresh.dewarp_metrics
     return fresh
 
 
@@ -222,10 +251,17 @@ def _change_to_other_value(stages: StageSequence, setting: str) -> None:
     pytest.fail(f"add another value of {setting} to _OTHER_VALUES")
 
 
-@pytest.mark.parametrize("setting", [s for s in _settings(Params) if s != _MEASURED])
-def test_a_render_after_changing_any_setting_equals_a_fresh_one(setting):
-    needs = [needed for name, needed in _NEEDS.items() if setting.startswith(name)]
-    stages, memo = _stages(**(needs[0] if needs else {})), OutputMemo()
+def _needs(setting: str) -> _Values:
+    needs = (needed for name, needed in _NEEDS.items() if setting.startswith(name))
+    return next(needs, {})
+
+
+@pytest.mark.parametrize(
+    ("setting", "needs"),
+    [(s, _needs(s)) for s in _settings(Params) if s != _MEASURED] + _MORE_CASES,
+)
+def test_a_render_after_changing_any_setting_equals_a_fresh_one(setting, needs):
+    stages, memo = _stages(**needs), OutputMemo()
     before = _render(stages, memo)
     # Otherwise the next render starts from the source and proves nothing.
     assert memo.last is not None
@@ -277,7 +313,19 @@ def test_a_render_after_changing_the_geometry_or_changing_it_back_is_a_fresh_one
     _assert_same_as_fresh(before, memo)
 
 
+def test_a_page_left_blank_reports_no_curves_of_an_earlier_render():
+    stages, memo = _stages(**_AUTO), OutputMemo()
+    stages.select_content_filter.set_manual_content(PAGE, ContentBox())
+    assert _render(stages, memo).dewarp_metrics is not None
+    _change(stages, {"color_common.fill_margins": True})
+
+    blank = _assert_same_as_fresh(stages, memo)
+
+    assert blank.dewarp_metrics is None
+
+
 _NORMALIZE = "normalize_illumination_gray"
+_WARP = "compute_dewarp_maps"
 
 
 class _Calls:
@@ -286,8 +334,12 @@ class _Calls:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.ran: list[str] = []
         self._watch(monkeypatch, pipeline, "render_transformed")
+        self._watch(monkeypatch, pipeline, "detect_distortion_model")
+        self._watch(monkeypatch, pipeline, "build_marginal_model")
+        self._watch(monkeypatch, post_deskew, "find_post_deskew_angle")
         for name in (
             _NORMALIZE,
+            _WARP,
             "_wiener_gray",
             "_smooth_gray",
             "detect_picture_mask",
@@ -309,22 +361,42 @@ class _Calls:
 
 _DESPECKLE = {"despeckle_level": "aggressive"}
 _THRESHOLD = {"binarization.method": "sauvola"}
+_DEPTH = {"depth_perception": 2.5}
+_FILL_ZONES = {"fill_zones": _OTHER_VALUES["fill_zones"]}
 _NEW_INK = ["_binarize", "_morphological_smooth", "despeckle_image"]
+_NEW_GRAY_AND_INK = ["_wiener_gray", "_smooth_gray", *_NEW_INK]
 
 
 @pytest.mark.parametrize(
-    ("mode", "change", "expected"),
+    ("mode", "dewarping", "change", "expected"),
     [
-        ("bw", _DESPECKLE, ["despeckle_image"]),
-        ("bw", _THRESHOLD, _NEW_INK),
-        ("mixed", _DESPECKLE, [_NORMALIZE, "despeckle_image"]),
-        ("mixed", _THRESHOLD, [_NORMALIZE, "_wiener_gray", "_smooth_gray", *_NEW_INK]),
+        ("bw", "off", _DESPECKLE, ["despeckle_image"]),
+        ("bw", "off", _THRESHOLD, _NEW_INK),
+        ("bw", "auto", _DESPECKLE, ["despeckle_image"]),
+        ("bw", "auto", _THRESHOLD, _NEW_INK),
+        ("bw", "auto", _DEPTH, [_NORMALIZE, _WARP, *_NEW_GRAY_AND_INK]),
+        ("bw", "manual", _THRESHOLD, _NEW_INK),
+        ("bw", "marginal", _DESPECKLE, ["despeckle_image"]),
+        (
+            "bw",
+            "marginal",
+            _DEPTH,
+            ["find_post_deskew_angle", _NORMALIZE, _WARP, *_NEW_GRAY_AND_INK],
+        ),
+        ("mixed", "off", _DESPECKLE, [_NORMALIZE, "despeckle_image"]),
+        ("mixed", "off", _THRESHOLD, [_NORMALIZE, *_NEW_GRAY_AND_INK]),
+        ("mixed", "auto", _DESPECKLE, [_NORMALIZE, _WARP, "despeckle_image"]),
+        ("mixed", "manual", _DESPECKLE, [_NORMALIZE, _WARP, "despeckle_image"]),
     ],
 )
-def test_an_edit_runs_only_the_steps_it_changes(monkeypatch, mode, change, expected):
-    stages = _stages(**{"color_mode": mode, "dewarping.mode": "off"})
+def test_an_edit_runs_only_the_steps_it_changes(
+    monkeypatch, mode, dewarping, change, expected
+):
+    stages = _stages(**{"color_mode": mode, "dewarping.mode": dewarping})
     memo = OutputMemo()
-    _render(stages, memo)
+    found = _render(stages, memo).distortion_model
+    if found is not None:
+        stages.output_filter.store_distortion_model(PAGE, found)
     _change(stages, change)
     fresh = _render(stages, None)
     calls = _Calls(monkeypatch)
@@ -333,6 +405,32 @@ def test_an_edit_runs_only_the_steps_it_changes(monkeypatch, mode, change, expec
 
     assert calls.ran == expected
     assert _different(reused, fresh) == []
+
+
+def test_fill_zones_are_dewarped_with_a_page_that_is_not(monkeypatch):
+    stages, memo = _stages(**_FILL_ZONES), OutputMemo()
+    _render(stages, memo)
+    _change(stages, _DESPECKLE)
+    calls = _Calls(monkeypatch)
+
+    reused = _render(stages, memo)
+
+    assert calls.ran == [_WARP, "despeckle_image"]
+    assert _different(reused, _render(stages, None)) == []
+
+
+def test_a_page_whose_curves_cannot_be_used_stays_reported_as_not_dewarped(monkeypatch):
+    def fail(*_args: Any) -> None:
+        raise ValueError
+
+    monkeypatch.setattr(generator, _WARP, fail)
+    stages, memo = _stages(), OutputMemo()
+    _render(stages, memo)
+    _change(stages, _DESPECKLE)
+
+    fresh = _assert_same_as_fresh(stages, memo)
+
+    assert not fresh.metadata["OUTPUT"]["was_dewarped"]
 
 
 _RIGHT_HALF = PageId(image_id=PAGE.image_id, sub_page=SubPage.RIGHT_PAGE)
@@ -380,5 +478,6 @@ def test_kept_arrays_cannot_be_written_to():
     result = _render(_stages(), memo)
 
     assert memo.last is not None and result.output_extras is not None
-    for array in (memo.last.gray, memo.last.ink, result.output_extras.page):
+    steps = memo.last
+    for array in (steps.gray, steps.keep, steps.ink, result.output_extras.page):
         assert array is not None and not array.flags.writeable

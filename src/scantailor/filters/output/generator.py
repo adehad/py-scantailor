@@ -7,6 +7,7 @@ with binarization, despeckling, dewarping, and other processing.
 from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
+from typing import Self
 
 import cv2
 import numpy as np
@@ -22,7 +23,9 @@ from scantailor.core.zones import (
     Zone,
     ZoneCategory,
 )
+from scantailor.dewarping.auto_model import DewarpMetrics
 from scantailor.dewarping.dewarper import CylindricalSurfaceDewarper
+from scantailor.dewarping.distortion_model import DistortionModel
 from scantailor.dewarping.raster_dewarper import (
     InterpolationMethod,
     compute_dewarp_maps,
@@ -111,9 +114,12 @@ _EDGE_SMOOTHING_PATTERNS = (
 _BILEVEL_GRAY_SPLIT = 128
 _COLOR_CHANNELS = 3
 
-# Settings that do not change the ink before despeckling, nor the gray page and
-# picture mask before binarising. Leaving one out only costs a recomputation,
-# while listing one that matters shows the user a stale page.
+# Settings that do not change the ink before despeckling, the gray page and
+# picture mask before binarising, the skew left after dewarping, and the page
+# curves. Leaving one out only costs a recomputation, while listing one that
+# matters shows the user a stale page. Each step's list holds all of the list
+# of the step after it, so a kept result always comes with the ones it was made
+# from.
 _UNREAD_BEFORE_DESPECKLING = {"despeckle_level": True, "despeckle_factor": True}
 _UNREAD_BEFORE_BINARISING = {
     **_UNREAD_BEFORE_DESPECKLING,
@@ -131,6 +137,29 @@ _UNREAD_BEFORE_BINARISING = {
         "morphological_smoothing",
     },
 }
+# ``fill_margins`` is not here, because with it on a page without content is
+# left blank before its curves are looked for.
+_UNREAD_BY_POST_DESKEW = {
+    **_UNREAD_BEFORE_DESPECKLING,
+    "binarization": {
+        *_UNREAD_BEFORE_BINARISING["binarization"],
+        "savitzky_golay_smoothing",
+        "color_segmenter",
+    },
+    "color_common": {
+        "fill_offcut",
+        "filling_color",
+        "wiener_coef",
+        "wiener_window_size",
+        "posterization",
+    },
+    "dewarping": {"post_deskew_angle"},
+    "picture_shape": True,
+    "picture_zones": True,
+    "auto_picture_zones_shape": True,
+    "fill_zones": True,
+}
+_UNREAD_BY_DETECTION = {**_UNREAD_BY_POST_DESKEW, "depth_perception": True}
 
 
 @dataclass
@@ -142,7 +171,14 @@ class OutputSteps:
         params: The output parameters.
         black_on_white: The measured polarity; None when it was not needed.
         view: The page at output resolution, before Output changes it.
+        detected: The page curves automatic or marginal dewarping found, None in
+            place of the model when there are none, with the metrics of
+            automatic dewarping. None when nothing was detected.
+        post_deskew_angle: The skew measured after dewarping; None before that.
         gray: Black and white output only: the gray page that is binarised.
+        was_dewarped: True when ``gray`` and ``ink`` are dewarped.
+        keep: The dewarped mask of the kept area that goes with ``gray``, eight
+            pixels to a byte; None when it was not dewarped or all is kept.
         picture: Mixed output only: the detected picture mask.
         ink: The binary page before despeckling, 0 is ink.
     """
@@ -151,7 +187,11 @@ class OutputSteps:
     params: Params
     black_on_white: bool | None = None
     view: NDArray[np.uint8] | None = None
+    detected: tuple[DistortionModel | None, DewarpMetrics | None] | None = None
+    post_deskew_angle: float | None = None
     gray: NDArray[np.uint8] | None = None
+    was_dewarped: bool = False
+    keep: NDArray[np.uint8] | None = None
     picture: NDArray[np.bool_] | None = None
     ink: NDArray[np.uint8] | None = None
 
@@ -164,23 +204,30 @@ class OutputSteps:
         Returns:
             OutputSteps: A new record without the results that would differ.
         """
+        # A render stores the curves it detects in ``distortion_model``, where
+        # only manual dewarping reads them.
+        curves = {} if params.dewarping.is_manual() else {"distortion_model": True}
 
         def same(unread: dict) -> bool:
-            mine, theirs = self.params, params
+            mine, theirs, unread = self.params, params, unread | curves
             return mine.model_dump(exclude=unread) == theirs.model_dump(exclude=unread)
 
         steps = replace(self, params=params)
         if self.params.output_dpi != params.output_dpi:
             steps.view = None
+        if not same(_UNREAD_BY_DETECTION):
+            steps.detected = None
+        if not same(_UNREAD_BY_POST_DESKEW):
+            steps.post_deskew_angle = None
         if not same(_UNREAD_BEFORE_BINARISING):
-            steps.gray = steps.picture = None
+            steps.gray = steps.keep = steps.picture = None
         if not same(_UNREAD_BEFORE_DESPECKLING):
             steps.ink = None
         return steps
 
     def freeze(self) -> None:
         """Make the arrays read-only, because later renders share them."""
-        for array in (self.view, self.gray, self.picture, self.ink):
+        for array in (self.view, self.gray, self.keep, self.picture, self.ink):
             if array is not None:
                 array.flags.writeable = False
 
@@ -364,23 +411,29 @@ def generate_output(
     # Python frees an array only once no frame refers to it, and the names
     # here would keep the page as it was before dewarping to the end.
     del image, layout
+    # Colour segmentation needs the page's colours besides its gray.
+    gray = None if steps is None or render.color_segmentation else steps.gray
     if params.needs_dewarping() and dewarper is not None:
-        page = _dewarp_page(page, params, render, dewarper, dbg)
+        if steps is None or gray is None:
+            page = _dewarp_page(page, params, render, dewarper, dbg)
+        elif steps.was_dewarped:
+            page = _dewarp_masks(page, params, dewarper, steps)
 
     fill_masks, was_dewarped = page.fill_zones, page.was_dewarped
     if params.color_mode == ColorMode.BLACK_AND_WHITE:
-        gray, ink_colors = None if steps is None else steps.gray, None
-        if gray is None or render.color_segmentation:
+        ink_colors = None
+        if gray is None:
             gray, ink_colors = _binarization_gray(
                 page.image, params, render, page.layout, dbg
             )
+            if steps is not None:
+                steps.gray, steps.was_dewarped = gray, was_dewarped
+                steps.keep = _packed(page.layout.keep)
         binary = None if steps is None else steps.ink
         keep = page.layout.keep if binary is None else None
         # The steps from here on set a page's memory peak, and the page's own
         # pixels and masks would only add to it.
         del page
-        if steps is not None:
-            steps.gray = gray
         if binary is None:
             binary = _binarized_and_cropped(gray, keep, params, dbg)
             del gray, keep
@@ -605,6 +658,101 @@ def _rasterize_fill_zones(
     )
 
 
+@dataclass(frozen=True)
+class _Warp:
+    """The dewarping of a page and the rotation after it, for its pixels and masks.
+
+    Attributes:
+        maps: Where each output pixel comes from, for ``remap_with_maps``.
+        angle: Rotation after dewarping in degrees, positive clockwise.
+    """
+
+    maps: tuple[NDArray[np.float32], NDArray[np.float32]]
+    angle: float
+
+    @classmethod
+    def build(
+        cls,
+        dewarper: CylindricalSurfaceDewarper,
+        shape: tuple[int, int],
+        params: Params,
+    ) -> Self | None:
+        """Work out the maps; None when the distortion model is unusable."""
+        size = (shape[1], shape[0])
+        try:
+            maps = compute_dewarp_maps(
+                dewarper, size, output_model_domain(dewarper, size)
+            )
+        except _DEWARPING_ERRORS as error:
+            logger.warning(
+                "Dewarping skipped, the distortion model is unusable: {}", error
+            )
+            return None
+        return cls(maps, applied_post_deskew_angle(params))
+
+    def pixels(self, array: NDArray[np.uint8], background: int) -> NDArray[np.uint8]:
+        """Warp an image, giving pixels from outside it the level ``background``."""
+        warped = remap_with_maps(array, self.maps, background)
+        if not self.angle:
+            return warped
+        return _apply_post_deskew(warped, self.angle, background)
+
+    def mask(self, mask: NDArray[np.bool_]) -> NDArray[np.bool_]:
+        """Warp a mask; pixels from outside it are False."""
+        warped = remap_with_maps(
+            mask.astype(np.uint8) * _MASK_ON, self.maps, 0, InterpolationMethod.NEAREST
+        )
+        if self.angle:
+            warped = _apply_post_deskew(warped, self.angle, 0)
+        return warped == _MASK_ON
+
+    def fill_zones(self, zones: Sequence[_FillMask]) -> tuple[_FillMask, ...]:
+        """Warp the masks of fill zones."""
+        return tuple(replace(zone, inside=self.mask(zone.inside)) for zone in zones)
+
+
+def _packed(area: Area | None) -> NDArray[np.uint8] | None:
+    """Pack a drawn mask eight pixels to a byte; None for polygons and no area."""
+    return np.packbits(area, axis=1) if isinstance(area, np.ndarray) else None
+
+
+def _dewarp_masks(
+    page: _PageGeometry,
+    params: Params,
+    source: DewarperSource,
+    steps: OutputSteps,
+) -> _PageGeometry:
+    """Dewarp what a page still needs once its gray page is dewarped already.
+
+    Args:
+        page (_PageGeometry): The page on the input image's grid.
+        params (scantailor.filters.output.params.Params): Output parameters.
+        source (Any): The page's dewarper, already built.
+        steps (OutputSteps): Holds the dewarped gray page, and the ink if that
+            can be reused, which then needs no kept area.
+
+    Returns:
+        _PageGeometry: The page with its fill zones and kept area dewarped, but
+            not its pixels.
+    """
+    height, width = page.image.shape[:2]
+    keep: NDArray[np.bool_] | None = None
+    if steps.ink is None and steps.keep is not None:
+        keep = np.unpackbits(steps.keep, axis=1, count=width).view(np.bool_)
+    zones = page.fill_zones
+    if zones:
+        assert isinstance(source, CylindricalSurfaceDewarper)
+        warp = _Warp.build(source, (height, width), params)
+        assert warp is not None
+        zones = warp.fill_zones(zones)
+    return replace(
+        page,
+        layout=_PageLayout(page_outline=None, page=None, keep=keep),
+        fill_zones=zones,
+        was_dewarped=True,
+    )
+
+
 def _dewarp_page(
     page: _PageGeometry,
     params: Params,
@@ -641,48 +789,27 @@ def _dewarp_page(
     dewarper = (
         source if isinstance(source, CylindricalSurfaceDewarper) else source(gray)
     )
-    if dewarper is None:
+    warp = None
+    if dewarper is not None:
+        warp = _Warp.build(dewarper, page.image.shape[:2], params)
+    if warp is None:
         return replace(page, layout=replace(page.layout, normalized=normalized))
-
-    height, width = page.image.shape[:2]
-    try:
-        maps = compute_dewarp_maps(
-            dewarper, (width, height), output_model_domain(dewarper, (width, height))
-        )
-    except _DEWARPING_ERRORS as error:
-        logger.warning("Dewarping skipped, the distortion model is unusable: {}", error)
-        return replace(page, layout=replace(page.layout, normalized=normalized))
-
-    angle = applied_post_deskew_angle(params)
-
-    def warp(array: NDArray[np.uint8], background: int) -> NDArray[np.uint8]:
-        warped = remap_with_maps(array, maps, background)
-        return _apply_post_deskew(warped, angle, background) if angle else warped
-
-    def warp_mask(mask: NDArray[np.bool_]) -> NDArray[np.bool_]:
-        warped = remap_with_maps(
-            mask.astype(np.uint8) * _MASK_ON, maps, 0, InterpolationMethod.NEAREST
-        )
-        return (_apply_post_deskew(warped, angle, 0) if angle else warped) == _MASK_ON
 
     layout = page.layout
     layers = page.picture_layers
-    dewarped = warp(page.image, _WHITE if params.black_on_white else 0)
+    dewarped = warp.pixels(page.image, _WHITE if params.black_on_white else 0)
     if dbg is not None:
         dbg.add(dewarped, "dewarped")
     return _PageGeometry(
         image=dewarped,
         layout=_PageLayout(
             page_outline=None,
-            page=None if layout.page is None else warp_mask(draw_area(layout.page)),
-            keep=None if layout.keep is None else warp_mask(draw_area(layout.keep)),
-            normalized=None if normalized is None else warp(normalized, _WHITE),
+            page=None if layout.page is None else warp.mask(draw_area(layout.page)),
+            keep=None if layout.keep is None else warp.mask(draw_area(layout.keep)),
+            normalized=None if normalized is None else warp.pixels(normalized, _WHITE),
         ),
-        picture_layers=None if layers is None else layers.each_mask_through(warp_mask),
-        fill_zones=tuple(
-            _FillMask(warp_mask(zone.inside), zone.properties)
-            for zone in page.fill_zones
-        ),
+        picture_layers=None if layers is None else layers.each_mask_through(warp.mask),
+        fill_zones=warp.fill_zones(page.fill_zones),
         was_dewarped=True,
     )
 
