@@ -1,6 +1,7 @@
 """Thumbnails before Output are reused or made from a shrunk source when they can be."""
 
 from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
 
 import cv2
@@ -10,6 +11,7 @@ from PySide6 import QtCore, QtGui
 
 from scantailor.app.ui import page_renderer
 from scantailor.app.ui.page_renderer import render_thumbnail
+from scantailor.app.ui.source_cache import SourceCache
 from scantailor.app.ui.thumbnails.render_memo import (
     ReducedSource,
     ThumbnailMemo,
@@ -19,6 +21,7 @@ from scantailor.core import pipeline
 from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi, ImageId, Margins, PageId
 from scantailor.core.page_source import load_page
+from scantailor.core.stage_params import apply_stage_params, collect_stage_params
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.page_split.layout_type import LayoutType
 from scantailor.filters.select_content.content_box import ContentBox
@@ -83,6 +86,21 @@ def full_renders(monkeypatch: pytest.MonkeyPatch) -> list[FilterStage]:
         return real(image, page_id, sequence, options)
 
     monkeypatch.setattr(pipeline, "process_page", counting)
+    return seen
+
+
+@pytest.fixture
+def detection_decodes(monkeypatch: pytest.MonkeyPatch) -> list[float | None]:
+    """Record the resolution of every decode a thumbnail makes to detect."""
+    seen: list[float | None] = []
+    real = page_renderer.load_page
+
+    def counting(image_id, overrides=None, min_dpi=None):
+        if min_dpi is not None:
+            seen.append(min_dpi)
+        return real(image_id, overrides, min_dpi)
+
+    monkeypatch.setattr(page_renderer, "load_page", counting)
     return seen
 
 
@@ -173,16 +191,163 @@ class TestShrunkSource:
 
         assert full_renders == [FilterStage.PAGE_LAYOUT]
 
-    def test_an_edit_of_a_detecting_stage_needs_the_full_size_source(
-        self, page: PageId, full_renders: list[FilterStage]
+    def test_a_deskew_edit_that_leaves_nothing_to_detect_decodes_nothing(
+        self,
+        page: PageId,
+        full_renders: list[FilterStage],
+        detection_decodes: list[float | None],
     ) -> None:
         stages, memo = _stored(page), ThumbnailMemo()
         render_thumbnail(page, stages, FilterStage.SELECT_CONTENT, BOX, memo=memo)
         stages.deskew_filter.set_manual_angle(page, -2.0)
+        full_renders.clear()
 
-        render_thumbnail(page, stages, FilterStage.SELECT_CONTENT, BOX, memo=memo)
+        thumbnail = render_thumbnail(
+            page, stages, FilterStage.SELECT_CONTENT, BOX, memo=memo
+        )
 
-        assert full_renders == [FilterStage.SELECT_CONTENT] * 2
+        assert full_renders == []
+        assert detection_decodes == []
+        expected = render_thumbnail(
+            page, stages, FilterStage.SELECT_CONTENT, BOX, memo=ThumbnailMemo()
+        )
+        actual, wanted = _pixels(thumbnail), _pixels(expected)
+        assert actual.shape == wanted.shape
+        assert np.abs(actual.astype(int) - wanted.astype(int)).mean() < 3.0
+
+    @pytest.mark.parametrize("on_screen", [False, True])
+    def test_a_deskew_edit_detects_the_content_from_the_pixels_the_batch_reads(
+        self, page, full_renders, detection_decodes, on_screen
+    ):
+        """The page on screen is decoded already and is not decoded again."""
+        overrides = {page.image_id: Dpi.uniform(600)}
+        sources = SourceCache()
+        if on_screen:
+            sources.load(page.image_id, overrides)
+        stages, memo = _stored(page), ThumbnailMemo()
+        stages.select_content_filter.reset_content_to_auto(page)
+        show = partial(
+            render_thumbnail,
+            page,
+            stages,
+            FilterStage.SELECT_CONTENT,
+            BOX,
+            overrides,
+            sources,
+            memo=memo,
+        )
+        show()
+        show()
+        stages.deskew_filter.set_manual_angle(page, -2.0)
+        full_renders.clear()
+        in_batch = StageSequence()
+        apply_stage_params(in_batch, collect_stage_params(stages, [page]))
+
+        show()
+
+        assert full_renders == []
+        assert detection_decodes == ([] if on_screen else [pipeline.DETECTION_DPI])
+        scan = load_page(page.image_id, overrides, pipeline.DETECTION_DPI)
+        pipeline.detect_geometry(
+            scan.pixels,
+            page,
+            in_batch,
+            pipeline.PipelineOptions(end_stage=FilterStage.SELECT_CONTENT, dpi=600.0),
+            full_size=scan.full_size,
+        )
+        assert collect_stage_params(stages, [page]) == collect_stage_params(
+            in_batch, [page]
+        )
+
+    @pytest.mark.parametrize(("size", "dpi"), [((1800, 1350), 300), ((1200, 900), 200)])
+    def test_a_scan_replaced_before_detection_reads_it_gets_its_own_geometry(
+        self, page, monkeypatch, size, dpi
+    ):
+        stages, memo = _stored(page), ThumbnailMemo()
+        stages.select_content_filter.reset_content_to_auto(page)
+        reported = []
+        show = partial(
+            render_thumbnail,
+            page,
+            on_source_size=lambda _image, width, height: reported.append(
+                (width, height)
+            ),
+            end_stage=FilterStage.SELECT_CONTENT,
+            max_size=BOX,
+        )
+        show(sequence=stages, memo=memo)
+        stages.deskew_filter.set_manual_angle(page, -2.0)
+        fresh = StageSequence()
+        apply_stage_params(fresh, collect_stage_params(stages, [page]))
+        pixels = np.full(size, 225, np.uint8)
+        pixels[300:700:40, 200:700] = 30
+        real = page_renderer.load_page
+
+        def replace_then_load(image_id, overrides=None, min_dpi=None):
+            write_image(image_id.file_path, pixels, Dpi.uniform(dpi))
+            return real(image_id, overrides, min_dpi)
+
+        monkeypatch.setattr(page_renderer, "load_page", replace_then_load)
+
+        thumbnail = show(sequence=stages, memo=memo)
+
+        wanted = show(sequence=fresh, memo=ThumbnailMemo())
+        assert collect_stage_params(stages, [page]) == collect_stage_params(
+            fresh, [page]
+        )
+        np.testing.assert_array_equal(_pixels(thumbnail), _pixels(wanted))
+        assert reported[1:] == [(size[1], size[0])] * 2
+
+    def test_a_page_found_settled_is_not_asked_again_for_an_edit_after_detection(
+        self, page, monkeypatch
+    ):
+        stages, memo = _stored(page), ThumbnailMemo()
+        show = partial(
+            render_thumbnail, page, stages, FilterStage.PAGE_LAYOUT, BOX, memo=memo
+        )
+        show()
+        stages.deskew_filter.set_manual_angle(page, -2.0)
+        show()
+        show()
+        asked = []
+        real = pipeline.detect_geometry
+        monkeypatch.setattr(
+            pipeline,
+            "detect_geometry",
+            lambda *args, **kwargs: asked.append(1) or real(*args, **kwargs),
+        )
+
+        for margin in (20.0, 30.0):
+            stages.page_layout_filter.set_margins(
+                page, Margins(top=margin, bottom=margin, left=margin, right=margin)
+            )
+            show()
+
+        assert asked == []
+
+    def test_a_view_too_tight_for_the_shrunk_source_uses_the_pixels_just_detected_on(
+        self, page, full_renders, detection_decodes
+    ):
+        pixels = np.full((1200, 900), 225, np.uint8)
+        pixels[560:660:20, 380:560] = 30
+        write_image(page.image_id.file_path, pixels, Dpi.uniform(300))
+        stages, memo = _stored(page), ThumbnailMemo()
+        stages.select_content_filter.reset_content_to_auto(page)
+        show = partial(
+            render_thumbnail, page, stages, FilterStage.PAGE_LAYOUT, BOX, memo=memo
+        )
+        show()
+        stages.deskew_filter.set_manual_angle(page, 0.0)
+        full_renders.clear()
+
+        thumbnail = show()
+
+        assert full_renders == []
+        assert detection_decodes == [pipeline.DETECTION_DPI]
+        actual, wanted = _pixels(thumbnail), _pixels(show())
+        assert full_renders == [FilterStage.PAGE_LAYOUT]
+        assert actual.shape == wanted.shape
+        assert np.abs(actual.astype(int) - wanted.astype(int)).mean() < 3.0
 
     def test_an_earlier_stage_of_a_settled_page_uses_the_shrunk_source(
         self, page: PageId, full_renders: list[FilterStage]
@@ -194,25 +359,29 @@ class TestShrunkSource:
 
         assert full_renders == [FilterStage.SELECT_CONTENT]
 
-    def test_a_later_stage_than_any_rendered_needs_the_full_size_source(
-        self, page: PageId, full_renders: list[FilterStage]
+    def test_a_later_stage_than_any_rendered_uses_the_shrunk_source(
+        self,
+        page: PageId,
+        full_renders: list[FilterStage],
+        detection_decodes: list[float | None],
     ) -> None:
         stages, memo = _stored(page), ThumbnailMemo()
-        render_thumbnail(page, stages, FilterStage.PAGE_SPLIT, BOX, memo=memo)
+        render_thumbnail(page, stages, FilterStage.FIX_ORIENTATION, BOX, memo=memo)
 
         render_thumbnail(page, stages, FilterStage.DESKEW, BOX, memo=memo)
 
-        assert full_renders == [FilterStage.PAGE_SPLIT, FilterStage.DESKEW]
+        assert full_renders == [FilterStage.FIX_ORIENTATION]
+        assert detection_decodes == []
 
-    def test_a_box_too_large_for_the_shrunk_source_needs_the_full_size_source(
+    def test_a_box_too_large_for_the_shrunk_source_needs_the_full_size_source_once(
         self, page: PageId, full_renders: list[FilterStage]
     ) -> None:
+        large = QtCore.QSize(180, 180)
         stages, memo = _stored(page), ThumbnailMemo()
         render_thumbnail(page, stages, FilterStage.DESKEW, BOX, memo=memo)
 
-        render_thumbnail(
-            page, stages, FilterStage.DESKEW, QtCore.QSize(400, 400), memo=memo
-        )
+        for stage in (FilterStage.DESKEW, FilterStage.SELECT_CONTENT):
+            render_thumbnail(page, stages, stage, large, memo=memo)
 
         assert full_renders == [FilterStage.DESKEW] * 2
 
@@ -224,22 +393,14 @@ class TestDetection:
         stages, memo = StageSequence(), ThumbnailMemo()
         stages.page_split_filter.set_layout_type(page, LayoutType.SINGLE_PAGE_UNCUT)
 
-        render_thumbnail(page, stages, FilterStage.DESKEW, BOX, memo=memo)
-        render_thumbnail(page, stages, FilterStage.DESKEW, BOX, memo=memo)
-        render_thumbnail(page, stages, FilterStage.DESKEW, BOX, memo=memo)
+        first, second, third = (
+            render_thumbnail(page, stages, FilterStage.DESKEW, BOX, memo=memo)
+            for _ in range(3)
+        )
 
         assert stages.deskew_filter.settings.is_params_set(page)
-        assert full_renders == [FilterStage.DESKEW] * 2
-
-    def test_a_page_never_rendered_in_full_needs_the_full_size_source(
-        self, page: PageId, full_renders: list[FilterStage]
-    ) -> None:
-        stages, memo = _stored(page), ThumbnailMemo()
-        render_thumbnail(page, stages, FilterStage.FIX_ORIENTATION, BOX, memo=memo)
-
-        render_thumbnail(page, stages, FilterStage.DESKEW, BOX, memo=memo)
-
-        assert full_renders == [FilterStage.FIX_ORIENTATION, FilterStage.DESKEW]
+        assert second is not first
+        assert third is second
 
 
 @pytest.fixture

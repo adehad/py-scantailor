@@ -37,12 +37,6 @@ class ReducedSource:
     full_size: tuple[int, int]
     dpi: Dpi
 
-    @property
-    def scale(self) -> float:
-        """The smaller of the two ratios of reduced to full size."""
-        height, width = self.pixels.shape[:2]
-        return min(width / self.full_size[0], height / self.full_size[1])
-
 
 class _SizedLru[Value]:
     """Least-recently-used map that evicts by total size rather than count."""
@@ -148,7 +142,7 @@ class ThumbnailMemo:
             self._images.put(key, image, image.sizeInBytes())
 
     def is_settled(self, digest: Hashable) -> bool:
-        """Tell whether a full render left these parameters as it found them.
+        """Tell whether a render left these parameters as it found them.
 
         Args:
             digest (Hashable): Digest of the parameters of the stages that can
@@ -164,7 +158,7 @@ class ThumbnailMemo:
             return True
 
     def settle(self, digest: Hashable) -> None:
-        """Record that a full render left these parameters as it found them.
+        """Record that a render left these parameters as it found them.
 
         Args:
             digest (Hashable): As for ``is_settled``.
