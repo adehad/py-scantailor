@@ -40,6 +40,7 @@ from scantailor.core.image_io import (
 )
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage, page_name
 from scantailor.core.output_reuse import build_record, is_reusable, output_params_hash
+from scantailor.core.page_geometry import build_transformation, transformation_dpi
 from scantailor.core.page_source import DpiOverrides, load_page
 from scantailor.core.pipeline import (
     DETECTION_DPI,
@@ -88,6 +89,7 @@ from scantailor.filters.output.split_output import (
     ORIGINAL_BACKGROUND_DIR,
     write_split_images,
 )
+from scantailor.filters.page_layout.page_rect import rect_size_mm
 from scantailor.filters.page_layout.params import ContentSize
 
 DEFAULT_DPI = 300.0
@@ -525,7 +527,7 @@ class _PagePrice:
         output_bytes_per_sheet_pixel (float): Price of the page's Output
             settings.
         own_sheet_mm (tuple[float, float]): Width and height of the page's
-            whole source, turned upright, with its margins.
+            view after Deskew, with its margins.
         aligned (bool): Whether Page Layout grows the page to the sheet the
             aligned pages share.
         dots_per_square_mm (float): Pixels the page renders per square
@@ -578,16 +580,17 @@ def largest_page_bytes(
     sheet at the page's output resolution. Page Layout grows every aligned
     page to one sheet in millimetres: the largest among the pages whose layout
     it has stored, or the size it is frozen at. The content box is not known
-    before detection, so a page counts as its whole turned source with its margins,
-    and while the size is not frozen the shared sheet grows to the widest and
-    the tallest of the batch's aligned pages. Before Output has the sheet a
-    page costs by its scan: what decoding it takes, what detecting on it
-    takes, and what resampling it into the sheet takes.
+    before detection, so a page counts as its whole view after Deskew, with its
+    margins, and while the size is not frozen the shared sheet grows to the
+    widest and the tallest of the batch's aligned pages. Before Output has the
+    sheet a page costs by its whole scan, which each half of a spread loads:
+    what decoding it takes, what detecting on it takes, and what resampling it
+    into the sheet takes.
 
     Args:
         stages (StageSequence): Stages whose Output settings and Page Layout
             sizes, margins and alignment price each page, turned as Fix
-            Orientation has it.
+            Orientation and Deskew have it and cut as Page Split has it.
         pages (Sequence[PageId]): Pages of the batch.
         default_dpi (float): Source resolution assumed when neither
             ``dpi_overrides`` nor the file defines one.
@@ -624,10 +627,8 @@ def largest_page_bytes(
             gray_in_output = KEPT_GRAY_BYTES_PER_SCAN_PIXEL * scan_pixels
         page_layout = layout.get_params(page)
         margins = page_layout.hard_margins_mm
-        rotation = stages.fix_orientation_filter.get_rotation(page.image_id)
-        width_mm, height_mm = rotation.rotate_dimensions(
-            source.width / dpi.horizontal * _MM_PER_INCH,
-            source.height / dpi.vertical * _MM_PER_INCH,
+        width_mm, height_mm = _deskewed_page_size_mm(
+            stages, page, (source.width, source.height), dpi
         )
         prices.append(
             _PagePrice(
@@ -657,6 +658,37 @@ def largest_page_bytes(
             max([shared[1], *(height for _, height in aligned)]),
         )
     return math.ceil(max((price.bytes_on(shared) for price in prices), default=0))
+
+
+def _deskewed_page_size_mm(
+    stages: StageSequence, page: PageId, source_size: tuple[int, int], dpi: Dpi
+) -> tuple[float, float]:
+    """Width and height of the view Deskew leaves of a page.
+
+    The content box lies in that view, and fills it when content detection is
+    off. A layout that Page Split would detect again can come out wider than
+    the stored one, so such a page counts as its whole scan.
+    """
+    orientation = stages.fix_orientation_filter
+    rotation = orientation.get_rotation(page.image_id)
+    width, height = rotation.rotate_dimensions(*source_size)
+    oriented_size = (round(width), round(height))
+    if stages.page_split_filter.keeps_stored_layout(
+        page,
+        oriented_size,
+        rotation.degrees,
+        orientation.trim_crop_area(page.image_id, oriented_size),
+    ):
+        xform = build_transformation(
+            stages, page, oriented_size, dpi, FilterStage.DESKEW
+        )
+    else:
+        xform = ImageTransformation.from_size(
+            *oriented_size, transformation_dpi(dpi, rotation.degrees)
+        )
+        deskew = stages.deskew_filter
+        deskew.apply_geometry(xform, deskew.get_params(page))
+    return rect_size_mm(xform, xform.resulting_rect)
 
 
 def _detection_bytes(scan_pixels: float, dpi: Dpi) -> float:

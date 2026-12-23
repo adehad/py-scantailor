@@ -40,6 +40,7 @@ from scantailor.core.pipeline import (
 )
 from scantailor.core.settings import BlackOnWhiteDetection
 from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.filters.fix_orientation.image_trim import ImageTrim
 from scantailor.filters.output.binarization import BinarizationMethod
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.output.despeckle import DespeckleLevel
@@ -47,6 +48,7 @@ from scantailor.filters.output.dewarping_options import DewarpingMode
 from scantailor.filters.page_layout.alignment import Alignment
 from scantailor.filters.page_layout.params import ContentSize
 from scantailor.filters.page_split.layout_type import LayoutType
+from scantailor.filters.page_split.page_layout import PageLayout, PageLayoutType
 from scantailor.filters.select_content import content_finder
 
 _SLACK = 64 << 10
@@ -621,6 +623,78 @@ class TestLargestPageBytes:
 
         bytes_per_pixel = OUTPUT_BYTES_PER_SHEET_PIXEL[ColorMode.BLACK_AND_WHITE]
         assert priced == pytest.approx(bytes_per_pixel * 300 * 300, abs=1)
+
+    def test_a_half_is_priced_by_its_side_of_the_cut_until_the_cut_goes_stale(
+        self, tmp_path
+    ):
+        source = tmp_path / "spread.tif"
+        write_image(source, np.zeros((500, 300), np.uint8), Dpi.uniform(300))
+        image_id = ImageId(file_path=source)
+        halves = [
+            PageId(image_id=image_id, sub_page=SubPage.LEFT_PAGE),
+            PageId(image_id=image_id, sub_page=SubPage.RIGHT_PAGE),
+        ]
+        stages = StageSequence()
+        for page in halves:
+            _without_margins(stages, page)
+        orientation = stages.fix_orientation_filter
+        orientation.rotate_clockwise(image_id)
+        # Turned, the scan is 500 x 300 and the trim cuts 30 pixels off its top.
+        orientation.set_trim(image_id, ImageTrim(enabled=True, left=30))
+        leaning_cut = PageLayout(
+            outline=(0, 0, 500, 300),
+            layout_type=PageLayoutType.TWO_PAGES,
+            cutter1=((180, 0), (220, 300)),
+        )
+        stages.page_split_filter.set_manual_layout(halves[0], leaning_cut, 90)
+
+        priced = [largest_page_bytes(stages, [page]) for page in halves]
+        orientation.rotate_clockwise(image_id)
+        stale = largest_page_bytes(stages, halves[:1])
+
+        output_dpi = stages.output_filter.get_params(halves[0]).output_dpi
+        bytes_per_scan_pixel = (
+            OUTPUT_BYTES_PER_SHEET_PIXEL[ColorMode.BLACK_AND_WHITE]
+            * (output_dpi.horizontal / 300) ** 2
+        )
+        assert [*priced, stale] == pytest.approx(
+            [
+                bytes_per_scan_pixel * 220 * 270,
+                bytes_per_scan_pixel * (500 - 184) * 270,
+                bytes_per_scan_pixel * 300 * 500,
+            ],
+            abs=1,
+        )
+
+    def test_a_page_deskewed_by_hand_is_priced_by_the_box_around_it(self, tmp_path):
+        source = tmp_path / "page.tif"
+        scan_dpi = Dpi(horizontal=300, vertical=600)
+        write_image(source, np.zeros((300, 200), np.uint8), scan_dpi)
+        page = PageId(image_id=ImageId(file_path=source), sub_page=SubPage.LEFT_PAGE)
+        stages = _stages(page, ColorMode.BLACK_AND_WHITE)
+        stages.output_filter.set_params(
+            page,
+            stages.output_filter.get_params(page).model_copy(
+                update={"output_dpi": Dpi.uniform(600)}
+            ),
+        )
+        _without_margins(stages, page)
+        stages.fix_orientation_filter.rotate_clockwise(page.image_id)
+        stages.deskew_filter.set_manual_angle(page, 45)
+
+        unsplit = largest_page_bytes(stages, [page])
+        stages.page_split_filter.set_manual_split(page, 150, 300, 200, 90)
+        half = largest_page_bytes(stages, [page])
+
+        # At 45 degrees the box is a square with a side of (width + height) / sqrt(2).
+        bytes_per_pixel = OUTPUT_BYTES_PER_SHEET_PIXEL[ColorMode.BLACK_AND_WHITE]
+        assert [unsplit, half] == pytest.approx(
+            [
+                bytes_per_pixel * (300 + 400) ** 2 / 2,
+                bytes_per_pixel * (150 + 400) ** 2 / 2,
+            ],
+            abs=1,
+        )
 
     def test_aligned_pages_share_one_sheet_each_at_its_own_resolution(self, tmp_path):
         """A narrow page rendered finer than the widest costs the most."""
