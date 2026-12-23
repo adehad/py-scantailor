@@ -272,6 +272,8 @@ def test_select_content_needs_no_more_memory_at_600_dpi_than_at_150_dpi(
     at_150 = _select_content_peak(at_150_dpi, 150.0, monkeypatch)
 
     assert at_600 <= at_150 + _SLACK
+    bytes_per_pixel = 21.6 if black_on_white else 25.9
+    assert at_150 <= bytes_per_pixel * at_150_dpi.shape[0] * at_150_dpi.shape[1]
 
 
 def _detection_view_peak(
