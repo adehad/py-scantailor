@@ -77,6 +77,15 @@ class TestPageCropArea:
 
         assert page_crop_area(outside, SubPage.SINGLE_PAGE, SIZE, None) is None
 
+    def test_a_half_wholly_beyond_a_slanted_cutter_gives_none(self):
+        layout = PageLayout(
+            outline=(0, 0, WIDTH, HEIGHT),
+            layout_type=PageLayoutType.TWO_PAGES,
+            cutter1=((-5, 0), (-1, HEIGHT)),
+        )
+
+        assert page_crop_area(layout, SubPage.LEFT_PAGE, SIZE, None) is None
+
     def test_a_sub_page_the_layout_does_not_have_gives_none(self):
         single = PageLayout(
             outline=(0, 0, WIDTH, HEIGHT),

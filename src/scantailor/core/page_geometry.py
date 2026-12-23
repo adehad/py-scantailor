@@ -148,7 +148,7 @@ def page_crop_area(
     """
     layout = correct_page_layout_type(layout)
     outline = layout.get_page_outline(sub_page)
-    if outline is None:
+    if outline is None or len(outline) == 0:
         return None
 
     width, height = size
