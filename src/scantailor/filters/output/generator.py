@@ -857,9 +857,13 @@ def _segmentation_source(
     """
     if not render.color_segmentation:
         return None
-    page = replace_brightness(image, gray) if render.normalize_illumination else image
     options = params.color_common
-    return wiener_color_filter(page, options.wiener_window_size, options.wiener_coef)
+    return wiener_color_filter(
+        image,
+        options.wiener_window_size,
+        options.wiener_coef,
+        brightness=gray if render.normalize_illumination else None,
+    )
 
 
 def _colored_binary_output(
@@ -937,17 +941,25 @@ def _generate_grayscale_output(
     page = image
     if not params.black_on_white:
         image = _invert_polarity(image)
-    result = image
+    brightness = None
     if render.normalize_illumination:
         brightness = _normalized_gray(bgr_to_gray(image), layout, dbg)
-        result = replace_brightness(image, brightness)
     if dbg is not None:
-        dbg.add(result, "maybeNormalized")
+        dbg.add(
+            image if brightness is None else replace_brightness(image, brightness),
+            "maybeNormalized",
+        )
+    result = image
     if color_options.wiener_coef > 0.0:
         result = wiener_color_filter(
-            result, color_options.wiener_window_size, color_options.wiener_coef
+            image,
+            color_options.wiener_window_size,
+            color_options.wiener_coef,
+            brightness=brightness,
         )
-    del image
+    elif brightness is not None:
+        result = replace_brightness(image, brightness)
+    del image, brightness
 
     # The margin colour is read before the page is copied, since reading it
     # takes three masks of the page.

@@ -10,7 +10,7 @@ import pytest
 from numpy.typing import NDArray
 
 from scantailor.filters.output.generator import _EDGE_SMOOTHING_PATTERNS
-from scantailor.imageproc import row_bands
+from scantailor.imageproc import filters, row_bands
 from scantailor.imageproc.binarize import (
     binarize_edge_div,
     binarize_fox,
@@ -101,6 +101,7 @@ def test_one_thread_and_eight_threads_cut_the_same_bands_and_give_the_same_pixel
     kernel, make_page = KERNELS[name]
     page = make_page(1400, 420)
     monkeypatch.setattr(row_bands, "_BAND_BYTES", 256 << 10)
+    monkeypatch.setattr(filters, "_WIENER_BAND_BYTES", 256 << 10)
     monkeypatch.setattr(cv2, "getNumThreads", lambda: 1)
     one_thread = kernel(page)
     counts_on_one = list(band_counts)

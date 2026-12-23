@@ -18,7 +18,7 @@ from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.output.generator import generate_output
 from scantailor.filters.output.mixed import compose_mixed, compose_mixed_colored
 from scantailor.filters.output.params import Params
-from scantailor.imageproc import row_bands
+from scantailor.imageproc import filters, row_bands
 from scantailor.imageproc.area_scale import scale_to_gray
 from scantailor.imageproc.binary_threshold import to_gray
 from scantailor.imageproc.despeckle import despeckle
@@ -26,6 +26,7 @@ from scantailor.imageproc.filters import (
     bgr_to_gray,
     replace_brightness,
     savgol_filter_2d,
+    wiener_color_filter,
     wiener_filter,
 )
 from scantailor.imageproc.pictures import detect_pictures
@@ -57,6 +58,7 @@ def _peak_bytes(kernel: Callable[[], object]) -> int:
 def small_bands(monkeypatch: pytest.MonkeyPatch, one_opencv_thread: None) -> None:
     """Bands of about a megabyte, so a band is small against the page."""
     monkeypatch.setattr(row_bands, "_BAND_BYTES", _BAND_BYTES)
+    monkeypatch.setattr(filters, "_WIENER_BAND_BYTES", _BAND_BYTES)
     monkeypatch.setattr(row_bands, "_MIN_HALOS_PER_BAND", 1)
 
 
@@ -144,6 +146,11 @@ def _savgol() -> Callable[[], object]:
     return lambda: savgol_filter_2d(gray, 11, 4, 4)
 
 
+def _wiener_colour() -> Callable[[], object]:
+    page = _colour_page()
+    return lambda: wiener_color_filter(page, 5, 0.3)
+
+
 def _wiener() -> Callable[[], object]:
     gray = _gray_page()
     return lambda: wiener_filter(gray, 5, 30.0)
@@ -169,6 +176,7 @@ KERNELS: dict[str, tuple[int, Callable[[], Callable[[], object]]]] = {
     "posterize": (4, _posterize),
     "savgol_filter_2d": (1, _savgol),
     "scale_to_gray": (5, _enlarge),
+    "wiener_color_filter": (3, _wiener_colour),
     "wiener_filter": (1, _wiener),
 }
 
