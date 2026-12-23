@@ -37,12 +37,14 @@ def output_params_hash(
     default_dpi: float,
     tiff_compressions: TiffCompressions,
     aggregate_mm: ContentSize,
+    measures_polarity: bool,
 ) -> str:
     """Digest everything that decides how a page's output files come out.
 
     That is the page's effective parameters at every stage, the stage-wide
     defaults, the aggregate page size when the page is aligned with the others,
-    the resolution it is read at and the TIFF compression it is written with.
+    the resolution it is read at, the TIFF compression it is written with and,
+    unless the user chose the page's polarity, whether Output measures it.
 
     Args:
         stages (StageSequence): Settings the page would be rendered with.
@@ -53,10 +55,13 @@ def output_params_hash(
         aggregate_mm (ContentSize): The shared size of aligned pages. The caller
             takes it once per batch, since computing it reads every page's
             layout.
+        measures_polarity (bool): Whether Output takes the polarity measured on
+            pages without a chosen one.
 
     Returns:
         str: A hex digest; equal digests mean equal output.
     """
+    chosen = stages.output_filter.get_params(page).black_on_white_set_manually
     aligned = stages.page_layout_filter.get_params(page).alignment.aligned_with_others()
     defaults = {
         key: value
@@ -73,6 +78,7 @@ def output_params_hash(
         else dpi_override.model_dump(mode="json"),
         "default_dpi": default_dpi,
         "tiff_compressions": [tiff_compressions.bw.name, tiff_compressions.color.name],
+        "measures_polarity": measures_polarity and not chosen,
     }
     encoded = json.dumps(data, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()

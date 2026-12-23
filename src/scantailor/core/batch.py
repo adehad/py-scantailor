@@ -1271,6 +1271,7 @@ def run_batch(
             default_dpi=default_dpi,
             tiff_compressions=compressions,
             aggregate_mm=aggregate_mm(),
+            measures_polarity=polarity.output,
         )
 
     out_dir = Path(output_dir)

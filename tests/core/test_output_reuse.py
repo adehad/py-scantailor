@@ -11,11 +11,15 @@ import pytest
 from PIL import Image
 
 from scantailor.core.batch import PageDone, run_batch, spawn_pool
-from scantailor.core.image_io import write_image
+from scantailor.core.image_io import load_image, write_image
 from scantailor.core.models import Dpi, ImageId, OrthogonalRotation, PageId
 from scantailor.core.output_reuse import build_record, is_reusable, output_params_hash
 from scantailor.core.project import FileStamp, ImageInfo, PageOutputRecord, Project
-from scantailor.core.settings import TiffCompression, TiffCompressions
+from scantailor.core.settings import (
+    BlackOnWhiteDetection,
+    TiffCompression,
+    TiffCompressions,
+)
 from scantailor.core.stage_sequence import StageSequence
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.output.dewarping_options import DewarpingMode, DewarpingOptions
@@ -23,6 +27,7 @@ from scantailor.filters.page_layout.alignment import Alignment
 from scantailor.filters.page_layout.params import ContentSize, Params
 from scantailor.filters.page_split.layout_type import LayoutType
 from scantailor.filters.select_content.content_box import ContentBox
+from tests.core.dark_pages import dark_page
 from tests.dewarping.synthetic import PAGE_DPI, curved_text_page
 
 COMPRESSIONS = TiffCompressions()
@@ -48,6 +53,7 @@ def _hash(
     page: PageId,
     dpi_override: Dpi | None = None,
     compressions: TiffCompressions = COMPRESSIONS,
+    measures_polarity: bool = True,
 ) -> str:
     return output_params_hash(
         stages,
@@ -56,6 +62,7 @@ def _hash(
         default_dpi=300.0,
         tiff_compressions=compressions,
         aggregate_mm=stages.page_layout_filter.settings.get_aggregate_hard_size_mm(),
+        measures_polarity=measures_polarity,
     )
 
 
@@ -138,6 +145,20 @@ class TestOutputParamsHash:
         other = TiffCompressions(color=TiffCompression.DEFLATE)
 
         assert _hash(stages, page, compressions=other) != _hash(stages, page)
+
+    @pytest.mark.parametrize("chosen", [False, True])
+    def test_measuring_polarity_changes_the_hash_unless_the_user_chose_it(
+        self, stages, page, chosen
+    ):
+        if chosen:
+            params = stages.output_filter.get_params(page)
+            stages.output_filter.set_params(
+                page, params.with_manual_black_on_white(True)
+            )
+
+        unmeasured = _hash(stages, page, measures_polarity=False)
+
+        assert (unmeasured == _hash(stages, page)) is chosen
 
     def test_aligned_page_follows_the_aggregate_size_of_other_pages(
         self, tmp_path, stages, page
@@ -342,6 +363,7 @@ class TestBatchKeepsUnchangedOutput:
         out: Path,
         pool: ProcessPoolExecutor,
         records: dict[PageId, PageOutputRecord] | None,
+        detection: BlackOnWhiteDetection | None = None,
     ):
         events: list[object] = []
         result = run_batch(
@@ -353,6 +375,7 @@ class TestBatchKeepsUnchangedOutput:
             on_progress=events.append,
             output_records=records,
             tiff_compressions=COMPRESSIONS,
+            black_on_white_detection=detection,
         )
         assert result.failed == {}
         return result, events
@@ -393,6 +416,23 @@ class TestBatchKeepsUnchangedOutput:
         assert second.reused == [pages[1]]
         assert set(second.render_info) == {pages[0]}
         assert second.output_records[pages[0]] != first.output_records[pages[0]]
+
+    def test_turning_on_measuring_at_output_renders_a_light_on_dark_page_again(
+        self, tmp_path, page, pool
+    ):
+        source = page.image_id.file_path
+        write_image(source, dark_page(400, 500), Dpi.uniform(300))
+        stages, out = StageSequence(), tmp_path / "out"
+        unmeasured = BlackOnWhiteDetection(at_output=False)
+        first, _ = self._run(stages, [page], out, pool, {}, unmeasured)
+
+        second, _ = self._run(
+            stages, [page], out, pool, first.output_records, BlackOnWhiteDetection()
+        )
+
+        assert second.reused == []
+        written, _ = load_image(ImageId(file_path=second.written[page]))
+        assert np.mean(written) < 128
 
     def test_edit_that_moves_the_shared_page_size_renders_every_aligned_page(
         self, tmp_path, stages, pages, pool
