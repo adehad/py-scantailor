@@ -31,8 +31,8 @@ class SourceCache:
     threads that ask while it is being decoded wait for that decode. The pixels
     are shared, so they are read-only.
 
-    Each page is also kept as ``for_detection`` shrinks it, at a quarter of
-    the pixels or less.
+    Each page is also kept as ``for_detection`` shrinks it, at about a quarter
+    of the pixels or less.
 
     The page last asked for through ``oriented`` is also kept turned by Fix
     Orientation's rotation, so that it is turned once per page and rotation
