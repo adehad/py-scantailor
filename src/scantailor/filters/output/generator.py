@@ -51,6 +51,7 @@ from scantailor.imageproc.filters import (
     wiener_color_filter,
     wiener_filter,
 )
+from scantailor.imageproc.packed_mask import PackedMask
 from scantailor.imageproc.posterizer import posterize
 from scantailor.imageproc.row_bands import RowBand, map_row_strips
 
@@ -187,8 +188,8 @@ class OutputSteps:
         post_deskew_angle: The skew measured after dewarping; None before that.
         gray: Black and white output only: the gray page that is binarised.
         was_dewarped: True when ``gray`` and ``ink`` are dewarped.
-        keep: The dewarped mask of the kept area that goes with ``gray``, eight
-            pixels to a byte; None when it was not dewarped or all is kept.
+        keep: The dewarped mask of the kept area that goes with ``gray``; None
+            when it was not dewarped or all is kept.
         picture: Mixed output only: the detected picture mask, eight pixels to a
             byte.
         ink: The binary page before despeckling, 0 is ink.
@@ -204,7 +205,7 @@ class OutputSteps:
     post_deskew_angle: float | None = None
     gray: NDArray[np.uint8] | None = None
     was_dewarped: bool = False
-    keep: NDArray[np.uint8] | None = None
+    keep: PackedMask | None = None
     picture: NDArray[np.uint8] | None = None
     ink: NDArray[np.uint8] | None = None
     despeckled: NDArray[np.uint8] | None = None
@@ -248,7 +249,6 @@ class OutputSteps:
         for array in (
             self.view,
             self.gray,
-            self.keep,
             self.picture,
             self.ink,
             self.despeckled,
@@ -444,7 +444,7 @@ def generate_output(
         elif steps.was_dewarped:
             page = _dewarp_masks(page, params, dewarper, steps)
 
-    fill_masks, was_dewarped = page.fill_zones, page.was_dewarped
+    zones_to_fill, was_dewarped = page.fill_zones, page.was_dewarped
     if params.color_mode == ColorMode.BLACK_AND_WHITE:
         ink_colors = None
         if gray is None:
@@ -453,7 +453,8 @@ def generate_output(
             )
             if steps is not None:
                 steps.gray, steps.was_dewarped = gray, was_dewarped
-                steps.keep = _packed(page.layout.keep)
+                keep = page.layout.keep
+                steps.keep = keep if isinstance(keep, PackedMask) else None
         binary = None if steps is None else steps.ink
         keep = page.layout.keep if binary is None else None
         # The steps from here on set a page's memory peak, and the page's own
@@ -487,8 +488,8 @@ def generate_output(
         del parts
         _finish_mixed(result.image, params, render, layout)
 
-    if fill_masks:
-        result = _apply_fill_zones(result, fill_masks)
+    if zones_to_fill:
+        result = _apply_fill_zones(result, zones_to_fill)
     if dbg is not None:
         _record_filled(result, params, render, dbg)
     if render.posterize and not render.need_binarization:
@@ -553,10 +554,10 @@ def _split_layers(
 
 
 @dataclass(frozen=True)
-class _FillMask:
-    """A fill zone rasterised to the output's pixel grid."""
+class _FillArea:
+    """A fill zone on the output's pixel grid."""
 
-    inside: NDArray[np.bool_]
+    area: Area
     properties: FillZoneProperties
 
 
@@ -564,7 +565,7 @@ class _FillMask:
 class _PageGeometry:
     """The page's pixels and every mask derived from its geometry.
 
-    All arrays share one pixel grid: the input image's, or the dewarped one.
+    All of it is on one pixel grid: the input image's, or the dewarped one.
 
     Attributes:
         image: Pixels the output stages work on.
@@ -578,7 +579,7 @@ class _PageGeometry:
     image: NDArray[np.uint8]
     layout: _PageLayout
     picture_layers: PictureLayers | None
-    fill_zones: tuple[_FillMask, ...]
+    fill_zones: tuple[_FillArea, ...]
     was_dewarped: bool = False
 
     @classmethod
@@ -590,7 +591,7 @@ class _PageGeometry:
         picture_zones: Sequence[Zone],
         fill_zones: Sequence[Zone],
     ) -> _PageGeometry:
-        """Rasterise the zones on the input image's grid."""
+        """Place the zones on the input image's grid."""
         shape = image.shape[:2]
         return cls(
             image=image,
@@ -600,7 +601,7 @@ class _PageGeometry:
                 if params.color_mode == ColorMode.MIXED
                 else None
             ),
-            fill_zones=_rasterize_fill_zones(fill_zones, shape),
+            fill_zones=_fill_areas(fill_zones, shape),
         )
 
 
@@ -670,12 +671,10 @@ def _picture_zones_to_draw(
     return manual + list(found), found, layout
 
 
-def _rasterize_fill_zones(
-    zones: Sequence[Zone], shape: tuple[int, int]
-) -> tuple[_FillMask, ...]:
-    """Rasterise the valid fill zones; other zones are skipped."""
+def _fill_areas(zones: Sequence[Zone], shape: tuple[int, int]) -> tuple[_FillArea, ...]:
+    """The areas of the valid fill zones; other zones are skipped."""
     return tuple(
-        _FillMask(polygon_mask(shape, zone.spline.to_polygon()), zone.properties)
+        _FillArea(PolygonArea(shape, (zone.spline.to_polygon(),)), zone.properties)
         for zone in zones
         if isinstance(zone.properties, FillZoneProperties) and zone.is_valid()
     )
@@ -729,14 +728,13 @@ class _Warp:
             warped = _apply_post_deskew(warped, self.angle, 0)
         return warped == _MASK_ON
 
-    def fill_zones(self, zones: Sequence[_FillMask]) -> tuple[_FillMask, ...]:
-        """Warp the masks of fill zones."""
-        return tuple(replace(zone, inside=self.mask(zone.inside)) for zone in zones)
+    def area(self, area: Area) -> PackedMask:
+        """Warp an area. Its outline bends, so the result is a mask."""
+        return PackedMask.of(self.mask(draw_area(area)))
 
-
-def _packed(area: Area | None) -> NDArray[np.uint8] | None:
-    """Pack a drawn mask eight pixels to a byte; None for polygons and no area."""
-    return np.packbits(area, axis=1) if isinstance(area, np.ndarray) else None
+    def fill_zones(self, zones: Sequence[_FillArea]) -> tuple[_FillArea, ...]:
+        """Warp the areas of fill zones."""
+        return tuple(replace(zone, area=self.area(zone.area)) for zone in zones)
 
 
 def _unpacked(bits: NDArray[np.uint8], width: int) -> NDArray[np.bool_]:
@@ -763,14 +761,11 @@ def _dewarp_masks(
         _PageGeometry: The page with its fill zones and kept area dewarped, but
             not its pixels.
     """
-    height, width = page.image.shape[:2]
-    keep: NDArray[np.bool_] | None = None
-    if steps.ink is None and steps.keep is not None:
-        keep = _unpacked(steps.keep, width)
+    keep = steps.keep if steps.ink is None else None
     zones = page.fill_zones
     if zones:
         assert isinstance(source, CylindricalSurfaceDewarper)
-        warp = _Warp.build(source, (height, width), params)
+        warp = _Warp.build(source, page.image.shape[:2], params)
         assert warp is not None
         zones = warp.fill_zones(zones)
     return replace(
@@ -832,8 +827,8 @@ def _dewarp_page(
         image=dewarped,
         layout=_PageLayout(
             page_outline=None,
-            page=None if layout.page is None else warp.mask(draw_area(layout.page)),
-            keep=None if layout.keep is None else warp.mask(draw_area(layout.keep)),
+            page=None if layout.page is None else warp.area(layout.page),
+            keep=None if layout.keep is None else warp.area(layout.keep),
             normalized=None if normalized is None else warp.pixels(normalized, _WHITE),
         ),
         picture_layers=None if layers is None else layers.each_mask_through(warp.mask),
@@ -944,7 +939,7 @@ def _binarized_and_cropped(
 
     Args:
         gray (numpy.ndarray of numpy.uint8): Page from ``_binarization_gray``.
-        keep (PolygonArea | numpy.ndarray of bool | None): The pixels that are
+        keep (PolygonArea | PackedMask | None): The pixels that are
             kept; None keeps them all.
         params (scantailor.filters.output.params.Params): Output parameters.
         dbg (DebugImages | None): Receives the binary page.
@@ -1398,7 +1393,7 @@ def _normalized_gray(
 
 def _apply_fill_zones(
     result: OutputResult,
-    zones: Sequence[_FillMask],
+    zones: Sequence[_FillArea],
 ) -> OutputResult:
     """Paint fill zones over an output.
 
@@ -1407,28 +1402,28 @@ def _apply_fill_zones(
 
     Args:
         result (OutputResult): Output to paint. Not modified.
-        zones (Sequence[_FillMask]): Zones rasterised on the output's grid.
+        zones (Sequence[_FillArea]): Zones on the output's grid.
 
     Returns:
         OutputResult: A painted copy.
     """
     image = result.image.copy()
-    shape = image.shape[:2]
-    if result.is_binary:
-        bilevel = np.ones(shape, dtype=bool)
-    elif result.picture_mask is not None:
-        bilevel = ~result.picture_mask
-    else:
-        bilevel = np.zeros(shape, dtype=bool)
-
+    pictures = result.picture_mask
     for zone in zones:
         red, green, blue = zone.properties.color
         level = (11 * red + 16 * green + 5 * blue) // 32
-        inside = zone.inside
-        exact = (level, level, level) if image.ndim == 2 else (blue, green, red)
-        snapped = 0 if level < _BILEVEL_GRAY_SPLIT else 255
-        image[inside & ~bilevel] = _match_channels(exact, image)
-        image[inside & bilevel] = _per_channel(snapped, image)
+        exact = _match_channels(
+            (level, level, level) if image.ndim == 2 else (blue, green, red), image
+        )
+        snapped = _per_channel(0 if level < _BILEVEL_GRAY_SPLIT else 255, image)
+        inside = draw_area(zone.area)
+        if pictures is None:
+            paint_masked(image, inside, snapped if result.is_binary else exact)
+            continue
+        on_picture = inside & pictures
+        paint_masked(image, on_picture, exact)
+        inside ^= on_picture
+        paint_masked(image, inside, snapped)
     return replace(result, image=image)
 
 

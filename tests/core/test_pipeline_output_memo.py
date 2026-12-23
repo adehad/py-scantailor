@@ -496,5 +496,5 @@ def test_kept_arrays_cannot_be_written_to(mode, names):
     _render(_stages(color_mode=mode), memo)
 
     for name in names:
-        array = getattr(memo.last, name)
-        assert array is not None and not array.flags.writeable
+        kept = getattr(memo.last, name)
+        assert kept is not None and not getattr(kept, "bits", kept).flags.writeable
