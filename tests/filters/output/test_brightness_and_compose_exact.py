@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from scantailor.filters.output.generator import _replace_brightness
 from scantailor.filters.output.mixed import compose_mixed
+from scantailor.imageproc.filters import replace_brightness
 
 _RNG_SEED = 11
 
@@ -40,7 +40,7 @@ def test_every_colour_takes_a_random_brightness_as_the_float_formula_does(
     brightness = rng.integers(0, 256, colours.shape[:2], dtype=np.uint8)
 
     np.testing.assert_array_equal(
-        _replace_brightness(colours, brightness),
+        replace_brightness(colours, brightness),
         _reference_brightness(colours, brightness),
     )
 
@@ -54,7 +54,7 @@ def test_a_uniform_brightness_level_matches_the_float_formula(
     brightness = np.full(sample.shape[:2], level, dtype=np.uint8)
 
     np.testing.assert_array_equal(
-        _replace_brightness(sample, brightness),
+        replace_brightness(sample, brightness),
         _reference_brightness(sample, brightness),
     )
 
@@ -82,7 +82,7 @@ def test_alpha_views_and_thin_images_match_the_float_formula(
     before = image.copy()
 
     np.testing.assert_array_equal(
-        _replace_brightness(image, brightness),
+        replace_brightness(image, brightness),
         _reference_brightness(image, brightness),
     )
     np.testing.assert_array_equal(image, before)

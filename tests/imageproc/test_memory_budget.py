@@ -15,14 +15,19 @@ import pytest
 from numpy.typing import NDArray
 
 from scantailor.filters.output.color_mode import ColorMode
-from scantailor.filters.output.generator import _replace_brightness, generate_output
+from scantailor.filters.output.generator import generate_output
 from scantailor.filters.output.mixed import compose_mixed, compose_mixed_colored
 from scantailor.filters.output.params import Params
 from scantailor.imageproc import row_bands
 from scantailor.imageproc.area_scale import scale_to_gray
 from scantailor.imageproc.binary_threshold import to_gray
 from scantailor.imageproc.despeckle import despeckle
-from scantailor.imageproc.filters import bgr_to_gray, savgol_filter_2d, wiener_filter
+from scantailor.imageproc.filters import (
+    bgr_to_gray,
+    replace_brightness,
+    savgol_filter_2d,
+    wiener_filter,
+)
 from scantailor.imageproc.pictures import detect_pictures
 from scantailor.imageproc.polynomial_surface import PolynomialSurface
 from scantailor.imageproc.posterizer import posterize
@@ -88,7 +93,7 @@ def _to_gray() -> Callable[[], object]:
 def _brightness() -> Callable[[], object]:
     page = _colour_page()
     brightness = bgr_to_gray(page)
-    return lambda: _replace_brightness(page, brightness)
+    return lambda: replace_brightness(page, brightness)
 
 
 def _compose_mixed() -> Callable[[], object]:
@@ -145,7 +150,6 @@ def _wiener() -> Callable[[], object]:
 
 
 # Bytes per pixel each kernel's contract needs: the uint8 output, plus for
-# brightness the int16 weighted sum and delta beside the BGR copy, for
 # compose_mixed and compose_mixed_colored the BGR copy and its masks, and for
 # detect_pictures the gray maps that one step and its reconstruction hold at
 # once. generate_output inverts a white-on-black colour page into the copy
@@ -157,7 +161,7 @@ def _wiener() -> Callable[[], object]:
 KERNELS: dict[str, tuple[int, Callable[[], Callable[[], object]]]] = {
     "bgr_to_gray": (1, _bgr_to_gray),
     "to_gray": (1, _to_gray),
-    "_replace_brightness": (7, _brightness),
+    "replace_brightness": (3, _brightness),
     "compose_mixed": (9, _compose_mixed),
     "compose_mixed_colored": (8, _compose_mixed_colored),
     "detect_pictures": (9, _detect_pictures),
