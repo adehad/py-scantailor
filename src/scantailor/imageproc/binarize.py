@@ -23,7 +23,7 @@ from numpy.typing import NDArray
 
 from .background_color import otsu_threshold
 from .filters import gray_histogram
-from .row_bands import RowBand, map_row_strips
+from .row_bands import RowBand, map_row_strips, row_bands
 
 _GRAY_LEVELS = 256
 # Divisor of the local deviation in Sauvola's formula.
@@ -37,6 +37,16 @@ _GRAD_FLAT_PAGE_LEVEL = 127.5
 
 # Most float64 temporaries a strip of threshold maths holds per pixel.
 _STRIP_BYTES_PER_PIXEL = 64
+# What a band of window statistics holds per pixel, in float32 gray and two
+# float64 sums, and how much of that one band may hold. A band reads half a
+# window beyond each side, and is tall enough that the rows read twice stay
+# about an eighth of the work.
+_STATISTICS_BYTES_PER_PIXEL = 20
+_STATISTICS_BAND_BYTES = 4 << 20
+_STATISTICS_HALOS_PER_BAND = 16
+# With fewer bands, a band's sums and the page's rounded statistics together
+# take more than the sums of the whole page.
+_FEWEST_STATISTICS_BANDS = 3
 
 # Side of a square window, or (width, height) of a rectangular one.
 WindowSize = int | tuple[int, int]
@@ -287,17 +297,18 @@ def binarize_wolf(
     """
     if image.size == 0:
         return image.copy()
-    mean, deviation = _window_statistics(image, window_size)
-    max_deviation = float(deviation.max())
+    mean, deviation, max_deviation = _window_statistics_in_single_precision(
+        image, window_size
+    )
     if max_deviation <= 0.0:
         max_deviation = 1.0
     darkest = float(image.min())
     ink = np.empty(image.shape, dtype=np.uint8)
 
     def threshold(strip: RowBand) -> None:
-        base = _in_single_precision(mean[strip.rows]) - darkest
+        base = mean[strip.rows].astype(np.float64) - darkest
         contrast = (
-            _in_single_precision(deviation[strip.rows]) / max_deviation
+            deviation[strip.rows].astype(np.float64) / max_deviation
             + delta / _SAUVOLA_RANGE
         )
         level = base * (1.0 - k * (1.0 - contrast)) + darkest
@@ -678,11 +689,6 @@ def _black_where(ink: NDArray[np.bool_]) -> NDArray[np.uint8]:
     return ink.view(np.uint8) - np.uint8(1)
 
 
-def _in_single_precision(values: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Round to the nearest float32, as C++ stores Wolf's statistics."""
-    return values.astype(np.float32).astype(np.float64)
-
-
 def _window_statistics(
     image: NDArray[np.uint8], window_size: WindowSize
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
@@ -697,11 +703,32 @@ def _window_statistics(
         tuple[NDArray[np.float64], NDArray[np.float64]]: New arrays of the
             image's shape, the mean and the deviation.
     """
-    gray = image.astype(np.float32)
-    mean = _window_sum(gray, window_size)
-    deviation = _window_sum(gray, window_size, squared=True)
+    rows = image.shape[0]
+    return _window_statistics_of_rows(image, window_size, RowBand(0, rows, 0, rows))
+
+
+def _window_statistics_of_rows(
+    image: NDArray[np.uint8], window_size: WindowSize, band: RowBand
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Mean and standard deviation over a window, for the rows of one band.
+
+    Args:
+        image (NDArray[np.uint8]): 2-D gray image. Not modified.
+        window_size (int | tuple[int, int]): Window side, or ``(width,
+            height)``, in pixels.
+        band (RowBand): Rows wanted, and the rows read for them: half a window
+            beyond each side, or up to the image's border.
+
+    Returns:
+        tuple[NDArray[np.float64], NDArray[np.float64]]: The mean and the
+            deviation of the band's rows.
+    """
+    gray = image[band.padded].astype(np.float32)
+    mean = _window_sum(gray, window_size)[band.inside]
+    deviation = _window_sum(gray, window_size, squared=True)[band.inside]
     del gray
     row_extent, column_extent = _window_extents(image.shape, window_size)
+    row_extent = row_extent[band.rows]
 
     def from_sums(strip: RowBand) -> None:
         reciprocal = 1.0 / np.multiply.outer(row_extent[strip.rows], column_extent)
@@ -712,8 +739,55 @@ def _window_statistics(
         variance -= strip_mean * strip_mean
         np.sqrt(np.abs(variance, out=variance), out=variance)
 
-    map_row_strips(image.shape, _STRIP_BYTES_PER_PIXEL, from_sums)
+    map_row_strips(mean.shape, _STRIP_BYTES_PER_PIXEL, from_sums)
     return mean, deviation
+
+
+def _window_statistics_in_single_precision(
+    image: NDArray[np.uint8], window_size: WindowSize
+) -> tuple[NDArray[np.float32], NDArray[np.float32], float]:
+    """Mean and standard deviation over a window, rounded to single precision.
+
+    Both are worked out in double precision, a band of rows at a time where
+    the window is small against the page, so that the page holds them at four
+    bytes a pixel each and one band's sums besides.
+
+    Args:
+        image (NDArray[np.uint8]): 2-D gray image. Not modified.
+        window_size (int | tuple[int, int]): Window side, or ``(width,
+            height)``, in pixels.
+
+    Returns:
+        tuple[NDArray[np.float32], NDArray[np.float32], float]: New arrays of
+            the image's shape, the mean and the deviation, and the largest
+            deviation before it was rounded.
+    """
+    # One band after another: OpenCV already spreads a box filter over its
+    # threads, and bands side by side would each hold their sums.
+    bands = row_bands(
+        image.shape[0],
+        _window_shape(window_size)[1] // 2,
+        image.shape[1] * _STATISTICS_BYTES_PER_PIXEL,
+        band_bytes=_STATISTICS_BAND_BYTES,
+        min_halos=_STATISTICS_HALOS_PER_BAND,
+    )
+    if len(bands) < _FEWEST_STATISTICS_BANDS:
+        # The sums are the page's size, so the rounded copies wait for them.
+        exact_mean, exact_deviation = _window_statistics(image, window_size)
+        largest = float(exact_deviation.max())
+        mean = exact_mean.astype(np.float32)
+        del exact_mean
+        return mean, exact_deviation.astype(np.float32), largest
+    mean = np.empty(image.shape, dtype=np.float32)
+    deviation = np.empty(image.shape, dtype=np.float32)
+    largest = 0.0
+    for band in bands:
+        mean[band.rows], exact_deviation = _window_statistics_of_rows(
+            image, window_size, band
+        )
+        deviation[band.rows] = exact_deviation
+        largest = max(largest, float(exact_deviation.max()))
+    return mean, deviation, largest
 
 
 def _window_mean(

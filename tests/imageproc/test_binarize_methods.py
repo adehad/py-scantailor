@@ -5,12 +5,14 @@ taken from a window around it; Otsu, Peak, Mokji and EdgeDiv use one level for
 the whole page.
 """
 
+import tracemalloc
 from collections.abc import Callable
 
 import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from scantailor.imageproc import binarize
 from scantailor.imageproc.binarize import (
     WindowSize,
     binarize_bradley,
@@ -452,3 +454,25 @@ def test_a_rectangular_window_reaches_only_along_its_long_side(
 
     assert method(bright_above, (1, 5))[5, 5] == INK
     assert method(bright_beside, (1, 5))[5, 5] == BACKGROUND
+
+
+def test_wolf_does_not_depend_on_where_its_statistics_bands_are_cut(monkeypatch):
+    image = np.random.default_rng(3).integers(0, 256, (300, 200), dtype=np.uint8)
+    monkeypatch.setattr(binarize, "_STATISTICS_BAND_BYTES", 1 << 40)
+    in_one_band = binarize_wolf(image, (9, 31))
+
+    monkeypatch.setattr(binarize, "_STATISTICS_BAND_BYTES", 1)
+    monkeypatch.setattr(binarize, "_STATISTICS_HALOS_PER_BAND", 1)
+
+    assert np.array_equal(binarize_wolf(image, (9, 31)), in_one_band)
+
+
+def test_wolf_binarises_a_page_within_15_bytes_a_pixel(one_opencv_thread):
+    image = np.random.default_rng(1).integers(0, 256, (1200, 900), dtype=np.uint8)
+
+    tracemalloc.start()
+    binarize_wolf(image, 31)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+
+    assert peak <= 15 * image.size
