@@ -259,7 +259,7 @@ def test_select_content_needs_no_more_memory_at_600_dpi_than_at_150_dpi(
     warm_pipeline: None, monkeypatch: pytest.MonkeyPatch, black_on_white: bool
 ) -> None:
     """Select Content detects at 150 dpi, so a finer scan must not cost it more."""
-    height, width = 4000, 2800
+    height, width = 4800, 2800
     page = _book_page(height, width)
     monkeypatch.setattr(
         pipeline._PageState, "is_black_on_white", lambda self, dbg=None: black_on_white
@@ -272,7 +272,7 @@ def test_select_content_needs_no_more_memory_at_600_dpi_than_at_150_dpi(
     at_150 = _select_content_peak(at_150_dpi, 150.0, monkeypatch)
 
     assert at_600 <= at_150 + _SLACK
-    bytes_per_pixel = 21.6 if black_on_white else 25.9
+    bytes_per_pixel = 21.6 if black_on_white else 25.1
     assert at_150 <= bytes_per_pixel * at_150_dpi.shape[0] * at_150_dpi.shape[1]
 
 
