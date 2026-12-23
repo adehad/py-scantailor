@@ -33,7 +33,8 @@ from numpy.typing import NDArray
 from scantailor.core.dewarp_spec import DewarpSpec
 from scantailor.core.image_io import (
     ImageLoadError,
-    list_image_pages,
+    PageSource,
+    list_page_sources,
     tiff_compressions_in_use,
     write_image,
 )
@@ -42,6 +43,7 @@ from scantailor.core.output_reuse import build_record, is_reusable, output_param
 from scantailor.core.page_source import DpiOverrides, load_page
 from scantailor.core.pipeline import (
     DETECTION_DPI,
+    SELECT_CONTENT_DPI,
     PipelineOptions,
     PipelineResult,
     detect_geometry,
@@ -49,7 +51,6 @@ from scantailor.core.pipeline import (
     process_page,
 )
 from scantailor.core.project import (
-    ImageMetadata,
     LayoutDirection,
     PageOutputRecord,
     StageParamsEntry,
@@ -75,6 +76,7 @@ from scantailor.core.worker_log import (
     start_worker_logging,
     worker_logging,
 )
+from scantailor.dewarping.text_line_tracer import traced_pixels_per_pixel
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.output.dewarping_options import DewarpingMode
 from scantailor.filters.output.generator import applied_post_deskew_angle
@@ -426,30 +428,62 @@ def pool_size(max_workers: int | None) -> int:
     return workers
 
 
-# Most memory Python allocates while one page goes through every stage at one
-# OpenCV thread, besides its decoded scan, in bytes per pixel of its output
-# sheet, with any threshold method and over every despeckle level of each
-# mode. Smaller pages cost more per pixel, since the row bands of despeckle and
-# the filters have a fixed height; these hold for scans from 2400 x 1800 up, at
-# 300 dpi and finer.
+# What a worker may take while Output works on one page at one OpenCV thread,
+# once the scan is resampled and freed, per pixel of the output sheet, with
+# any threshold method and over every despeckle level of each mode. Smaller
+# pages cost more per pixel, since the row bands of despeckle and the filters
+# have a fixed height; these hold for sheets from 2400 x 1800 up.
+#
+# The figures bound what Python allocates, which the budget tests check. They
+# do not count OpenCV's own buffers; a worker's resident memory stayed under
+# them on the pages it was read for.
 #
 # What needs more than its price: posterising a page where most pixels have a
 # colour of their own, and mixed output that is split and dewarped over the
 # original background.
-PAGE_BYTES_PER_PIXEL: dict[ColorMode, float] = {
+OUTPUT_BYTES_PER_SHEET_PIXEL: dict[ColorMode, float] = {
     ColorMode.BLACK_AND_WHITE: 24.0,
     ColorMode.COLOR_GRAYSCALE: 16.0,
     ColorMode.MIXED: 40.0,
 }
-# What dewarping needs per pixel in any mode, for the maps of the warp and the
-# page before and after it. A dewarped page is priced at this when its mode
-# alone costs less.
-DEWARPED_PAGE_BYTES_PER_PIXEL = 22.0
-# Added per pixel for a page whose ink is colour segmented.
-COLOR_SEGMENTATION_BYTES_PER_PIXEL = 6.0
-# A decoded scan, which a worker holds for the whole render: three bytes a
-# pixel in colour, at the scan's own resolution.
-SCAN_BYTES_PER_PIXEL = 3.0
+# What dewarping needs in any mode, for the maps of the warp and the page
+# before and after it. A dewarped page is priced at this when its mode alone
+# costs less.
+DEWARPED_OUTPUT_BYTES_PER_SHEET_PIXEL = 22.0
+# Added for a page whose ink is colour segmented.
+COLOR_SEGMENTATION_BYTES_PER_SHEET_PIXEL = 6.0
+# Automatic dewarping reads the page's edges off the scan's gray, so Output
+# holds that until the model is found.
+KEPT_GRAY_BYTES_PER_SCAN_PIXEL = 1.0
+# It also traces the text lines of the sheet, which it resamples to the
+# tracer's own resolution whatever the output's. The sheet is held meanwhile,
+# and the tracer takes its gradients, labels and masks per pixel it works on.
+# This is what a sheet coarser than the tracer works at, and larger than its
+# scan, costs most.
+TRACED_SHEET_BYTES_PER_SHEET_PIXEL = 4.0
+TRACING_BYTES_PER_TRACED_PIXEL = 20.5
+
+# What a page takes before Output has its sheet, for a colour scan. These are
+# set from a worker's resident memory on Windows and Linux: the decoders and
+# OpenCV allocate outside Python, where tracemalloc sees nothing.
+#
+# Two steps despeckle the page at ``SELECT_CONTENT_DPI``, which a coarser
+# scan is resampled up to: Select Content in the geometry pass, and the check
+# that tells dark content on light from the reverse before Output resamples.
+# Which of them takes more depends on the page, so one price covers both: per
+# pixel of the scan, the scan as the check holds it, with its gray and what
+# OpenCV takes to resample the gray; per pixel at ``SELECT_CONTENT_DPI``,
+# despeckle's labels, distances and masks.
+#
+# What needs more than its price, by up to two fifths: a photograph with a
+# plain border or deskewed by hand, scanned at 200 dpi or less, and a page of
+# single dots two pixels apart.
+DETECTION_BYTES_PER_SCAN_PIXEL = 6.5
+DETECTION_BYTES_PER_WORKING_PIXEL = 37.0
+# Resampling the scan into the sheet holds the scan and its gray with what
+# OpenCV reads them through, and the sheet with what OpenCV filters on the way.
+RESAMPLING_BYTES_PER_SCAN_PIXEL = 6.5
+RESAMPLING_BYTES_PER_SHEET_PIXEL = 8.5
 _MM_PER_INCH = 25.4
 # Resident memory of a spawned worker besides its page. With the pipeline
 # imported a worker holds 74 MiB on Windows and 94 MiB on Linux; after it has
@@ -470,7 +504,7 @@ def memory_worker_limit(workers: int, page_bytes: int) -> int:
     Args:
         workers (int): Pool size.
         page_bytes (int): Peak memory of the costliest page, beyond a worker's
-            base; see ``PAGE_BYTES_PER_PIXEL``.
+            base; see ``largest_page_bytes``.
 
     Returns:
         int: Pages to run at once, between 1 and ``workers``.
@@ -488,30 +522,48 @@ class _PagePrice:
     """What prices one page of a batch.
 
     Attributes:
-        bytes_per_pixel (float): Price of the page's Output settings.
+        output_bytes_per_sheet_pixel (float): Price of the page's Output
+            settings.
         own_sheet_mm (tuple[float, float]): Width and height of the page's
             whole source, turned upright, with its margins.
         aligned (bool): Whether Page Layout grows the page to the sheet the
             aligned pages share.
         dots_per_square_mm (float): Pixels the page renders per square
             millimetre of its sheet.
-        scan_bytes (float): Size of the page's decoded scan.
+        scan_pixels (float): Pixels of the page's scan.
+        gray_bytes_in_output (float): What Output holds of the scan's gray
+            while it works on the sheet.
+        bytes_before_sheet (float): Most the page takes before its scan is
+            resampled, in decoding it or in detecting on it.
     """
 
-    bytes_per_pixel: float
+    output_bytes_per_sheet_pixel: float
     own_sheet_mm: tuple[float, float]
     aligned: bool
     dots_per_square_mm: float
-    scan_bytes: float
+    scan_pixels: float
+    gray_bytes_in_output: float
+    bytes_before_sheet: float
 
     def bytes_on(self, shared_sheet_mm: tuple[float, float]) -> float:
-        """Price of the page when the aligned pages share ``shared_sheet_mm``."""
+        """Price of the page when the aligned pages share ``shared_sheet_mm``.
+
+        The scan is freed before Output works on the sheet, so the page costs
+        the largest of its steps and not their sum.
+        """
         width, height = self.own_sheet_mm
         if self.aligned:
             width = max(width, shared_sheet_mm[0])
             height = max(height, shared_sheet_mm[1])
-        pixels = width * height * self.dots_per_square_mm
-        return self.bytes_per_pixel * pixels + self.scan_bytes
+        sheet_pixels = width * height * self.dots_per_square_mm
+        resampling = (
+            RESAMPLING_BYTES_PER_SCAN_PIXEL * self.scan_pixels
+            + RESAMPLING_BYTES_PER_SHEET_PIXEL * sheet_pixels
+        )
+        output = (
+            self.output_bytes_per_sheet_pixel * sheet_pixels + self.gray_bytes_in_output
+        )
+        return max(self.bytes_before_sheet, resampling, output)
 
 
 def largest_page_bytes(
@@ -528,8 +580,9 @@ def largest_page_bytes(
     it has stored, or the size it is frozen at. The content box is not known
     before detection, so a page counts as its whole turned source with its margins,
     and while the size is not frozen the shared sheet grows to the widest and
-    the tallest of the batch's aligned pages. A scan finer than its output is
-    priced at the scan's resolution, which the stages before Output work at.
+    the tallest of the batch's aligned pages. Before Output has the sheet a
+    page costs by its scan: what decoding it takes, what detecting on it
+    takes, and what resampling it into the sheet takes.
 
     Args:
         stages (StageSequence): Stages whose Output settings and Page Layout
@@ -542,29 +595,33 @@ def largest_page_bytes(
             win over the file's.
 
     Returns:
-        int: Bytes per pixel of the page's Output settings times the pixels of
-            its sheet, plus its decoded scan, the largest over ``pages``; 0
-            when no source can be read.
+        int: The most the page takes in any of its steps, the largest over
+            ``pages``; 0 when no source can be read.
     """
     overrides = dpi_overrides or {}
-    sources: dict[ImageId, ImageMetadata] = {}
+    sources: dict[ImageId, PageSource] = {}
     for path in {page.image_id.file_path for page in pages}:
         try:
-            sources.update(list_image_pages(path))
+            listed = list_page_sources(path)
         except OSError, ImageLoadError:
             continue
+        sources.update((source.image_id, source) for source in listed)
     layout = stages.page_layout_filter
     prices: list[_PagePrice] = []
     for page in pages:
-        source = sources.get(page.image_id)
-        if source is None:
+        listed_page = sources.get(page.image_id)
+        if listed_page is None:
             continue
+        source = listed_page.metadata
         params = stages.output_filter.get_params(page)
         dpi = overrides.get(page.image_id) or source.dpi
         if dpi.is_null():
             dpi = Dpi.uniform(round(default_dpi))
-        dpi_x = max(dpi.horizontal, params.output_dpi.horizontal)
-        dpi_y = max(dpi.vertical, params.output_dpi.vertical)
+        output_dpi = params.output_dpi
+        scan_pixels = float(source.width * source.height)
+        gray_in_output = 0.0
+        if params.dewarping.mode == DewarpingMode.AUTO:
+            gray_in_output = KEPT_GRAY_BYTES_PER_SCAN_PIXEL * scan_pixels
         page_layout = layout.get_params(page)
         margins = page_layout.hard_margins_mm
         rotation = stages.fix_orientation_filter.get_rotation(page.image_id)
@@ -574,14 +631,21 @@ def largest_page_bytes(
         )
         prices.append(
             _PagePrice(
-                bytes_per_pixel=_page_bytes_per_pixel(params),
+                output_bytes_per_sheet_pixel=_output_bytes_per_sheet_pixel(params),
                 own_sheet_mm=(
                     width_mm + margins.left + margins.right,
                     height_mm + margins.top + margins.bottom,
                 ),
                 aligned=page_layout.alignment.aligned_with_others(),
-                dots_per_square_mm=dpi_x * dpi_y / _MM_PER_INCH**2,
-                scan_bytes=SCAN_BYTES_PER_PIXEL * source.width * source.height,
+                dots_per_square_mm=output_dpi.horizontal
+                * output_dpi.vertical
+                / _MM_PER_INCH**2,
+                scan_pixels=scan_pixels,
+                gray_bytes_in_output=gray_in_output,
+                bytes_before_sheet=max(
+                    listed_page.decoding_bytes,
+                    _detection_bytes(scan_pixels, dpi),
+                ),
             )
         )
     stored = layout.get_aggregate_hard_size()
@@ -595,14 +659,32 @@ def largest_page_bytes(
     return math.ceil(max((price.bytes_on(shared) for price in prices), default=0))
 
 
-def _page_bytes_per_pixel(params: OutputParams) -> float:
-    """Most bytes per pixel a page with these Output settings needs."""
-    price = PAGE_BYTES_PER_PIXEL[params.color_mode]
+def _detection_bytes(scan_pixels: float, dpi: Dpi) -> float:
+    """Most a step that despeckles a scan of ``scan_pixels`` at ``dpi`` takes."""
+    working_pixels = (
+        scan_pixels
+        * (SELECT_CONTENT_DPI / dpi.horizontal)
+        * (SELECT_CONTENT_DPI / dpi.vertical)
+    )
+    return (
+        DETECTION_BYTES_PER_SCAN_PIXEL * scan_pixels
+        + DETECTION_BYTES_PER_WORKING_PIXEL * working_pixels
+    )
+
+
+def _output_bytes_per_sheet_pixel(params: OutputParams) -> float:
+    """Most bytes per sheet pixel a page with these Output settings needs."""
+    price = OUTPUT_BYTES_PER_SHEET_PIXEL[params.color_mode]
     if params.dewarping.mode != DewarpingMode.OFF:
-        price = max(price, DEWARPED_PAGE_BYTES_PER_PIXEL)
+        price = max(price, DEWARPED_OUTPUT_BYTES_PER_SHEET_PIXEL)
+    if params.dewarping.mode == DewarpingMode.AUTO:
+        tracing = TRACING_BYTES_PER_TRACED_PIXEL * traced_pixels_per_pixel(
+            params.output_dpi
+        )
+        price = max(price, TRACED_SHEET_BYTES_PER_SHEET_PIXEL + tracing)
     has_ink = params.color_mode != ColorMode.COLOR_GRAYSCALE
     if has_ink and params.binarization.color_segmenter.enabled:
-        price += COLOR_SEGMENTATION_BYTES_PER_PIXEL
+        price += COLOR_SEGMENTATION_BYTES_PER_SHEET_PIXEL
     return price
 
 

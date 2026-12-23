@@ -1,5 +1,6 @@
 """Memory a page takes through the pipeline, and how many pages a batch runs at once."""
 
+import math
 import tracemalloc
 from pathlib import Path
 from typing import cast
@@ -8,22 +9,35 @@ import cv2
 import numpy as np
 import pytest
 from numpy.typing import NDArray
+from PIL import Image
 
 from scantailor.core import batch, pipeline
 from scantailor.core.batch import (
-    COLOR_SEGMENTATION_BYTES_PER_PIXEL,
-    DEWARPED_PAGE_BYTES_PER_PIXEL,
-    PAGE_BYTES_PER_PIXEL,
-    SCAN_BYTES_PER_PIXEL,
+    COLOR_SEGMENTATION_BYTES_PER_SHEET_PIXEL,
+    DETECTION_BYTES_PER_SCAN_PIXEL,
+    DETECTION_BYTES_PER_WORKING_PIXEL,
+    DEWARPED_OUTPUT_BYTES_PER_SHEET_PIXEL,
+    KEPT_GRAY_BYTES_PER_SCAN_PIXEL,
+    OUTPUT_BYTES_PER_SHEET_PIXEL,
+    RESAMPLING_BYTES_PER_SCAN_PIXEL,
+    RESAMPLING_BYTES_PER_SHEET_PIXEL,
+    TRACED_SHEET_BYTES_PER_SHEET_PIXEL,
+    TRACING_BYTES_PER_TRACED_PIXEL,
     WORKER_BASE_BYTES,
     PageLister,
     largest_page_bytes,
     memory_worker_limit,
 )
-from scantailor.core.image_io import write_image
+from scantailor.core.image_io import list_page_sources, write_image
 from scantailor.core.models import Dpi, ImageId, Margins, PageId, SubPage
 from scantailor.core.page_source import load_page
-from scantailor.core.pipeline import PipelineOptions, process_page
+from scantailor.core.pipeline import (
+    DETECTION_DPI,
+    PipelineOptions,
+    detect_geometry,
+    hand_over,
+    process_page,
+)
 from scantailor.core.settings import BlackOnWhiteDetection
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.output.binarization import BinarizationMethod
@@ -130,7 +144,27 @@ def _load_and_render_peak(page: PageId, stages: StageSequence) -> int:
         tracemalloc.reset_peak()
         loaded = load_page(page.image_id)
         options = PipelineOptions(dpi=float(loaded.resolution().horizontal))
-        process_page(loaded.pixels, page, stages, options)
+        scan = hand_over(loaded.pixels)
+        del loaded
+        process_page(scan, page, stages, options)
+        return tracemalloc.get_traced_memory()[1] - before
+    finally:
+        tracemalloc.stop()
+
+
+def _load_and_detect_peak(page: PageId, stages: StageSequence) -> int:
+    """Bytes a worker allocates at most in the geometry pass of a page."""
+    content_finder._CONTENT_MEMO.clear()
+    tracemalloc.start()
+    try:
+        before, _ = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        loaded = load_page(page.image_id, min_dpi=DETECTION_DPI)
+        options = PipelineOptions(dpi=float(loaded.resolution().horizontal))
+        full_size = loaded.full_size
+        scan = hand_over(loaded.pixels)
+        del loaded
+        detect_geometry(scan, page, stages, options, full_size=full_size)
         return tracemalloc.get_traced_memory()[1] - before
     finally:
         tracemalloc.stop()
@@ -213,6 +247,47 @@ def test_a_page_upscaled_to_its_output_resolution_stays_within_its_price(
     peak = _load_and_render_peak(page, stages)
 
     assert peak <= price + _SLACK
+
+
+def _halftone_page(height: int, width: int) -> NDArray[np.uint8]:
+    """The book page under a field of dots, which Select Content has to sort out."""
+    page = _book_page(height, width, to_the_edges=True)
+    rows, columns = np.mgrid[0:height, 0:width]
+    dots = (rows % 6 < 4) & (columns % 6 < 4)
+    dots[: height // 8] = dots[-height // 8 :] = False
+    page[dots] = (25, 25, 25)
+    return page
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("scan_dpi", [150, 300, 600])
+def test_what_python_allocates_in_both_passes_stays_within_the_price_of_a_fine_scan(
+    warm_pipeline, tmp_path, scan_dpi
+):
+    """The sheet is small, so the scan's steps before Output set the price.
+
+    The price is set from process memory, more than Python allocates, so this
+    only catches a pass whose own arrays outgrow it.
+    """
+    source = tmp_path / "budget.tif"
+    scale = scan_dpi / 300
+    scan = _halftone_page(round(1800 * scale), round(1300 * scale))
+    write_image(source, scan, Dpi.uniform(scan_dpi))
+    del scan
+    page = _page_id(str(source))
+    stages = _stages(page, ColorMode.COLOR_GRAYSCALE)
+    output = stages.output_filter
+    output.set_params(
+        page,
+        output.get_params(page).model_copy(update={"output_dpi": Dpi.uniform(75)}),
+    )
+    price = largest_page_bytes(stages, [page])
+
+    detecting = _load_and_detect_peak(page, stages)
+    rendering = _load_and_render_peak(page, stages)
+
+    assert detecting <= price + _SLACK
+    assert rendering <= price + _SLACK
 
 
 def _select_content_peak(
@@ -386,27 +461,25 @@ class TestLargestPageBytes:
 
         priced = largest_page_bytes(stages, pages)
 
-        per_pixel = PAGE_BYTES_PER_PIXEL[ColorMode.MIXED] + SCAN_BYTES_PER_PIXEL
-        assert priced == int(per_pixel * 300 * 200)
+        assert priced == int(OUTPUT_BYTES_PER_SHEET_PIXEL[ColorMode.MIXED] * 300 * 200)
 
     @pytest.mark.parametrize(
-        ("file_dpi", "override", "default_dpi", "upscale"),
+        ("file_dpi", "override", "default_dpi", "sheet_scale"),
         [
             (150, None, 300.0, 16),
             (600, None, 300.0, 1),
-            (1200, None, 300.0, 1),
             (600, Dpi.uniform(200), 300.0, 9),
             (0, None, 100.0, 36),
             (Dpi(horizontal=300, vertical=150), None, 300.0, 8),
         ],
     )
-    def test_a_page_is_priced_at_the_finer_of_its_scan_and_output_resolutions(
+    def test_a_page_is_priced_by_its_sheet_at_the_output_resolution(
         self,
         tmp_path: Path,
         file_dpi: int | Dpi,
         override: Dpi | None,
         default_dpi: float,
-        upscale: int,
+        sheet_scale: int,
     ) -> None:
         source = tmp_path / "page.tif"
         dpi = file_dpi if isinstance(file_dpi, Dpi) else Dpi.uniform(file_dpi)
@@ -424,11 +497,87 @@ class TestLargestPageBytes:
 
         priced = largest_page_bytes(stages, [page], default_dpi, overrides)
 
-        bytes_per_pixel = PAGE_BYTES_PER_PIXEL[ColorMode.BLACK_AND_WHITE]
-        scan = SCAN_BYTES_PER_PIXEL * 30 * 20
-        assert priced == pytest.approx(
-            bytes_per_pixel * 30 * 20 * upscale + scan, abs=1
+        bytes_per_pixel = OUTPUT_BYTES_PER_SHEET_PIXEL[ColorMode.BLACK_AND_WHITE]
+        assert priced == pytest.approx(bytes_per_pixel * 30 * 20 * sheet_scale, abs=1)
+
+    @pytest.mark.parametrize(
+        ("scan_dpi", "output_dpi", "bytes_per_scan_pixel"),
+        [
+            (
+                300,
+                100,
+                DETECTION_BYTES_PER_SCAN_PIXEL + DETECTION_BYTES_PER_WORKING_PIXEL / 4,
+            ),
+            (
+                100,
+                50,
+                DETECTION_BYTES_PER_SCAN_PIXEL
+                + DETECTION_BYTES_PER_WORKING_PIXEL * 9 / 4,
+            ),
+            (
+                Dpi(horizontal=300, vertical=600),
+                100,
+                DETECTION_BYTES_PER_SCAN_PIXEL + DETECTION_BYTES_PER_WORKING_PIXEL / 8,
+            ),
+            (
+                600,
+                400,
+                RESAMPLING_BYTES_PER_SCAN_PIXEL
+                + RESAMPLING_BYTES_PER_SHEET_PIXEL * 4 / 9,
+            ),
+        ],
+        ids=[
+            "detection works on a quarter of a 300 dpi scan's pixels",
+            "detection resamples a 100 dpi scan up",
+            "detection resamples each axis by its own resolution",
+            "resampling into a sheet of four ninths the pixels",
+        ],
+    )
+    def test_a_scan_far_finer_than_its_sheet_is_priced_by_what_takes_most_before_it(
+        self, tmp_path, scan_dpi, output_dpi, bytes_per_scan_pixel
+    ):
+        source = tmp_path / "page.tif"
+        dpi = scan_dpi if isinstance(scan_dpi, Dpi) else Dpi.uniform(scan_dpi)
+        # The file says 1200 dpi, which the project's resolution overrides.
+        Image.fromarray(np.zeros((300, 200, 3), np.uint8)).save(
+            source, dpi=(1200, 1200), compression="tiff_lzw"
         )
+        page = _page_id(str(source))
+        stages = _stages(page, ColorMode.COLOR_GRAYSCALE)
+        _without_margins(stages, page)
+        output = stages.output_filter
+        output.set_params(
+            page,
+            output.get_params(page).model_copy(
+                update={"output_dpi": Dpi.uniform(output_dpi)}
+            ),
+        )
+
+        priced = largest_page_bytes(stages, [page], dpi_overrides={page.image_id: dpi})
+
+        assert priced == pytest.approx(bytes_per_scan_pixel * 300 * 200, abs=1)
+
+    @pytest.mark.parametrize("suffix", [".tif", ".jp2"])
+    def test_a_scan_shrunk_four_times_for_detection_is_priced_by_its_decoding(
+        self, tmp_path, suffix
+    ):
+        source = tmp_path / f"page{suffix}"
+        Image.fromarray(np.zeros((300, 200, 3), np.uint8)).save(source)
+        page = _page_id(str(source))
+        stages = _stages(page, ColorMode.COLOR_GRAYSCALE)
+        _without_margins(stages, page)
+        output = stages.output_filter
+        output.set_params(
+            page,
+            output.get_params(page).model_copy(update={"output_dpi": Dpi.uniform(100)}),
+        )
+
+        priced = largest_page_bytes(
+            stages, [page], dpi_overrides={page.image_id: Dpi.uniform(1200)}
+        )
+
+        (listed,) = list_page_sources(source)
+        assert priced == math.ceil(listed.decoding_bytes)
 
     def test_a_page_is_priced_with_the_margins_of_its_sheet(self, tmp_path):
         source = tmp_path / "page.tif"
@@ -448,10 +597,9 @@ class TestLargestPageBytes:
         priced = largest_page_bytes(stages, [page])
 
         # 254 dpi is 10 dots a millimetre.
-        bytes_per_pixel = PAGE_BYTES_PER_PIXEL[ColorMode.BLACK_AND_WHITE]
-        scan = SCAN_BYTES_PER_PIXEL * 200 * 300
+        bytes_per_pixel = OUTPUT_BYTES_PER_SHEET_PIXEL[ColorMode.BLACK_AND_WHITE]
         sheet = bytes_per_pixel * (200 + 30) * (300 + 70)
-        assert priced == pytest.approx(sheet + scan, abs=1)
+        assert priced == pytest.approx(sheet, abs=1)
 
     def test_a_turned_page_widens_the_shared_sheet_by_its_turned_side(self, tmp_path):
         upright, turned = tmp_path / "upright.tif", tmp_path / "turned.tif"
@@ -471,9 +619,8 @@ class TestLargestPageBytes:
 
         priced = largest_page_bytes(stages, pages)
 
-        bytes_per_pixel = PAGE_BYTES_PER_PIXEL[ColorMode.BLACK_AND_WHITE]
-        scan = SCAN_BYTES_PER_PIXEL * 200 * 300
-        assert priced == pytest.approx(bytes_per_pixel * 300 * 300 + scan, abs=1)
+        bytes_per_pixel = OUTPUT_BYTES_PER_SHEET_PIXEL[ColorMode.BLACK_AND_WHITE]
+        assert priced == pytest.approx(bytes_per_pixel * 300 * 300, abs=1)
 
     def test_aligned_pages_share_one_sheet_each_at_its_own_resolution(self, tmp_path):
         """A narrow page rendered finer than the widest costs the most."""
@@ -493,12 +640,9 @@ class TestLargestPageBytes:
 
         priced = largest_page_bytes(stages, pages)
 
-        bytes_per_pixel = PAGE_BYTES_PER_PIXEL[ColorMode.BLACK_AND_WHITE]
+        bytes_per_pixel = OUTPUT_BYTES_PER_SHEET_PIXEL[ColorMode.BLACK_AND_WHITE]
         sheet_pixels_at_600_dpi = 400 * 500 * 4
-        scan = SCAN_BYTES_PER_PIXEL * 500 * 100
-        assert priced == pytest.approx(
-            bytes_per_pixel * sheet_pixels_at_600_dpi + scan, abs=1
-        )
+        assert priced == pytest.approx(bytes_per_pixel * sheet_pixels_at_600_dpi, abs=1)
 
     def test_a_page_grows_to_a_stored_larger_sheet_only_while_it_is_aligned(
         self, tmp_path
@@ -523,8 +667,7 @@ class TestLargestPageBytes:
                 update={"content_size_mm": ContentSize(width_mm=50, height_mm=60)}
             ),
         )
-        bytes_per_pixel = PAGE_BYTES_PER_PIXEL[ColorMode.BLACK_AND_WHITE]
-        scan = SCAN_BYTES_PER_PIXEL * 200 * 300
+        bytes_per_pixel = OUTPUT_BYTES_PER_SHEET_PIXEL[ColorMode.BLACK_AND_WHITE]
 
         aligned = largest_page_bytes(stages, [page])
         layout.set_params(
@@ -534,8 +677,8 @@ class TestLargestPageBytes:
         alone = largest_page_bytes(stages, [page])
 
         # 254 dpi is 10 dots a millimetre.
-        assert aligned == pytest.approx(bytes_per_pixel * 500 * 600 + scan, abs=1)
-        assert alone == pytest.approx(bytes_per_pixel * 200 * 300 + scan, abs=1)
+        assert aligned == pytest.approx(bytes_per_pixel * 500 * 600, abs=1)
+        assert alone == pytest.approx(bytes_per_pixel * 200 * 300, abs=1)
 
     @pytest.mark.parametrize(
         ("mode", "settings", "bytes_per_pixel"),
@@ -543,21 +686,31 @@ class TestLargestPageBytes:
             (
                 ColorMode.BLACK_AND_WHITE,
                 {"color_segmentation": True},
-                PAGE_BYTES_PER_PIXEL[ColorMode.BLACK_AND_WHITE]
-                + COLOR_SEGMENTATION_BYTES_PER_PIXEL,
+                OUTPUT_BYTES_PER_SHEET_PIXEL[ColorMode.BLACK_AND_WHITE]
+                + COLOR_SEGMENTATION_BYTES_PER_SHEET_PIXEL,
             ),
             (
                 ColorMode.COLOR_GRAYSCALE,
                 {"color_segmentation": True},
-                PAGE_BYTES_PER_PIXEL[ColorMode.COLOR_GRAYSCALE],
+                OUTPUT_BYTES_PER_SHEET_PIXEL[ColorMode.COLOR_GRAYSCALE],
+            ),
+            (
+                ColorMode.COLOR_GRAYSCALE,
+                {"dewarping": DewarpingMode.MANUAL},
+                DEWARPED_OUTPUT_BYTES_PER_SHEET_PIXEL,
             ),
             (
                 ColorMode.COLOR_GRAYSCALE,
                 {"dewarping": DewarpingMode.AUTO},
-                DEWARPED_PAGE_BYTES_PER_PIXEL,
+                DEWARPED_OUTPUT_BYTES_PER_SHEET_PIXEL + KEPT_GRAY_BYTES_PER_SCAN_PIXEL,
             ),
         ],
-        ids=["segmentation adds", "not without ink", "dewarping raises colour"],
+        ids=[
+            "segmentation adds",
+            "not without ink",
+            "dewarping raises colour",
+            "finding the page's edges keeps the scan's gray",
+        ],
     )
     def test_a_page_is_priced_by_its_colour_segmentation_and_dewarping(
         self, tmp_path, mode, settings, bytes_per_pixel
@@ -570,7 +723,39 @@ class TestLargestPageBytes:
 
         priced = largest_page_bytes(stages, [page])
 
-        assert priced == int((bytes_per_pixel + SCAN_BYTES_PER_PIXEL) * 300 * 200)
+        assert priced == int(bytes_per_pixel * 300 * 200)
+
+    def test_a_coarse_shared_sheet_dewarped_automatically_is_priced_by_its_tracing(
+        self, tmp_path
+    ):
+        """The tracer works at 200 dpi on a sheet rendered at 127 dpi."""
+        source = tmp_path / "page.tif"
+        write_image(source, np.zeros((300, 200), np.uint8), Dpi.uniform(254))
+        page, other = _page_id(str(source)), _page_id("not-in-the-batch.tif")
+        stages = _stages(page, ColorMode.COLOR_GRAYSCALE, dewarping=DewarpingMode.AUTO)
+        output = stages.output_filter
+        output.set_params(
+            page,
+            output.get_params(page).model_copy(update={"output_dpi": Dpi.uniform(127)}),
+        )
+        _without_margins(stages, page)
+        layout = stages.page_layout_filter
+        layout.set_params(
+            other,
+            layout.get_params(other)
+            .with_margins(Margins())
+            .model_copy(
+                update={"content_size_mm": ContentSize(width_mm=50, height_mm=60)}
+            ),
+        )
+
+        priced = largest_page_bytes(stages, [page])
+
+        # 127 dpi is 5 dots a millimetre, so the shared sheet is 250 x 300.
+        traced = TRACING_BYTES_PER_TRACED_PIXEL * (200 / 127) ** 2
+        sheet = (TRACED_SHEET_BYTES_PER_SHEET_PIXEL + traced) * 250 * 300
+        gray = KEPT_GRAY_BYTES_PER_SCAN_PIXEL * 300 * 200
+        assert priced == pytest.approx(sheet + gray, abs=1)
 
     def test_a_missing_file_is_priced_at_nothing(self, tmp_path: Path) -> None:
         assert largest_page_bytes(StageSequence(), [_page_id(str(tmp_path / "x"))]) == 0
