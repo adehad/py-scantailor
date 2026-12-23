@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from scantailor.imageproc import posterizer
 from scantailor.imageproc.posterizer import posterize
 
 
@@ -166,3 +167,27 @@ class TestPosterize:
         result = posterize(image, 2, force_black_and_white=False)
 
         assert (result[(image == 150) | (image == 160)] == 150).all()
+
+    def test_colours_are_counted_over_the_whole_image_and_not_per_chunk(
+        self, monkeypatch
+    ):
+        monkeypatch.setattr(posterizer, "_CHUNK_PIXELS", 10)
+        # Each row is a chunk. 150 and 160 share a cell. 150 has the most pixels
+        # in any one row, and 160, first seen in the second row, has the most in all.
+        image = np.array(
+            [
+                [0] * 2 + [150] * 5 + [255] * 3,
+                [160] * 4 + [255] * 6,
+                [160] * 3 + [255] * 7,
+            ],
+            dtype=np.uint8,
+        )
+
+        result = posterize(image, 4)
+
+        assert np.array_equal(result, np.where(image == 150, np.uint8(160), image))
+
+    def test_an_empty_image_stays_empty(self):
+        image = np.zeros((0, 5, 3), dtype=np.uint8)
+
+        assert posterize(image, 4).shape == image.shape

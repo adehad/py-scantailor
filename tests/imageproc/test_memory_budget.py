@@ -23,6 +23,7 @@ from scantailor.imageproc.despeckle import despeckle
 from scantailor.imageproc.filters import bgr_to_gray, savgol_filter_2d, wiener_filter
 from scantailor.imageproc.pictures import detect_pictures
 from scantailor.imageproc.polynomial_surface import PolynomialSurface
+from scantailor.imageproc.posterizer import posterize
 
 _SLACK = 64 << 10
 _BAND_BYTES = 1 << 20
@@ -113,6 +114,11 @@ def _enlarge() -> Callable[[], object]:
     return lambda: scale_to_gray(gray, (_WIDTH * 3 // 2, _HEIGHT * 3 // 2))
 
 
+def _posterize() -> Callable[[], object]:
+    photograph = cv2.GaussianBlur(_colour_page(), (7, 7), 0)
+    return lambda: posterize(photograph, 4, normalize=True)
+
+
 def _savgol() -> Callable[[], object]:
     gray = _gray_page()
     return lambda: savgol_filter_2d(gray, 11, 4, 4)
@@ -127,7 +133,8 @@ def _wiener() -> Callable[[], object]:
 # brightness the int16 weighted sum and delta beside the BGR copy, for
 # compose_mixed and compose_mixed_colored the BGR copy and its masks, and for
 # detect_pictures the gray maps that one step and its reconstruction hold at
-# once.
+# once. posterize returns BGR, and a fourth byte covers the table of a
+# photograph's colours, which grows with their number.
 # scale_to_gray enlarges the page by half: its output is 2.25 bytes per pixel of
 # the page, and the rest, with the band allowance, holds its one 16 MiB band.
 KERNELS: dict[str, tuple[int, Callable[[], Callable[[], object]]]] = {
@@ -137,6 +144,7 @@ KERNELS: dict[str, tuple[int, Callable[[], Callable[[], object]]]] = {
     "compose_mixed": (9, _compose_mixed),
     "compose_mixed_colored": (8, _compose_mixed_colored),
     "detect_pictures": (9, _detect_pictures),
+    "posterize": (4, _posterize),
     "savgol_filter_2d": (1, _savgol),
     "scale_to_gray": (5, _enlarge),
     "wiener_filter": (1, _wiener),
