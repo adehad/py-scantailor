@@ -1,9 +1,12 @@
 """Tests for the content box finder, including gutter shadows along a page edge."""
 
+import weakref
+
 import cv2
 import numpy as np
 import pytest
 
+from scantailor.filters.select_content import content_box_finder as finder
 from scantailor.filters.select_content.content_box import ContentBox
 from scantailor.filters.select_content.content_box_finder import (
     Rect,
@@ -365,3 +368,28 @@ class TestFindContentRect:
         assert rect.top <= top <= rect.bottom
         assert rect.right >= right - 1
         assert rect.bottom >= bottom - 1
+
+
+def test_the_wide_and_tall_whitespace_searches_are_freed_before_the_third(
+    monkeypatch,
+) -> None:
+    earlier_alive = []
+    searches = []
+
+    class Watched(finder.WhitespaceSearch):
+        def __init__(self, *args, **kwargs) -> None:
+            earlier_alive.append([search() is not None for search in searches])
+            super().__init__(*args, **kwargs)
+            searches.append(weakref.ref(self))
+
+        def with_powers(self, *powers):
+            search = super().with_powers(*powers)
+            searches.append(weakref.ref(search))
+            return search
+
+    monkeypatch.setattr(finder, "WhitespaceSearch", Watched)
+    ink = _text_page() < 128
+
+    finder._content_blocks(ink, ink)
+
+    assert earlier_alive == [[], [False, False]]

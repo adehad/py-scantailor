@@ -80,14 +80,46 @@ def _rectangle_edges(obstacles: NDArray[np.bool_]) -> NDArray[np.signedinteger]:
     return edges
 
 
+def _each_once(rectangles: NDArray[np.int32]) -> NDArray[np.int32]:
+    """Drop the repeats from a rectangle table.
+
+    A search over a page of small marks otherwise holds many times more
+    rectangles than the page has, and every block multiplies them again.
+
+    Args:
+        rectangles (NDArray[np.int32]): Rectangle table.
+
+    Returns:
+        NDArray[np.int32]: The distinct rectangles, in sorted order.
+    """
+    ordered = rectangles[:, np.lexsort(rectangles)]
+    first = np.ones(ordered.shape[1], dtype=bool)
+    first[1:] = (ordered[:, 1:] != ordered[:, :-1]).any(axis=0)
+    return ordered[:, first]
+
+
 def _maximal_rectangles(obstacles: NDArray[np.bool_]) -> NDArray[np.int32]:
-    """List every maximal obstacle-free rectangle.
+    """List every maximal obstacle-free rectangle once.
+
+    Args:
+        obstacles (NDArray[np.bool_]): 2-D mask, True where a rectangle may not reach.
+
+    Returns:
+        NDArray[np.int32]: Rectangle table, one column of top, left, bottom
+            and right per rectangle.
+    """
+    return _each_once(_named_rectangles(obstacles))
+
+
+def _named_rectangles(obstacles: NDArray[np.bool_]) -> NDArray[np.int32]:
+    """List every maximal obstacle-free rectangle, some more than once.
 
     The rectangle a free pixel bounds from below cannot grow up, left or
     right. It is maximal when it cannot grow down either: when the pixel below
     is an obstacle or bounds a rectangle of other columns. A run of pixels of
     equal height names one rectangle, so only the first pixel of each run
-    counts; the few repeats left are harmless.
+    counts. A rectangle is still named once by every stretch of its bottom
+    edge that lies between higher runs.
 
     Args:
         obstacles (NDArray[np.bool_]): 2-D mask, True where a rectangle may not reach.
@@ -130,7 +162,9 @@ def _parts_beside(
         right (int): One past the last column of the block.
 
     Returns:
-        NDArray[np.int32]: Rectangle table of the parts that are not empty.
+        NDArray[np.int32]: Rectangle table of the parts that are not empty,
+            each part once: rectangles that differ only inside the block
+            leave the same parts.
     """
     above, below, before, after = (rectangles.copy() for _ in range(4))
     np.minimum(above[_BOTTOM], top, out=above[_BOTTOM])
@@ -138,7 +172,8 @@ def _parts_beside(
     np.minimum(before[_RIGHT], left, out=before[_RIGHT])
     np.maximum(after[_LEFT], right, out=after[_LEFT])
     parts = np.concatenate([above, below, before, after], axis=1)
-    return parts[:, (parts[_TOP] < parts[_BOTTOM]) & (parts[_LEFT] < parts[_RIGHT])]
+    kept = (parts[_TOP] < parts[_BOTTOM]) & (parts[_LEFT] < parts[_RIGHT])
+    return _each_once(parts[:, kept])
 
 
 class WhitespaceSearch:
@@ -271,13 +306,13 @@ class WhitespaceSearch:
         self._append(parts, quality)
 
     def _store(self, rectangles: NDArray[np.int32], quality: NDArray[np.int64]) -> None:
-        """Hold rectangles in tables with as much room again to add more.
+        """Hold rectangles in tables with a quarter as much room again to add more.
 
         Args:
             rectangles (NDArray[np.int32]): Rectangle table.
             quality (NDArray[np.int64]): Their qualities.
         """
-        capacity = 2 * quality.size + 64
+        capacity = quality.size + quality.size // 4 + 64
         self._found = np.zeros((4, capacity), dtype=np.int32)
         self._found[:, : quality.size] = rectangles
         self._quality = np.full(capacity, _GONE, dtype=np.int64)
