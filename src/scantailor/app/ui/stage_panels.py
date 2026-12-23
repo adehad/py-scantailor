@@ -20,7 +20,7 @@ from loguru import logger
 from numpy.typing import NDArray
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from scantailor.app.ui.image_views.base import ImageViewBase
+from scantailor.app.ui.image_views.base import ImageViewBase, numpy_to_qimage
 from scantailor.app.ui.image_views.deskew import DeskewImageView
 from scantailor.app.ui.image_views.fix_orientation import FixOrientationImageView
 from scantailor.app.ui.image_views.output import (
@@ -771,7 +771,7 @@ class StagePanels(QtCore.QObject):
             view.set_rotation(rotation)
             view.set_trim(self.sequence.fix_orientation_filter.get_trim(page.image_id))
             view.set_image(
-                bgr_to_rgb(source.pixels),
+                numpy_to_qimage(source.pixels, bgr=True),
                 transformation=ImageTransformation.from_size(
                     width, height, transformation_dpi(source.dpi)
                 ),
@@ -792,7 +792,7 @@ class StagePanels(QtCore.QObject):
         else:
             through = FilterStage.DESKEW
         view.set_image(
-            bgr_to_rgb(oriented),
+            numpy_to_qimage(oriented, bgr=True),
             transformation=build_transformation(
                 self.sequence, page, oriented_size, source.dpi, through
             ),

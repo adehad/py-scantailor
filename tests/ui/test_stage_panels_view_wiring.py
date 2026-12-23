@@ -128,6 +128,18 @@ class TestOutputGridEdits:
         assert panels.options._dewarp_manual_btn.isChecked()  # type: ignore[attr-defined]
 
 
+@pytest.mark.parametrize("stage", [FilterStage.FIX_ORIENTATION, FilterStage.DESKEW])
+def test_a_colour_scan_is_shown_in_its_own_colours(stage):
+    panels = StagePanels(stage, StageSequence())
+    _made.append(panels)
+    blue_green_red = np.full((HEIGHT, WIDTH, 3), (10, 50, 90), dtype=np.uint8)
+
+    panels._show_image_for(PAGE, _Source(IMAGE, blue_green_red, Dpi.uniform(300)))
+
+    assert panels.view.image is not None
+    assert panels.view.image.pixelColor(5, 5).getRgb()[:3] == (90, 50, 10)
+
+
 class TestFillZonesTabPicture:
     @staticmethod
     def _feed(panels: StagePanels, dewarping: DewarpingMode) -> OutputImageView:

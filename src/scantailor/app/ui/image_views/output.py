@@ -495,7 +495,8 @@ class OutputImageView(ImageViewBase):
         A tab that has an image of its own keeps showing that one.
 
         Args:
-            image (QImage | NDArray[np.uint8]): The output page.
+            image (QImage | NDArray[np.uint8]): The output page, as for
+                ``ImageViewBase.set_image``.
             downscaled_image (QImage | None): Optional pre-downscaled version.
             transformation (ImageTransformation | None): Maps image to virtual
                 coordinates; identity when None.
@@ -517,8 +518,8 @@ class OutputImageView(ImageViewBase):
 
         Args:
             tab (ImageViewTab): The tab.
-            image (QImage | NDArray[np.uint8] | None): The image; None goes back
-                to the output page.
+            image (QImage | NDArray[np.uint8] | None): The image, as for
+                ``ImageViewBase.set_image``; None goes back to the output page.
         """
         if image is None:
             self._tab_images.pop(tab, None)

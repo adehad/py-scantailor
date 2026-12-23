@@ -62,6 +62,14 @@ _MODIFIER_OF_KEY: dict[int, Qt.KeyboardModifier] = {
     Qt.Key.Key_Alt.value: Qt.KeyboardModifier.AltModifier,
 }
 
+# By number of dimensions, number of channels and whether they are in BGR order.
+_PIXEL_FORMATS = {
+    (2, 1, False): QImage.Format.Format_Grayscale8,
+    (3, 3, False): QImage.Format.Format_RGB888,
+    (3, 3, True): QImage.Format.Format_BGR888,
+    (3, 4, False): QImage.Format.Format_RGBA8888,
+}
+
 
 class Edge(IntFlag):
     """Sides of a rectangle; two flags together name a corner."""
@@ -115,34 +123,33 @@ def matrix_to_qtransform(matrix: NDArray[np.float64]) -> QTransform:
     )
 
 
-def numpy_to_qimage(array: NDArray[np.uint8]) -> QImage:
-    """Copy an RGB, RGBA or gray array into a QImage.
+def numpy_to_qimage(array: NDArray[np.uint8], *, bgr: bool = False) -> QImage:
+    """Show gray, RGB, BGR or RGBA pixels as a QImage that draws from the array.
+
+    PySide ties a reference to the array to the pixel data Qt shares between
+    copies of an image, so the array lives until the last copy is gone. Nothing
+    may paint on the image: with no other copy to detach from, Qt would write
+    into the array, even a read-only one.
 
     Args:
-        array (NDArray[np.uint8]): ``(H, W)`` gray, ``(H, W, 3)`` RGB or
-            ``(H, W, 4)`` RGBA pixels.
+        array (NDArray[np.uint8]): ``(H, W)`` gray, ``(H, W, 3)`` RGB or BGR, or
+            ``(H, W, 4)`` RGBA pixels, not changed afterwards by the caller.
+            They are copied only when they are not contiguous.
+        bgr (bool): True when three channels are in BGR order.
 
     Returns:
-        QImage: A detached image that does not reference ``array``.
+        QImage: An image over the pixels, for reading and drawing only.
 
     Raises:
         ValueError: If the array has another shape.
     """
-    array = np.ascontiguousarray(array)
-    if array.ndim == 2:
-        height, width = array.shape
-        return QImage(
-            array.data, width, height, width, QImage.Format.Format_Grayscale8
-        ).copy()
-    if array.ndim == 3 and array.shape[2] in (3, 4):
-        height, width, channels = array.shape
-        pixel_format = (
-            QImage.Format.Format_RGB888
-            if channels == 3
-            else QImage.Format.Format_RGBA8888
-        )
-        return QImage(array.data, width, height, width * channels, pixel_format).copy()
-    raise ValueError(f"Unsupported array shape: {array.shape}")
+    channels = array.shape[2] if array.ndim == 3 else 1
+    pixel_format = _PIXEL_FORMATS.get((array.ndim, channels, bgr and channels > 1))
+    if pixel_format is None:
+        raise ValueError(f"Unsupported array shape: {array.shape}")
+    height, width = array.shape[:2]
+    pixels = np.ascontiguousarray(array).data
+    return QImage(pixels, width, height, width * channels, pixel_format)
 
 
 class ImageViewBase(QtWidgets.QAbstractScrollArea):
@@ -252,7 +259,8 @@ class ImageViewBase(QtWidgets.QAbstractScrollArea):
         """Set the image to display.
 
         Args:
-            image (QImage | NDArray[np.uint8]): The image to display.
+            image (QImage | NDArray[np.uint8]): The image to display. The view
+                draws from an array itself, so it must not change afterwards.
             downscaled_image (QImage | None): Optional pre-downscaled version.
             transformation (ImageTransformation | None): Maps image to virtual
                 coordinates; identity when None.
@@ -292,8 +300,18 @@ class ImageViewBase(QtWidgets.QAbstractScrollArea):
             self._pixmap_to_image = QTransform()
             return QPixmap.fromImage(image)
 
+        # Qt converts RGB pixels for scaling several times faster than BGR ones.
+        # Scaling treats the channels alike, so they can be put in order after it.
+        # ``as_rgb`` does not keep the pixels alive, so it must not outlive ``image``.
+        is_bgr = image.format() == QImage.Format.Format_BGR888
+        if is_bgr:
+            pixels = image.constBits()
+            stride = image.bytesPerLine()
+            as_rgb = QImage(pixels, width, height, stride, QImage.Format.Format_RGB888)
+        else:
+            as_rgb = image
         scale = limit / max(width, height)
-        scaled = image.scaled(
+        scaled = as_rgb.scaled(
             max(1, round(width * scale)),
             max(1, round(height * scale)),
             Qt.AspectRatioMode.IgnoreAspectRatio,
@@ -302,7 +320,7 @@ class ImageViewBase(QtWidgets.QAbstractScrollArea):
         self._pixmap_to_image = QTransform.fromScale(
             width / scaled.width(), height / scaled.height()
         )
-        return QPixmap.fromImage(scaled)
+        return QPixmap.fromImage(scaled.rgbSwapped() if is_bgr else scaled)
 
     def _apply_transformation(
         self, transformation: ImageTransformation | None, keep_view: bool

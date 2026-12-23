@@ -1,14 +1,17 @@
 """Image views driven with mouse, wheel and key events, without a main window."""
 
+import gc
 import math
+import weakref
 from collections.abc import Callable
 
 import numpy as np
 import pytest
+import shiboken6
 from PySide6 import QtCore, QtGui, QtWidgets
 from pytestqt.qtbot import QtBot
 
-from scantailor.app.ui.image_views.base import ImageViewBase
+from scantailor.app.ui.image_views.base import ImageViewBase, numpy_to_qimage
 from scantailor.app.ui.image_views.deskew import DeskewImageView
 from scantailor.app.ui.image_views.fix_orientation import FixOrientationImageView
 from scantailor.app.ui.image_views.output import OutputImageView, ViewZone, ZoneKind
@@ -1008,3 +1011,66 @@ def test_escape_cancels_the_zone_being_created(qtbot, make_view):
     )
 
     assert view.zones() == []
+
+
+@pytest.mark.parametrize(
+    ("shape", "bgr", "rgb_channels"),
+    [
+        ((40, 31), True, (0, 0, 0)),
+        ((40, 31, 3), False, (0, 1, 2)),
+        ((40, 31, 3), True, (2, 1, 0)),
+        ((40, 31, 4), False, (0, 1, 2)),
+    ],
+)
+def test_an_image_shows_the_pixels_of_its_array(shape, bgr, rgb_channels):
+    """Rows are odd in length, and a crop is not contiguous."""
+    array = np.random.default_rng(1).integers(0, 256, shape, dtype=np.uint8)
+
+    for pixels in (array, array[5:30, 3:20]):
+        image = numpy_to_qimage(pixels, bgr=bgr)
+
+        assert (image.height(), image.width()) == pixels.shape[:2]
+        samples = pixels.reshape(*pixels.shape[:2], -1)[7, 11]
+        shown = image.pixelColor(11, 7).getRgb()[:3]
+        assert shown == tuple(int(samples[channel]) for channel in rgb_channels)
+
+
+def test_a_bgr_image_with_alpha_is_refused():
+    with pytest.raises(ValueError, match="Unsupported"):
+        numpy_to_qimage(np.zeros((4, 4, 4), dtype=np.uint8), bgr=True)
+
+
+def test_pixels_live_until_the_last_copy_of_their_image_is_gone(qapp):
+    """Qt shares pixels between copies that Python does not know of."""
+    pixels = np.full((40, 31, 3), 90, dtype=np.uint8)
+    alive = weakref.ref(pixels)
+    held_by_qt = QtGui.QTextDocument()
+    name = QtCore.QUrl("page")
+    kind = QtGui.QTextDocument.ResourceType.ImageResource.value
+
+    image = numpy_to_qimage(pixels)
+    assert np.shares_memory(np.frombuffer(image.constBits(), np.uint8), pixels)
+    held_by_qt.addResource(kind, name, image)
+    del pixels, image
+    gc.collect()
+
+    assert alive() is not None
+    assert held_by_qt.resource(kind, name).pixelColor(30, 39).red() == 90
+
+    shiboken6.delete(held_by_qt)
+    gc.collect()
+    assert alive() is None
+
+
+def test_a_bgr_page_looks_the_same_as_an_rgb_one_while_the_view_changes(make_view):
+    """A large page is drawn from a shrunk copy until the view settles."""
+    rgb = np.random.default_rng(2).integers(0, 256, (1100, 700, 3), dtype=np.uint8)
+    view = make_view(ImageViewBase)
+    drawn = []
+
+    for image in (numpy_to_qimage(rgb), numpy_to_qimage(rgb[..., ::-1], bgr=True)):
+        view.set_image(image)
+        assert not view._hq_ready
+        drawn.append(view.viewport().grab().toImage())
+
+    assert drawn[0] == drawn[1]
