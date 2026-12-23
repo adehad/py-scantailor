@@ -9,6 +9,7 @@ towards both bounds along the ridge. The traced lines are refined with snakes.
 
 import math
 from dataclasses import dataclass, field
+from functools import partial
 
 import cv2
 import numpy as np
@@ -18,8 +19,8 @@ from scantailor.core.debug_images import DebugImages
 from scantailor.core.models import Dpi
 from scantailor.dewarping.grid_filters import (
     directional_gradient,
+    directional_sobel,
     gauss_blur,
-    sobel_xy,
 )
 from scantailor.dewarping.line_geometry import (
     Line,
@@ -38,6 +39,7 @@ from scantailor.dewarping.vert_content_bounds import detect_vert_content_bounds
 from scantailor.imageproc import debug_drawing as draw
 from scantailor.imageproc.binarize import binarize_wolf
 from scantailor.imageproc.filters import bgr_to_gray, stretch_gray_range
+from scantailor.imageproc.row_bands import RowBand, map_row_strips
 
 # Resolution the tracer works at, and the band around it that is left as it is.
 _WORKING_DPI = 200
@@ -61,6 +63,8 @@ _MAX_END_GAP_FRACTION = 0.3
 _CURVATURE_ANGLE_DEG = 6.0
 _FLOAT_EPS = 1.1920929e-07
 _FLOAT_MAX = 3.4028235e38
+# A strip's distances squared in double precision while they are rounded.
+_SQUARING_BYTES_PER_PIXEL = 8
 # Upstream's colour of the mid-line seeds in the debug image, as BGR.
 _SEED_PURPLE = (0x6D, 0, 0x2D)
 # Neighbour steps of a ridge walk, clockwise from the top left.
@@ -158,6 +162,7 @@ def trace_text_lines(
     bounds = detect_vert_content_bounds(ink, dbg)
     if dbg is not None:
         dbg.add(_visualize_vertical_bounds(ink, bounds), "vertBounds")
+    del ink
 
     polylines = _extract_text_lines(
         stretch_gray_range(downscaled, 0.0, 0.0), bounds, dbg
@@ -189,6 +194,22 @@ def trace_text_lines(
         ),
         traced_count=traced_count,
     )
+
+
+def traced_pixels_per_pixel(dpi: Dpi | tuple[float, float] | float) -> float:
+    """Tell how many pixels the tracer works on for each pixel of a page.
+
+    Args:
+        dpi (Dpi | tuple[float, float] | float): Resolution of the page.
+
+    Returns:
+        float: Pixels of the page as ``trace_text_lines`` resamples it, over
+            the page's own; above 1 for a page coarser than the tracer works at.
+    """
+    dpi_h, dpi_v = _resolution(dpi)
+    if all(_KEEP_DPI_MIN <= value <= _KEEP_DPI_MAX for value in (dpi_h, dpi_v)):
+        return 1.0
+    return (_WORKING_DPI / dpi_h) * (_WORKING_DPI / dpi_v)
 
 
 def _resolution(dpi: Dpi | tuple[float, float] | float) -> tuple[int, int]:
@@ -246,7 +267,7 @@ def _seed_fill(
 ) -> NDArray[np.bool_]:
     """Components of ``mask`` that contain at least one ``seed`` pixel."""
     count, labels = cv2.connectedComponents(
-        mask.astype(np.uint8), connectivity=connectivity
+        mask.view(np.uint8), connectivity=connectivity
     )
     tagged = np.zeros(count, dtype=bool)
     tagged[labels[seed & mask]] = True
@@ -341,27 +362,42 @@ def _mid_line(line1: Line, line2: Line) -> Line:
     )
 
 
-def _squared_distance_map(ink: NDArray[np.bool_]) -> NDArray[np.int64]:
+def _squared_distance_map(ink: NDArray[np.bool_]) -> NDArray[np.int32]:
     """Squared distance of each ink pixel to the nearest background or border.
 
     Args:
         ink (numpy.ndarray of numpy.bool): True for ink.
 
     Returns:
-        numpy.ndarray of numpy.int64: Squared distances, zero on the background.
+        numpy.ndarray of numpy.int32: Squared distances, zero on the background.
     """
     padded = np.pad(ink, 1, constant_values=False).astype(np.uint8)
+    distances = np.asarray(
+        cv2.distanceTransform(padded, cv2.DIST_L2, cv2.DIST_MASK_PRECISE),
+        dtype=np.float32,
+    )
+    del padded
+    squared = np.empty(ink.shape, dtype=np.int32)
+    map_row_strips(
+        ink.shape,
+        _SQUARING_BYTES_PER_PIXEL,
+        partial(_square_rows, squared, distances[1:-1, 1:-1]),
+    )
+    return squared
+
+
+def _square_rows(
+    squared: NDArray[np.int32], distances: NDArray[np.float32], strip: RowBand
+) -> None:
+    """Write a strip's exact distances, squared, as whole numbers."""
     # The precise mask gives exact Euclidean distances; squaring them in double
     # precision keeps the float32 rounding well below the 0.5 that rint absorbs.
-    distances = cv2.distanceTransform(padded, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
-    del padded
-    squared = np.square(distances[1:-1, 1:-1], dtype=np.float64)
-    del distances
-    return np.rint(squared, out=squared).astype(np.int64)
+    exact = np.square(distances[strip.rows], dtype=np.float64)
+    squared[strip.rows] = np.rint(exact, out=exact)
 
 
 def _find_mid_line_seeds(
-    sedm: NDArray[np.int64], mid_line: Line
+    sedm: NDArray[np.int32], mid_line: Line
 ) -> list[tuple[int, int]]:
     """Cells along the middle line where the distance map peaks, then drops."""
     height, width = sedm.shape
@@ -386,7 +422,7 @@ def _find_mid_line_seeds(
 
 
 def _trace_towards_line(
-    sedm: NDArray[np.int64],
+    sedm: NDArray[np.int32],
     ridge: NDArray[np.float32],
     line: NDArray[np.float64],
     seed_x: int,
@@ -400,7 +436,7 @@ def _trace_towards_line(
     the current cell, in which case the one with the largest distance wins.
 
     Args:
-        sedm (numpy.ndarray of numpy.int64): Squared distance map of the ridge mask.
+        sedm (numpy.ndarray of numpy.int32): Squared distance map of the ridge mask.
         ridge (numpy.ndarray of numpy.float32): Ridge response.
         line (numpy.ndarray of numpy.float64):
             ``[[x1, y1], [x2, y2]]`` of the line to reach.
@@ -416,8 +452,8 @@ def _trace_towards_line(
     height, width = sedm.shape
     # The walk reads single cells; flat memoryviews hand them back as Python
     # numbers several times faster than NumPy scalar indexing.
-    distance_at = memoryview(np.ascontiguousarray(sedm, dtype=np.int64)).cast("B")
-    distance_at = distance_at.cast("q")
+    distance_at = memoryview(np.ascontiguousarray(sedm, dtype=np.int32)).cast("B")
+    distance_at = distance_at.cast("i")
     ridge_at = memoryview(np.ascontiguousarray(ridge, dtype=np.float32)).cast("B")
     ridge_at = ridge_at.cast("f")
     p1x = float(line[0, 0])
@@ -541,8 +577,7 @@ def _ridge_response(
     first = gauss_blur(first, _FIRST_DERIVATIVE_SIGMA, _FIRST_DERIVATIVE_SIGMA)
     if dbg is not None:
         dbg.add(draw.signed_overlay(stretched, first), "first_dir_deriv_blurred")
-    grad_x, grad_y = sobel_xy(first)
-    ridge = grad_x * np.float32(direction[0]) + grad_y * np.float32(direction[1])
+    ridge = directional_sobel(first, direction)
     if dbg is not None:
         dbg.add(draw.signed_overlay(stretched, ridge), "second_dir_deriv")
     return ridge
@@ -583,21 +618,26 @@ def _ridge_mask(
     )
     if dbg is not None:
         dbg.add(draw.signed_overlay(stretched, blurred), "blurred")
-    blurred += ridge - magnitude
+    np.subtract(ridge, magnitude, out=magnitude)
+    blurred += magnitude
+    del magnitude
     if dbg is not None:
         dbg.add(draw.signed_overlay(stretched, blurred), "+= diff")
     post = blurred > threshold
     obstacles = blurred < -threshold
+    del blurred
     if dbg is not None:
         dbg.add(post, "postBinarization")
         dbg.add(obstacles, "obstacles")
 
     closed = cv2.morphologyEx(
-        initial.astype(np.uint8),
+        initial.view(np.uint8),
         cv2.MORPH_CLOSE,
         np.ones((_CLOSING_BRICK, _CLOSING_BRICK), dtype=np.uint8),
-    ).astype(bool)
-    initial = _seed_fill(initial, closed & ~obstacles, 4)
+    ).view(bool)
+    np.logical_not(obstacles, out=obstacles)
+    closed &= obstacles
+    initial = _seed_fill(initial, closed, 4)
     if dbg is not None:
         dbg.add(initial, "initial_closed")
     post &= initial

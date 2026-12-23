@@ -4,10 +4,13 @@ Reference traces marked "C++" come from compiling the upstream
 ``TowardsLineTracer`` with g++ 12 and running it on the same maps.
 """
 
+import tracemalloc
+
 import numpy as np
 import pytest
 
 import scantailor.dewarping.text_line_tracer as tracer
+from scantailor.dewarping import grid_filters
 from scantailor.dewarping.text_line_tracer import (
     TextLineResult,
     trace_text_lines,
@@ -158,6 +161,16 @@ class TestTracedLines:
         assert len(near.lines) == len(exact.lines)
         np.testing.assert_allclose(near.lines[0], exact.lines[0])
 
+    def test_a_page_is_traced_within_16_bytes_a_pixel(
+        self, flat_page: BentPage, one_opencv_thread: None
+    ) -> None:
+        tracemalloc.start()
+        trace_text_lines(flat_page.image, float(DPI), CONTENT)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+
+        assert peak <= 16 * flat_page.image.size
+
     @pytest.mark.slow
     def test_tracing_twice_gives_the_same_lines(self, flat_page: BentPage) -> None:
         first = trace_text_lines(flat_page.image, float(DPI), CONTENT)
@@ -256,7 +269,34 @@ class TestSanitising:
         assert not cleaned[20:24, 30:40].any()
 
 
+class TestRidgeMask:
+    def test_a_valley_between_two_ridges_keeps_them_apart(self) -> None:
+        """The gap is narrower than the closing brick, which would bridge it."""
+        ridge = np.zeros((60, 120), dtype=np.float32)
+        ridge[28:32, 10:50] = 1.0
+        ridge[28:32, 62:110] = 1.0
+        ridge[20:40, 52:60] = -1.0
+
+        kept = tracer._ridge_mask(ridge, np.zeros(ridge.shape, dtype=np.uint8))
+
+        assert kept[30, 20] and kept[30, 100]
+        assert not kept[:, 52:60].any()
+
+
 class TestHelpers:
+    def test_a_gradient_does_not_depend_on_where_its_bands_are_cut(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        gray = np.random.default_rng(2).integers(0, 256, (200, 150), dtype=np.uint8)
+        monkeypatch.setattr(grid_filters, "_SOBEL_BAND_BYTES", 1 << 40)
+        in_one_band = grid_filters.directional_gradient(gray, (0.6, 0.8))
+
+        monkeypatch.setattr(grid_filters, "_SOBEL_BAND_BYTES", 1)
+
+        np.testing.assert_array_equal(
+            grid_filters.directional_gradient(gray, (0.6, 0.8)), in_one_band
+        )
+
     def test_distance_map_holds_squared_distances_to_background_and_border(
         self,
     ) -> None:
@@ -388,7 +428,7 @@ class TestSquaredDistanceMapExactness:
         sedm = tracer._squared_distance_map(mask)
 
         np.testing.assert_array_equal(sedm, _brute_force_squared_distances(mask))
-        assert sedm.dtype == np.int64
+        assert sedm.dtype == np.int32
 
     def test_distances_deep_inside_a_large_blob_are_exact(self) -> None:
         mask = np.zeros((420, 640), dtype=bool)
