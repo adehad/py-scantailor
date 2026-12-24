@@ -4696,6 +4696,12 @@ Non coché: texte blanc sur fond noir</translation>
         <translation>Le détachage ne peut pas être fait en mode couleur / nuances de gris.</translation>
     </message>
     <message>
+        <location filename="../app/ui/image_views/output.py" line="231"/>
+        <source>Rendering page…</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Rendu de la page…</translation>
+    </message>
+    <message>
         <location filename="../app/ui/image_views/output.py" line="93"/>
         <source>Output</source>
         <translation>Sortie</translation>

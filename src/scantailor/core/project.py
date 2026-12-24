@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.pdf_source import PdfSource
+from scantailor.dewarping.metrics import DewarpMetrics
 
 LayoutDirection = Literal["LTR", "RTL"]
 
@@ -244,12 +245,18 @@ class PageOutputRecord(BaseModel):
         source (FileStamp): The source image file as it was rendered.
         files (dict[str, FileStamp]): Every file written for the page, keyed by
             its POSIX path relative to the output folder, as written.
+        dewarp_metrics (DewarpMetrics | None): What automatic dewarping found on
+            the page; None when it did not run or had nothing to work on.
+        dewarp_metrics_noted (bool): False when the record comes from a version
+            that did not note ``dewarp_metrics``, so that None says nothing.
     """
 
     page: PageId
     params_hash: str
     source: FileStamp
     files: dict[str, FileStamp]
+    dewarp_metrics: DewarpMetrics | None = None
+    dewarp_metrics_noted: bool = False
 
 
 class OutputFileLabel(BaseModel):

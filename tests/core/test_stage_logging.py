@@ -9,7 +9,7 @@ from scantailor.core.models import ImageId, PageId
 from scantailor.core.pipeline import PipelineOptions, process_batch, process_page
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.core.stage_summary import summarize_stage
-from scantailor.dewarping.auto_model import DewarpMetrics, ModelOutcome
+from scantailor.dewarping.metrics import DewarpMetrics, ModelOutcome
 from scantailor.filters.deskew.filter import Filter as DeskewFilter
 from scantailor.filters.select_content.page_finder import find_page_box
 

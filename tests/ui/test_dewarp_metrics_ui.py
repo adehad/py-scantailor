@@ -16,7 +16,7 @@ from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.pipeline import OutputExtras
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.core.transformation import ImageTransformation
-from scantailor.dewarping.auto_model import DewarpMetrics, ModelOutcome
+from scantailor.dewarping.metrics import DewarpMetrics, ModelOutcome
 from scantailor.filters.output.dewarping_options import DewarpingMode, DewarpingOptions
 from scantailor.filters.output.filter import Filter
 from scantailor.filters.output.params import Params

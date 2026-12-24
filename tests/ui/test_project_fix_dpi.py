@@ -378,7 +378,9 @@ def test_only_keeping_a_large_size_marks_modified_without_drawing_again(
     project_window.modified = False
     drawn: list[str] = []
     for name in ("_request_render", "_invalidate_thumbnails"):
-        monkeypatch.setattr(project_window, name, lambda name=name: drawn.append(name))
+        monkeypatch.setattr(
+            project_window, name, lambda name=name, **_: drawn.append(name)
+        )
     fix_dpi.schedule(None, keep_large=True)
 
     project_window.actionFixDpi.trigger()

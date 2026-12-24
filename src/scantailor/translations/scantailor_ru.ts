@@ -4723,6 +4723,12 @@ Unchecked: white text on black background</source>
         <translation>Удаление пятен не делается в режиме &quot;Цветной / Серый&quot;.</translation>
     </message>
     <message>
+        <location filename="../app/ui/image_views/output.py" line="231"/>
+        <source>Rendering page…</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Отрисовка страницы…</translation>
+    </message>
+    <message>
         <location filename="../app/ui/image_views/output.py" line="93"/>
         <source>Output</source>
         <translation>Вывод</translation>

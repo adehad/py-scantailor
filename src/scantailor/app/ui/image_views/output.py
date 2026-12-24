@@ -27,6 +27,7 @@ from PySide6.QtCore import (
     QRectF,
     QSettings,
     Qt,
+    QTimer,
     Signal,
 )
 from PySide6.QtGui import (
@@ -60,6 +61,7 @@ from scantailor.app.ui.image_views.picture_mask_overlay import (
 )
 from scantailor.app.ui.theme.fonts import small
 from scantailor.app.ui.theme.tokens import view_color
+from scantailor.app.ui.widgets.busy_note import BusyNote
 from scantailor.app.ui.widgets.color_pickup import ColorPickupInteraction
 from scantailor.app.ui.widgets.picture_zone_dialog import (
     PictureZoneDialog,
@@ -226,6 +228,9 @@ _MENU_VALUE = 255 * 96 // 100
 _MENU_ALPHA = 150
 _NEW_PICTURE_LAYER = PictureLayer.PAINTER2
 _SUBTRACTING_LAYERS = (PictureLayer.ERASER1, PictureLayer.ERASER3)
+_RENDERING_PAGE = cast(
+    str, QT_TRANSLATE_NOOP("output::Task::UiUpdater", "Rendering page…")
+)
 
 
 def _swatch(color: QColor, size: int) -> QtGui.QIcon:
@@ -351,6 +356,8 @@ class OutputImageView(ImageViewBase):
     SELECTED_FILL_ALPHA = 80
     FILL_PREVIEW_ALPHA = 128
     MENU_SWATCH_SIZE = 16
+    WAIT_DELAY_MS = 150
+    WAIT_VEIL_ALPHA = 153
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         """Initialize the view.
@@ -410,6 +417,13 @@ class OutputImageView(ImageViewBase):
         self._message.setWordWrap(True)
         self._message.setAutoFillBackground(True)
         self._message.hide()
+        self._waiting_tabs: set[ImageViewTab] = set()
+        self._busy_note = BusyNote(self.viewport())
+        # A quick render ends before this does, so nothing flashes up.
+        self._wait_delay = QTimer(self)
+        self._wait_delay.setSingleShot(True)
+        self._wait_delay.setInterval(self.WAIT_DELAY_MS)
+        self._wait_delay.timeout.connect(self._show_waiting)
         self._dewarp_note = QtWidgets.QLabel(self)
         self._dewarp_note.setObjectName("dewarpMetricsNote")
         self._dewarp_note.setWordWrap(True)
@@ -557,6 +571,48 @@ class OutputImageView(ImageViewBase):
         top = self._tab_bar.height() if self._tabs else 0
         self._message.setGeometry(0, top, self.width(), max(0, self.height() - top))
 
+    def set_tab_waiting(self, tab: ImageViewTab, waiting: bool) -> None:
+        """Say whether a tab still waits for a picture of its own.
+
+        A waiting tab edits neither zones nor the dewarping grid; it still pans
+        and zooms. After a short delay a veil fades the output page and a
+        spinner turns over it.
+
+        Args:
+            tab (ImageViewTab): The tab.
+            waiting (bool): True until its picture has arrived.
+        """
+        if waiting:
+            self._waiting_tabs.add(tab)
+            if tab == self._tab and self._creating is not None:
+                self.cancel_zone_creation()
+        else:
+            self._waiting_tabs.discard(tab)
+        self._update_waiting()
+
+    def is_waiting(self) -> bool:
+        """Return whether the shown tab waits for its picture.
+
+        Returns:
+            bool: True from the start of the wait, before the spinner shows.
+        """
+        return self._tab in self._waiting_tabs
+
+    def _update_waiting(self) -> None:
+        if not self.is_waiting():
+            self._wait_delay.stop()
+            if not self._busy_note.isHidden():
+                self._busy_note.hide()
+                self.update()
+        elif self._busy_note.isHidden() and not self._wait_delay.isActive():
+            self._wait_delay.start()
+
+    def _show_waiting(self) -> None:
+        self._busy_note.show_text(
+            QCoreApplication.translate("output::Task::UiUpdater", _RENDERING_PAGE)
+        )
+        self.update()
+
     def _show_tab_image(self, tab: ImageViewTab | None) -> None:
         image = self._main_image
         if tab is not None:
@@ -664,6 +720,7 @@ class OutputImageView(ImageViewBase):
         self._update_despeckle_preview()
         self._show_tab_image(tab)
         self._update_message()
+        self._update_waiting()
         self._update_dewarp_note()
         if tab is ImageViewTab.PICTURE_ZONES and self._waiting_mask is not None:
             self.set_picture_mask(self._waiting_mask)
@@ -697,6 +754,7 @@ class OutputImageView(ImageViewBase):
         super().resizeEvent(event)
         self._tab_bar.setGeometry(0, 0, self.width(), self._tab_bar.height())
         self._update_message()
+        self._busy_note.place()
         self._update_dewarp_note()
 
     # Dewarping tab
@@ -745,6 +803,10 @@ class OutputImageView(ImageViewBase):
                 image when None.
         """
         self._dewarp.set_distortion_model(model, depth_perception, default_area)
+
+    def clear_distortion_model(self) -> None:
+        """Take the grid off the dewarping tab, so that nothing can be edited."""
+        self._dewarp.clear()
 
     def set_depth_perception(self, depth_perception: float) -> None:
         """Redraw the dewarping grid for another depth perception.
@@ -1153,7 +1215,7 @@ class OutputImageView(ImageViewBase):
     ) -> str:
         if self._pickup.is_active():
             return QCoreApplication.translate("ColorPickupInteraction", _PICKUP_TIP)
-        if self._tab is ImageViewTab.DEWARPING:
+        if self._edits_grid():
             return self._dewarp.status_tip_at(widget_pos)
         if not self._active_kinds():
             return ""
@@ -1190,10 +1252,13 @@ class OutputImageView(ImageViewBase):
 
     # Hit testing
 
+    def _edits_grid(self) -> bool:
+        return self._tab is ImageViewTab.DEWARPING and not self.is_waiting()
+
     def _active_kinds(self) -> frozenset[ZoneKind]:
         if self._tab is None:
             return frozenset(ZoneKind)
-        if self._tab in self._tab_messages:
+        if self._tab in self._tab_messages or self.is_waiting():
             return frozenset()
         kind = _ZONE_TAB_KINDS.get(self._tab)
         return frozenset() if kind is None else frozenset({kind})
@@ -1290,6 +1355,15 @@ class OutputImageView(ImageViewBase):
         if self._show_guides:
             self._paint_guides(painter)
         self._pickup.paint_overlay(painter)
+        if not self._busy_note.isHidden():
+            self._paint_veil(painter)
+
+    def _paint_veil(self, painter: QPainter) -> None:
+        viewport = self.viewport()
+        assert viewport is not None
+        veil = viewport.palette().color(viewport.backgroundRole())
+        veil.setAlpha(self.WAIT_VEIL_ALPHA)
+        painter.fillRect(viewport.rect(), veil)
 
     def _paint_guides(self, painter: QPainter) -> None:
         viewport = self.viewport()
@@ -1408,7 +1482,7 @@ class OutputImageView(ImageViewBase):
         """
         if self._pickup.handle_mouse_press(event):
             return
-        if self._tab is ImageViewTab.DEWARPING:
+        if self._edits_grid():
             if not self._dewarp.mouse_press(event):
                 super().mousePressEvent(event)
             return
@@ -1542,7 +1616,7 @@ class OutputImageView(ImageViewBase):
         self._cursor = event.position()
         if self._pickup.handle_mouse_move(event):
             return
-        if self._tab is ImageViewTab.DEWARPING:
+        if self._edits_grid():
             if not self._dewarp.mouse_move(event):
                 super().mouseMoveEvent(event)
             return
@@ -1629,7 +1703,7 @@ class OutputImageView(ImageViewBase):
         Args:
             event (QtGui.QMouseEvent): The mouse event.
         """
-        if self._tab is ImageViewTab.DEWARPING:
+        if self._edits_grid():
             if not self._dewarp.mouse_release(event):
                 super().mouseReleaseEvent(event)
             return
@@ -1705,7 +1779,7 @@ class OutputImageView(ImageViewBase):
         """
         if self._pickup.handle_key_press(event):
             return
-        if self._tab is ImageViewTab.DEWARPING:
+        if self._edits_grid():
             if not self._dewarp.key_press(event):
                 super().keyPressEvent(event)
             return

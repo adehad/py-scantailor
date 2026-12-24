@@ -40,6 +40,7 @@ from scantailor.core.pipeline import OutputExtras
 from scantailor.core.project import PageOutputRecord
 from scantailor.core.settings import ApplicationSettings
 from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.filters.output.params import DistortionModelSpec
 
 __all__ = [
@@ -69,6 +70,9 @@ _OVERSAMPLE = 2
 # A shrunk source is this many times the size the whole image has when fitted in
 # the box, so views of two thirds of the image or more can still be oversampled.
 _REDUCED_SOURCE_FACTOR = 3
+
+# Rows of two pictures compared at a time.
+_ROWS_COMPARED = 64
 
 # The stages that may detect parameters when a render reaches them.
 _DETECTING_STAGES = (
@@ -442,6 +446,36 @@ class WrittenOutput:
     records: Mapping[PageId, PageOutputRecord] = field(default_factory=dict)
 
 
+def _read_written_page(
+    page_id: PageId,
+    sequence: StageSequence,
+    written: WrittenOutput,
+    dpi_overrides: DpiOverrides | None,
+) -> NDArray[np.uint8] | None:
+    """Read the output file of a page that the next batch would keep.
+
+    Returns:
+        NDArray[np.uint8] | None: ``(H, W)`` gray or ``(H, W, 3)`` BGR pixels as
+            Output renders them, or None when the page must be rendered: its
+            file is missing, out of date or inexact.
+    """
+    record, name = written.records.get(page_id), written.names.get(page_id)
+    if record is None or name is None:
+        return None
+    settings = ApplicationSettings.get_instance()
+    params_hash = output_params_hash(
+        sequence,
+        page_id,
+        dpi_override=(dpi_overrides or {}).get(page_id.image_id),
+        default_dpi=FALLBACK_DPI,
+        tiff_compressions=settings.tiff_compressions,
+        aggregate_mm=sequence.page_layout_filter.settings.get_aggregate_hard_size_mm(),
+        measures_polarity=settings.polarity_detection.output,
+    )
+    data = read_reusable(record, params_hash, written.directory, name)
+    return None if data is None else decode_written_page(data)
+
+
 def thumbnail_from_output_file(
     page_id: PageId,
     sequence: StageSequence,
@@ -466,24 +500,25 @@ def thumbnail_from_output_file(
         QtGui.QImage | None: 8-bit gray or RGB888, or None when the page must be
             rendered: its file is missing, out of date or inexact.
     """
-    record, name = written.records.get(page_id), written.names.get(page_id)
-    if record is None or name is None:
-        return None
-    settings = ApplicationSettings.get_instance()
-    params_hash = output_params_hash(
-        sequence,
-        page_id,
-        dpi_override=(dpi_overrides or {}).get(page_id.image_id),
-        default_dpi=FALLBACK_DPI,
-        tiff_compressions=settings.tiff_compressions,
-        aggregate_mm=sequence.page_layout_filter.settings.get_aggregate_hard_size_mm(),
-        measures_polarity=settings.polarity_detection.output,
-    )
-    data = read_reusable(record, params_hash, written.directory, name)
-    pixels = None if data is None else decode_written_page(data)
+    pixels = _read_written_page(page_id, sequence, written, dpi_overrides)
     if pixels is None:
         return None
     return shrink_to_thumbnail(pixels, max_size).rgbSwapped()
+
+
+def _same_picture(first: NDArray[np.uint8], second: NDArray[np.uint8]) -> bool:
+    """Tell whether two display images look alike; a file stores grey RGB as gray."""
+    if first.shape[:2] != second.shape[:2]:
+        return False
+    if first.ndim < second.ndim:
+        first = np.broadcast_to(first[..., np.newaxis], (*second.shape[:2], 3))
+    # NumPy makes an array of booleans as large as what it compares.
+    return all(
+        np.array_equal(
+            first[top : top + _ROWS_COMPARED], second[top : top + _ROWS_COMPARED]
+        )
+        for top in range(0, len(second), _ROWS_COMPARED)
+    )
 
 
 def _render_from_reduced_source(
@@ -817,6 +852,7 @@ def shrink_to_thumbnail(
 
 class _RenderSignals(QtCore.QObject):
     done = QtCore.Signal(int, object, object)
+    file_found = QtCore.Signal(int, object, object)
     model_found = QtCore.Signal(int, object, object)
     extras_found = QtCore.Signal(int, object, object)
     debug_found = QtCore.Signal(int, object, object)
@@ -847,6 +883,8 @@ class _RenderTask(QtCore.QRunnable):
         extras: bool = False,
         debug: bool = False,
         output_memo: pipeline.OutputMemo | None = None,
+        written: WrittenOutput | None = None,
+        shown: NDArray[np.uint8] | None = None,
     ) -> None:
         super().__init__()
         self.setAutoDelete(True)
@@ -865,6 +903,8 @@ class _RenderTask(QtCore.QRunnable):
         self._extras = extras
         self._debug = debug
         self._output_memo = output_memo
+        self._written = written
+        self._shown = shown
         self.image: NDArray[np.uint8] | None = None
 
     def run(self) -> None:
@@ -872,11 +912,43 @@ class _RenderTask(QtCore.QRunnable):
         try:
             if not self.cancelled.is_set():
                 with logger.contextualize(page=page_name(self._page_id)):
-                    self._render_and_report()
+                    if not self._report_written_page():
+                        self._render_and_report()
         finally:
             finished = self._finished()
             if finished is not None:
                 finished(self)
+
+    def _report_written_page(self) -> bool:
+        """Report the page's output file in place of a render, if it can stand for one.
+
+        Returns:
+            bool: False when the page must be rendered.
+        """
+        written = self._written
+        if written is None:
+            return False
+        metrics = None
+        params = self._sequence.output_filter.get_params(self._page_id)
+        if params.dewarping.is_auto():
+            record = written.records.get(self._page_id)
+            if record is None or not record.dewarp_metrics_noted:
+                return False
+            metrics = record.dewarp_metrics
+        try:
+            pixels = _read_written_page(
+                self._page_id, self._sequence, written, self._dpi_overrides
+            )
+        except Exception as error:
+            logger.exception("Cannot read the output file: {}", error)
+            return False
+        if pixels is None:
+            return False
+        if not self.cancelled.is_set():
+            self.image = bgr_to_rgb(pixels)
+            self._signals.file_found.emit(self._generation, self._page_id, metrics)
+            self._signals.done.emit(self._generation, self._page_id, self.image)
+        return True
 
     def _report_extras(self, extras: OutputExtras) -> None:
         if not self.cancelled.is_set():
@@ -928,6 +1000,8 @@ class _RenderTask(QtCore.QRunnable):
                 debug_images=debug_images,
                 output_memo=self._output_memo,
             )
+            if self._shown is not None and _same_picture(self._shown, image):
+                image = self._shown
         except pipeline.PipelineCancelled:
             return None
         except Exception as error:
@@ -971,6 +1045,10 @@ class PageRenderer(QtCore.QObject):
         output_extras_found: A render asked for the pictures of the Output
             view's tabs and made them, emitted just before ``render_done``.
             Args: page_id (PageId), extras (OutputExtras).
+        written_page_found: The image of the ``render_done`` that follows was
+            read from the page's output file and nothing was rendered. Args:
+            page_id (PageId), metrics (DewarpMetrics | None), what automatic
+            dewarping had found on the page.
         debug_images_found: A render asked for debug images, emitted after
             ``render_done``. The receiver owns the files and must close the
             collector. Args: page_id (PageId), images (DebugImages).
@@ -978,6 +1056,7 @@ class PageRenderer(QtCore.QObject):
 
     render_done = QtCore.Signal(object, object)
     output_extras_found = QtCore.Signal(object, object)
+    written_page_found = QtCore.Signal(object, object)
     debug_images_found = QtCore.Signal(object, object)
     distortion_model_found = QtCore.Signal(object, object)
     render_failed = QtCore.Signal(object, str)
@@ -993,6 +1072,7 @@ class PageRenderer(QtCore.QObject):
         self._pool.setMaxThreadCount(_MAX_THREADS)
         self._signals = _RenderSignals(self)
         self._signals.done.connect(self._on_done)
+        self._signals.file_found.connect(self._on_file_found)
         self._signals.model_found.connect(self._on_model_found)
         self._signals.extras_found.connect(self._on_extras_found)
         self._signals.debug_found.connect(self._on_debug_found)
@@ -1024,8 +1104,12 @@ class PageRenderer(QtCore.QObject):
         extras: bool = False,
         tag: Hashable | None = None,
         debug: bool = False,
+        written: WrittenOutput | None = None,
     ) -> None:
         """Start rendering a page, cancelling any render still pending.
+
+        A render whose picture is the one kept from the page's last request
+        reports that very array, so its receiver can tell that nothing changed.
 
         Args:
             page_id (PageId): Page to render.
@@ -1044,12 +1128,17 @@ class PageRenderer(QtCore.QObject):
                 or cancel.
             debug (bool): True to record the intermediate images of ``stage``
                 and report them through ``debug_images_found``.
+            written (WrittenOutput | None): Files that may stand for the render
+                at Output. When the page's own is current, it is read instead,
+                and ``written_page_found`` says so. None always renders.
         """
         memo = self._output_memo
         if stage != FilterStage.OUTPUT or debug:
             memo = None
         elif memo is None or memo[0] != page_id:
             memo = (page_id, pipeline.OutputMemo())
+        with self._state:
+            kept = self._kept
         self.cancel()
         self._output_memo = memo
         task = _RenderTask(
@@ -1065,6 +1154,8 @@ class PageRenderer(QtCore.QObject):
             extras,
             debug,
             None if memo is None else memo[1],
+            written,
+            kept[3] if kept is not None and kept[:2] == (page_id, stage) else None,
         )
         with self._state:
             self._task = task
@@ -1157,6 +1248,13 @@ class PageRenderer(QtCore.QObject):
     def _on_done(self, generation: int, page_id: PageId, image: object) -> None:
         if generation == self._generation:
             self.render_done.emit(page_id, image)
+
+    @QtCore.Slot(int, object, object)
+    def _on_file_found(
+        self, generation: int, page_id: PageId, metrics: DewarpMetrics | None
+    ) -> None:
+        if generation == self._generation:
+            self.written_page_found.emit(page_id, metrics)
 
     @QtCore.Slot(int, object, object)
     def _on_model_found(

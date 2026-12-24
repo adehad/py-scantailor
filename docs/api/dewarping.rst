@@ -10,6 +10,11 @@ Automatic model
 
 .. automodule:: scantailor.dewarping.auto_model
 
+Metrics
+-------
+
+.. automodule:: scantailor.dewarping.metrics
+
 Model builder
 -------------
 

@@ -141,6 +141,16 @@ class DewarpEditor:
                 ]
         self._rebuild()
 
+    def clear(self) -> None:
+        """Take the grid away, which leaves nothing to draw or to drag."""
+        self._depth_redraw.stop()
+        self._dragged = None
+        self._shown_model = None
+        self._controls = [[], []]
+        self._edges = [np.empty((0, 2)), np.empty((0, 2))]
+        self._grid = None
+        self._host.update()
+
     def set_depth_perception(self, depth_perception: float) -> None:
         """Redraw the grid for another depth perception once control returns to Qt.
 

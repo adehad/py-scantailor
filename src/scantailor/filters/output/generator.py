@@ -22,9 +22,9 @@ from scantailor.core.zones import (
     Zone,
     ZoneCategory,
 )
-from scantailor.dewarping.auto_model import DewarpMetrics
 from scantailor.dewarping.dewarper import CylindricalSurfaceDewarper
 from scantailor.dewarping.distortion_model import DistortionModel
+from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.dewarping.raster_dewarper import (
     InterpolationMethod,
     compute_dewarp_maps,

@@ -38,7 +38,7 @@ from scantailor.app.ui.widgets.collapsible_group_box import CollapsibleGroupBox
 from scantailor.app.ui.widgets.help_icon import HELP_GROUP_PROPERTY
 from scantailor.app.ui.widgets.ticked_slider import TickedSlider
 from scantailor.core.models import Dpi, PageId
-from scantailor.dewarping.auto_model import DewarpMetrics
+from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.filters.output.binarization import (
     MAX_COEFFICIENT,
     MAX_WINDOW_SIZE,

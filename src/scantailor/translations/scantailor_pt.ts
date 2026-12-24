@@ -4753,6 +4753,12 @@ Desmarcado: texto branco em fundo preto</translation>
         <translation>O desfoque selectivo não pode ser feito no modo Colorido / Escala de cinza.</translation>
     </message>
     <message>
+        <location filename="../app/ui/image_views/output.py" line="231"/>
+        <source>Rendering page…</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Renderizando a página…</translation>
+    </message>
+    <message>
         <location filename="../app/ui/image_views/output.py" line="93"/>
         <source>Output</source>
         <translation>Resultado Final</translation>

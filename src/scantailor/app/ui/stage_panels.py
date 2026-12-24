@@ -71,6 +71,7 @@ from scantailor.core.zones import (
     PictureLayer,
     PictureZoneProperties,
 )
+from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.dewarping.point_mapper import DewarpingPointMapper
 from scantailor.filters.output.despeckle import DespeckleLevel, DespeckleStrength
 from scantailor.filters.output.dewarping_options import DewarpingMode
@@ -307,6 +308,8 @@ class StagePanels(QtCore.QObject):
         zone_creation_mode_changed: The Output view starts or stops drawing
             zones, or draws them another way. Args: mode (ZoneCreationMode |
             None), None when the shown tab draws no zones.
+        tab_pictures_missing: An Output tab other than the output page was
+            opened, and no render has made the pictures it shows.
     """
 
     settings_changed = QtCore.Signal()
@@ -317,6 +320,7 @@ class StagePanels(QtCore.QObject):
     source_failed = QtCore.Signal(object)
     source_decoded = QtCore.Signal(object, int, int)
     zone_creation_mode_changed = QtCore.Signal(object)
+    tab_pictures_missing = QtCore.Signal()
 
     def __init__(
         self,
@@ -352,6 +356,8 @@ class StagePanels(QtCore.QObject):
         self._content_area: QtCore.QRectF | None = None
         self._extras: OutputExtras | None = None
         self._fed_extras: OutputExtras | None = None
+        # The page shows its output file, so the tabs wait for a render.
+        self._tabs_await_render = False
         self._fed_model: tuple[DistortionModelSpec, float] | None = None
 
         self._source_pool = QtCore.QThreadPool(self)
@@ -542,6 +548,41 @@ class StagePanels(QtCore.QObject):
         if isinstance(view, OutputImageView) and page and xform is not None:
             params = self.sequence.output_filter.get_params(page)
             self._feed_distortion_model(view, params, xform, self._output_scale)
+        if self.needs_tab_pictures():
+            self.tab_pictures_missing.emit()
+
+    def needs_tab_pictures(self) -> bool:
+        """Tell whether the shown Output tab lacks what a render makes for it.
+
+        Returns:
+            bool: False on the tab of the output page and at the other stages.
+        """
+        return (
+            isinstance(self.view, OutputImageView)
+            and not self.shows_output_page()
+            and self._extras is None
+        )
+
+    def shows_output_page(self) -> bool:
+        """Tell whether the Output stage shows the tab of the output page.
+
+        Returns:
+            bool: False on the other tabs and at the other stages.
+        """
+        return (
+            isinstance(self.view, OutputImageView)
+            and self.view.current_tab() is ImageViewTab.OUTPUT
+        )
+
+    @property
+    def awaits_render(self) -> bool:
+        """Whether the page shows its output file and the tabs have no pictures."""
+        return self._tabs_await_render
+
+    def flush_pending_edits(self) -> None:
+        """Report now an Output setting whose render waits for further changes."""
+        if isinstance(self.options, output.OptionsWidget):
+            self.options.flush_pending_reload()
 
     def set_output_extras(self, extras: OutputExtras) -> None:
         """Take the pictures the Output view's tabs show besides the output page.
@@ -552,7 +593,28 @@ class StagePanels(QtCore.QObject):
             extras (OutputExtras): What the render of the current page made.
         """
         self._extras = extras
-        metrics = extras.dewarp_metrics
+        self._show_findings(extras.dewarp_metrics)
+
+    def set_written_page(self, metrics: DewarpMetrics | None) -> None:
+        """Expect the page's output file in place of a render, without tab pictures.
+
+        Args:
+            metrics (DewarpMetrics | None): What automatic dewarping found when
+                the file was made; None when the page was not dewarped so.
+        """
+        if isinstance(self.view, OutputImageView):
+            self._drop_tab_pictures(self.view)
+            self._tabs_await_render = True
+        self._show_findings(metrics)
+
+    def stop_awaiting_render(self) -> None:
+        """Stop the spinner of tabs that waited for a render which will not arrive."""
+        self._tabs_await_render = False
+        if isinstance(self.view, OutputImageView):
+            self._update_tab_states(self.view)
+
+    def _show_findings(self, metrics: DewarpMetrics | None) -> None:
+        """Show in the options and the view what processing the page settled."""
         if isinstance(self.options, output.OptionsWidget):
             self.options.set_dewarp_metrics(metrics)
             self.options.show_black_on_white()
@@ -701,16 +763,41 @@ class StagePanels(QtCore.QObject):
             self._output_transformation = None
             self._fill_zone_mapper = None
             self._content_area = None
-            self._extras = None
-            self._fed_extras = None
-            self._fed_model = None
-            view.set_tab_image(ImageViewTab.DEWARPING, None)
-            view.set_tab_image(ImageViewTab.PICTURE_ZONES, None)
-            view.set_tab_image(ImageViewTab.FILL_ZONES, None)
-            view.set_picture_mask(None)
-            view.set_despeckle_source(None, 0, DespeckleLevel.OFF)
-            view.set_tab_message(ImageViewTab.DESPECKLING, None)
+            self._drop_tab_pictures(view)
             view.set_dewarp_note(None)
+
+    def _drop_tab_pictures(self, view: OutputImageView) -> None:
+        self._extras = None
+        self._fed_extras = None
+        self._fed_model = None
+        self._tabs_await_render = False
+        view.clear_distortion_model()
+        view.set_tab_image(ImageViewTab.DEWARPING, None)
+        view.set_tab_image(ImageViewTab.PICTURE_ZONES, None)
+        view.set_tab_image(ImageViewTab.FILL_ZONES, None)
+        view.set_picture_mask(None)
+        view.set_despeckle_source(None, 0, DespeckleLevel.OFF)
+        view.set_tab_message(ImageViewTab.DESPECKLING, None)
+        self._update_tab_states(view)
+
+    def _update_tab_states(self, view: OutputImageView) -> None:
+        """Mark the tabs whose picture the output page cannot stand in for."""
+        page = self._page
+        params = None
+        if page is not None:
+            params = self.sequence.output_filter.get_params(page)
+        mixed = params is None or params.color_mode == ColorMode.MIXED
+        waiting = self._tabs_await_render
+        view.set_tab_waiting(ImageViewTab.DEWARPING, waiting)
+        view.set_tab_waiting(ImageViewTab.PICTURE_ZONES, waiting and mixed)
+        view.set_tab_message(
+            ImageViewTab.PICTURE_ZONES,
+            None
+            if mixed
+            else QtCore.QCoreApplication.translate(
+                "output::Task::UiUpdater", _PICTURE_ZONES_NEED_MIXED
+            ),
+        )
 
     def _present(self) -> None:
         """Show the page's image once the source and the render have arrived."""
@@ -972,15 +1059,8 @@ class StagePanels(QtCore.QObject):
             for spec in params.fill_zones
         ]
         view.set_zones(zones)
-        view.set_tab_message(
-            ImageViewTab.PICTURE_ZONES,
-            None
-            if params.color_mode == ColorMode.MIXED
-            else QtCore.QCoreApplication.translate(
-                "output::Task::UiUpdater", _PICTURE_ZONES_NEED_MIXED
-            ),
-        )
         self._feed_output_tabs(view, params, xform, scale)
+        self._update_tab_states(view)
 
     def _content_box_in_view(
         self,
@@ -1027,6 +1107,7 @@ class StagePanels(QtCore.QObject):
         if extras is not self._fed_extras:
             self._fed_extras = extras
             self._fed_model = None
+            self._tabs_await_render = False
             page = numpy_to_qimage(extras.page, bgr=True)
             shown = None if view._fit_mode else _ViewState.of(view)
             view.set_tab_image(ImageViewTab.DEWARPING, page)
@@ -1062,7 +1143,8 @@ class StagePanels(QtCore.QObject):
         """Give the dewarping grid its model once the Dewarping tab is shown.
 
         Laying out the grid's curves takes a good part of a second on a large
-        page, so it waits until someone opens the tab.
+        page, so it waits until someone opens the tab. Without the tab's own
+        picture there is no grid, since the output page may be dewarped already.
 
         Args:
             view (OutputImageView): The Output view.
@@ -1070,7 +1152,7 @@ class StagePanels(QtCore.QObject):
             xform (ImageTransformation): Source to output transformation.
             scale (NDArray[np.float64]): Output pixels per transformation pixel.
         """
-        if view.current_tab() is not ImageViewTab.DEWARPING:
+        if self._fed_extras is None or view.current_tab() is not ImageViewTab.DEWARPING:
             return
         model = (params.distortion_model, params.depth_perception)
         if model != self._fed_model:
@@ -1242,12 +1324,12 @@ class StagePanels(QtCore.QObject):
                 )
                 fill.append(FillZoneSpec(points=points, properties=fill_properties))
         filter_ = self.sequence.output_filter
-        filter_.set_params(
-            page,
-            filter_.get_params(page)
-            .with_picture_zones(tuple(picture))
-            .with_fill_zones(tuple(fill)),
-        )
+        params = filter_.get_params(page).with_fill_zones(tuple(fill))
+        # Picture zones belong on the page before dewarping, which only the
+        # tab's own picture shows.
+        if self._fed_extras is not None:
+            params = params.with_picture_zones(tuple(picture))
+        filter_.set_params(page, params)
         self._after_edit()
 
 
