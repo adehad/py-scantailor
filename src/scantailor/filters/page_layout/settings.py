@@ -4,7 +4,8 @@ This module provides storage for per-page layout parameters.
 """
 
 import threading
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Iterator
+from contextlib import contextmanager
 from typing import NamedTuple
 
 from pydantic import BaseModel, Field, PrivateAttr
@@ -55,6 +56,7 @@ class Settings(BaseModel):
 
     _lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
     _frozen_aggregate_mm: ContentSize | None = PrivateAttr(default=None)
+    _held_aggregate_mm: ContentSize | None = PrivateAttr(default=None)
     _guides: tuple[Guide, ...] = PrivateAttr(default=())
     _middle_rect_shown: bool = PrivateAttr(default=True)
 
@@ -227,6 +229,25 @@ class Settings(BaseModel):
             elif self._frozen_aggregate_mm is None:
                 self._frozen_aggregate_mm = self._computed_aggregate_locked()
 
+    @contextmanager
+    def hold_aggregate_hard_size(self) -> Iterator[None]:
+        """Report the aggregate hard size as it is now for the length of a block.
+
+        Each read otherwise goes through every page, which a pass that updates
+        all pages and does not need the size would pay for page by page. This is
+        apart from the freeze the user controls, which it does not change.
+
+        Every thread reads the held size, so refresh whatever used it during the
+        block. Blocks must not nest.
+        """
+        with self._lock:
+            self._held_aggregate_mm = self._aggregate_hard_size_locked()
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._held_aggregate_mm = None
+
     def get_guides(self) -> tuple[Guide, ...]:
         """Return the alignment guides, which belong to the project, not to a page."""
         with self._lock:
@@ -353,9 +374,11 @@ class Settings(BaseModel):
             )
 
     def _aggregate_hard_size_locked(self) -> ContentSize:
-        """Aggregate hard size, frozen or not; the caller must hold the lock."""
+        """Aggregate hard size, frozen, held or neither; the caller holds the lock."""
         if self._frozen_aggregate_mm is not None:
             return self._frozen_aggregate_mm
+        if self._held_aggregate_mm is not None:
+            return self._held_aggregate_mm
         return self._computed_aggregate_locked()
 
     def _computed_aggregate_locked(self) -> ContentSize:
