@@ -9,8 +9,15 @@ from pytestqt.qtbot import QtBot
 
 from scantailor.app.ui import MainWindow
 from scantailor.app.ui.dialogs.batch_progress import BatchProgressDialog
-from scantailor.core.batch import BatchResult, PageDetected, PageFailed, PagesListed
+from scantailor.core.batch import (
+    BatchResult,
+    PageDetected,
+    PageFailed,
+    PagesListed,
+    output_file_names,
+)
 from scantailor.core.models import ImageId, PageId, SubPage
+from scantailor.core.project import ImageInfo
 from scantailor.core.stage_sequence import FilterStage
 
 
@@ -146,3 +153,18 @@ class TestPlayButtonStage:
         project_window.exportPdf()
 
         assert [call["end_stage"] for call in started] == [FilterStage.OUTPUT]
+
+
+def test_a_batch_of_one_page_names_its_file_as_the_whole_project_does(
+    project_window, started
+):
+    """Two scans share a name, and only the second is processed."""
+    project = project_window.project
+    pages = [_page("first/scan.tif"), _page("second/scan.tif")]
+    project.images = [ImageInfo(id=page.image_id) for page in pages]
+    in_project = output_file_names(pages)
+
+    project_window._start_batch(pages[1:])
+
+    in_batch = output_file_names(pages[1:], file_labels=started[0]["file_labels"])
+    assert in_batch[pages[1]] == in_project[pages[1]] != in_project[pages[0]]
