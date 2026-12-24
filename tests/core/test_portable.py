@@ -6,7 +6,6 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from PySide6 import QtCore, QtWidgets
 
 from scantailor.core import diagnostics, portable
 from scantailor.core.default_params import DefaultParams
@@ -16,7 +15,6 @@ from scantailor.core.portable import (
     application_folder,
     find_portable_folder,
     portable_folder,
-    use_portable_qsettings,
 )
 from scantailor.core.settings import ApplicationSettings
 
@@ -138,44 +136,3 @@ class TestPortableFilesStayBesideTheProgram:
         )
         assert not diagnostics.log_folder().is_relative_to(frozen_program.resolve())
         assert not diagnostics.banner_lines(None)[0].endswith(", portable")
-
-
-@pytest.fixture
-def restored_qsettings(qapp: QtWidgets.QApplication) -> Iterator[None]:
-    previous_format = QtCore.QSettings.defaultFormat()
-    previous_names = (
-        QtCore.QCoreApplication.organizationName(),
-        QtCore.QCoreApplication.applicationName(),
-    )
-    QtCore.QCoreApplication.setOrganizationName("ScanTailor")
-    QtCore.QCoreApplication.setApplicationName("pyScanTailor")
-    yield
-    QtCore.QSettings.setDefaultFormat(previous_format)
-    QtCore.QCoreApplication.setOrganizationName(previous_names[0])
-    QtCore.QCoreApplication.setApplicationName(previous_names[1])
-
-
-@pytest.mark.usefixtures("restored_qsettings")
-class TestQSettings:
-    def test_portable_qsettings_write_an_ini_file_in_the_config_folder(
-        self, tmp_path: Path
-    ) -> None:
-        config = tmp_path / PORTABLE_CONFIG_DIR
-        config.mkdir()
-
-        assert use_portable_qsettings(config)
-        settings = QtCore.QSettings()
-        settings.setValue("mainWindow/maximized", True)
-        settings.sync()
-
-        assert Path(settings.fileName()) == config / "ScanTailor" / "pyScanTailor.ini"
-        assert Path(settings.fileName()).is_file()
-
-    def test_a_program_that_is_not_portable_keeps_the_default_format(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.delattr(sys, "frozen", raising=False)
-        before = QtCore.QSettings.defaultFormat()
-
-        assert not use_portable_qsettings()
-        assert QtCore.QSettings.defaultFormat() == before

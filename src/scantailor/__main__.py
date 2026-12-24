@@ -1,9 +1,21 @@
-"""Main Entrypoint for GUI Application.
+"""Entry point of the window application.
 
-No relative imports so PyInstaller doesn't get confused.
+A worker process of an installed program imports the program's entry point
+again, so nothing is imported here before ``main`` runs. No relative imports,
+so PyInstaller doesn't get confused.
 """
 
-from scantailor.main import main
+
+def main() -> int:
+    """Run the window application.
+
+    Returns:
+        int: The process exit code.
+    """
+    from scantailor.main import main as run_application
+
+    return run_application()
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

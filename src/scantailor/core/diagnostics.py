@@ -9,7 +9,6 @@ sinks through ``core.worker_log``. ``DiagnosticsSession.end`` writes the
 clean-exit marker that the next start-up looks for.
 """
 
-import contextlib
 import copy
 import faulthandler
 import importlib
@@ -27,9 +26,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Final, Literal, TextIO
 
-import PySide6
 from loguru import logger
-from PySide6 import QtCore
 
 from scantailor.__about__ import APP_NAME, __version__
 from scantailor.core.portable import portable_folder
@@ -60,14 +57,6 @@ _SESSION_FILE: Final = re.compile(
     r"^(?:gui|cli|crash-(?:gui|cli|worker))-\d{8}-\d{6}-(?P<pid>\d+)\.log$"
 )
 _TAIL_BYTES: Final = 4096
-
-_QT_LEVELS: Final = {
-    QtCore.QtMsgType.QtDebugMsg: "DEBUG",
-    QtCore.QtMsgType.QtInfoMsg: "INFO",
-    QtCore.QtMsgType.QtWarningMsg: "WARNING",
-    QtCore.QtMsgType.QtCriticalMsg: "ERROR",
-    QtCore.QtMsgType.QtFatalMsg: "CRITICAL",
-}
 
 # (label, distribution, module, version attribute). A frozen build carries no
 # metadata for its dependencies, so the module attribute is the fallback.
@@ -310,7 +299,7 @@ def banner_lines(log_file: Path | None) -> list[str]:
     return [
         f"{APP_NAME} {__version__}, {build}",
         f"{platform.platform()} {platform.machine()}; Python {python}",
-        f"PySide6 {PySide6.__version__} / Qt {QtCore.qVersion()}; {libraries}",
+        libraries,
         f"CPUs {os.cpu_count()}, usable {os.process_cpu_count()}",
         f"locale {language or '-'}, encoding {encoding or '-'}",
         f"settings {settings} ({settings_state}); log {log_file or 'none'}",
@@ -542,53 +531,3 @@ class StdlibBridge(logging.Handler):
             ).opt(exception=record.exc_info).log(level, record.getMessage())
         except Exception:
             self.handleError(record)
-
-
-def qt_message_level(message_type: QtCore.QtMsgType) -> str:
-    """Translate a Qt message type to a loguru level name.
-
-    Args:
-        message_type (QtCore.QtMsgType): The type Qt gave the message.
-
-    Returns:
-        str: The loguru level; Qt's critical is ERROR and fatal is CRITICAL.
-    """
-    return _QT_LEVELS.get(message_type, "WARNING")
-
-
-def forward_qt_message(
-    message_type: QtCore.QtMsgType,
-    context: QtCore.QMessageLogContext,
-    message: str,
-) -> None:
-    """Qt message handler that writes Qt's own messages to the log.
-
-    Args:
-        message_type (QtCore.QtMsgType): Debug, info, warning, critical or fatal.
-        context (QtCore.QMessageLogContext): Carries the logging category.
-        message (str): The text Qt logged.
-    """
-    # Qt calls this from C++, during a fatal abort too; an exception escaping
-    # it there cannot be handled.
-    with contextlib.suppress(Exception):
-        category = getattr(context, "category", None) or "default"
-        logger.log(qt_message_level(message_type), "qt[{}] {}", category, message)
-
-
-def install_qt_message_handler() -> Callable[[], None]:
-    """Route Qt's messages to the log.
-
-    Install it before the QApplication exists: Qt reports a missing platform
-    plugin while the application object is being created.
-
-    Returns:
-        Callable[[], None]: Restores the handler that was installed before.
-            Connect it to ``aboutToQuit`` so no Python handler runs during
-            interpreter shutdown.
-    """
-    previous = QtCore.qInstallMessageHandler(forward_qt_message)
-
-    def restore() -> None:
-        QtCore.qInstallMessageHandler(previous)
-
-    return restore

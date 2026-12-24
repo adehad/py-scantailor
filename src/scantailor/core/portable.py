@@ -12,7 +12,6 @@ import tempfile
 from pathlib import Path
 
 from loguru import logger
-from PySide6 import QtCore
 
 PORTABLE_CONFIG_DIR = "config"
 
@@ -67,27 +66,3 @@ def portable_folder() -> Path | None:
             the program is not portable.
     """
     return find_portable_folder(application_folder())
-
-
-def use_portable_qsettings(folder: Path | None = None) -> bool:
-    """Make QSettings keep its values in an INI file in the portable folder.
-
-    Must run before the first QSettings object is made. The file is
-    ``<folder>/<organisation>/<application>.ini``.
-
-    Args:
-        folder (pathlib.Path | None): The portable folder; None looks it up.
-
-    Returns:
-        bool: True if the program is portable and QSettings now uses the folder.
-    """
-    folder = folder or portable_folder()
-    if folder is None:
-        return False
-    QtCore.QSettings.setDefaultFormat(QtCore.QSettings.Format.IniFormat)
-    QtCore.QSettings.setPath(
-        QtCore.QSettings.Format.IniFormat,
-        QtCore.QSettings.Scope.UserScope,
-        str(folder),
-    )
-    return True

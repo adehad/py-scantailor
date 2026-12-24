@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from scantailor.cli import __main__ as entry_point
 from scantailor.cli import main as cli_main
 from scantailor.cli.errors import ExitCode
 from scantailor.cli.main import main
@@ -20,6 +21,15 @@ def test_status_prints_json_on_stdout_and_exits_zero(
     assert code == ExitCode.OK
     assert json.loads(captured.out)["page_count"] == 2
     assert captured.err == ""
+
+
+def test_the_entry_point_runs_the_command_it_was_started_with(
+    project_path, monkeypatch, capsys
+):
+    monkeypatch.setattr("sys.argv", ["scantailor-cli", "status", str(project_path)])
+
+    assert entry_point.main() == ExitCode.OK
+    assert json.loads(capsys.readouterr().out)["page_count"] == 2
 
 
 def test_missing_project_exits_with_project_code_and_prints_no_json(

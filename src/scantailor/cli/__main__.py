@@ -1,6 +1,20 @@
-"""Module entry point, so ``python -m scantailor.cli`` works without installing."""
+"""Entry point of ``scantailor-cli`` and of ``python -m scantailor.cli``.
 
-from scantailor.cli.main import main
+A worker process of an installed program imports the program's entry point
+again, so nothing is imported here before ``main`` runs.
+"""
+
+
+def main() -> int:
+    """Run the command line.
+
+    Returns:
+        int: The process exit code.
+    """
+    from scantailor.cli.main import main as run_command_line
+
+    return run_command_line()
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

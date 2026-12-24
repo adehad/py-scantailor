@@ -2,10 +2,13 @@
 
 import multiprocessing
 
-from scantailor.cli.main import main
-
 if __name__ == "__main__":
     # "run" spawns workers by relaunching this executable; freeze_support turns
     # that relaunch into a worker instead of a second command.
     multiprocessing.freeze_support()
+
+    # After freeze_support, which never returns in a worker, so that workers do
+    # not load the program's own modules.
+    from scantailor.cli.main import main
+
     raise SystemExit(main())

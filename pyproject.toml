@@ -34,7 +34,7 @@ Issues = "https://github.com/adehad/py-scantailor/issues"
 Releases = "https://github.com/adehad/py-scantailor/releases"
 
 [project.scripts]
-scantailor-cli = "scantailor.cli.main:main"
+scantailor-cli = "scantailor.cli.__main__:main"
 
 [project.gui-scripts]
 scantailor = "scantailor.__main__:main"
