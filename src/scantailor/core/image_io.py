@@ -32,6 +32,7 @@ from loguru import logger
 from numpy.typing import NDArray
 from PIL import Image, UnidentifiedImageError
 
+from scantailor.core.g4_tiff import save_g4_tiff
 from scantailor.core.models import Dpi, ImageId
 from scantailor.core.project import ImageMetadata
 from scantailor.core.settings import TiffCompression, TiffCompressions
@@ -932,6 +933,35 @@ def _colour_image(bgr: NDArray[np.uint8], *, palette: bool) -> Image.Image:
     return image
 
 
+@contextmanager
+def _replacing(path: Path) -> Iterator[Path]:
+    """Yield a temporary name beside ``path``, renamed to ``path`` on success."""
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.part")
+    try:
+        yield temporary
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def write_packed_page(
+    path: Path, packed: NDArray[np.uint8], width: int, dpi: Dpi | None = None
+) -> None:
+    """Write a black and white page held as bits to a CCITT G4 TIFF.
+
+    An earlier file at ``path`` survives a failure, as with ``write_image``.
+    ``save_g4_tiff`` defines the rows it takes and the errors it raises.
+
+    Args:
+        path (Path): Destination.
+        packed (NDArray[np.uint8]): Packed rows, a set bit being black.
+        width (int): Page width in pixels.
+        dpi (Dpi | None): Resolution tags to store.
+    """
+    with _replacing(Path(path)) as temporary, temporary.open("w+b") as file:
+        save_g4_tiff(file, packed, width, dpi)
+
+
 def write_image(
     path: Path,
     pixels: NDArray,
@@ -964,6 +994,8 @@ def write_image(
 
     Raises:
         ValueError: On unsupported suffix, dtype or shape.
+        OSError: If the file cannot be written.
+        RuntimeError: If libtiff cannot write a G4 page, on a full disk for example.
     """
     path = Path(path)
     suffix = path.suffix.lower()
@@ -976,6 +1008,10 @@ def write_image(
 
     chosen = compressions or _default_compressions.get()
     if pixels.dtype == np.bool_ and pixels.ndim == 2:
+        if is_tiff and chosen.bw == TiffCompression.CCITT_FAX4:
+            packed = np.packbits(pixels, axis=1)
+            write_packed_page(path, packed, pixels.shape[1], dpi)
+            return
         image = Image.fromarray(~pixels)
         compression = _PILLOW_COMPRESSION[chosen.bw]
     elif pixels.dtype == np.uint8 and pixels.ndim == 2:
@@ -1005,9 +1041,5 @@ def write_image(
         options["dpi"] = (dpi.horizontal, dpi.vertical)
     if is_tiff:
         options["compression"] = compression
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.part")
-    try:
+    with _replacing(path) as temporary:
         image.save(temporary, format="TIFF" if is_tiff else "PNG", **options)
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
