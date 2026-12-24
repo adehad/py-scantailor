@@ -1,5 +1,6 @@
-"""Settings of a plugin, and the fields that describe them in its manifest."""
+"""Settings of a plugin, and how its manifest describes them."""
 
+import json
 import math
 from collections.abc import Iterable, Mapping
 from enum import Enum
@@ -104,10 +105,10 @@ Setting = Annotated[
 
 
 def describe_settings(settings: type[PluginSettings]) -> list[Setting]:
-    """List a settings class as manifest fields.
+    """List a settings class the way the manifest does.
 
     Args:
-        settings: The plugin's settings class.
+        settings (type[PluginSettings]): The plugin's settings class.
 
     Returns:
         One entry per setting, in the order the class declares them.
@@ -125,8 +126,8 @@ def check_settings(
     """Check setting values against a manifest and fill in the defaults.
 
     Args:
-        fields: The manifest's settings.
-        values: Chosen values by setting name.
+        fields (Iterable[Setting]): The manifest's settings.
+        values (Mapping[str, Any]): Chosen values by setting name.
 
     Returns:
         A value for every setting.
@@ -142,6 +143,40 @@ def check_settings(
         if problem is not None:
             raise PluginError(f"setting {name!r} {problem}, got {value!r}")
     return {name: values.get(name, field.default) for name, field in known.items()}
+
+
+def parse_settings(
+    fields: Iterable[Setting], assignments: Iterable[str]
+) -> dict[str, Any]:
+    """Read setting values typed on a command line.
+
+    Args:
+        fields (Iterable[Setting]): The manifest's settings.
+        assignments (Iterable[str]): Texts of the form NAME=VALUE.
+
+    Returns:
+        The values by setting name, not yet checked.
+
+    Raises:
+        PluginError: When a text has no equals sign.
+    """
+    types = {field.name: field.type for field in fields}
+    values: dict[str, Any] = {}
+    for assignment in assignments:
+        name, equals, text = assignment.partition("=")
+        if not equals:
+            raise PluginError(f"{assignment!r} is not of the form NAME=VALUE")
+        values[name] = _parse(types.get(name), text)
+    return values
+
+
+def _parse(kind: str | None, text: str) -> Any:
+    if kind not in ("bool", "number"):
+        return text
+    try:
+        return json.loads(text.lower())
+    except ValueError:
+        return text
 
 
 def _describe(name: str, info: FieldInfo) -> Setting:
