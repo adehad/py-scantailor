@@ -42,7 +42,7 @@ from scantailor.imageproc.binarize import (
     binarize_window,
     binarize_wolf,
 )
-from scantailor.imageproc.binary_morphology import hit_miss_replace_all_directions
+from scantailor.imageproc.binary_morphology import all_directions, hit_miss_replace
 from scantailor.imageproc.despeckle import despeckle as despeckle_image
 from scantailor.imageproc.filters import (
     bgr_to_gray,
@@ -1635,11 +1635,15 @@ def _morphological_smooth(
     Returns:
         NDArray[np.uint8]: New binary image, 0 for ink and 255 for background.
     """
-    black = binary == 0
-    for pattern in _EDGE_SMOOTHING_PATTERNS:
-        black = hit_miss_replace_all_directions(black, pattern)
-    smoothed = (~black).view(np.uint8)
-    smoothed *= 255
+    ink = hit_miss_replace(
+        PackedMask.of(binary == 0),
+        [
+            turned
+            for pattern in _EDGE_SMOOTHING_PATTERNS
+            for turned in all_directions(pattern)
+        ],
+    )
+    smoothed = PackedMask(~ink.bits, ink.width).bilevel()
     if dbg is not None:
         dbg.add(smoothed, "edges_smoothed")
     return smoothed
