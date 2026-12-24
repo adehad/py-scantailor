@@ -8,7 +8,7 @@ import shiboken6
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from scantailor.app.ui import theme
-from scantailor.app.ui.theme import fonts, stylesheet
+from scantailor.app.ui.theme import docks, fonts, stylesheet
 from scantailor.app.ui.theme.tokens import DARK, LIGHT
 from tests.ui.conftest import flush_events
 
@@ -290,6 +290,43 @@ def test_spin_box_text_starts_inside_the_field_padding(app, qtbot):
     editor = spin.lineEdit()
     text_left = editor.x() + editor.textMargins().left()
     assert text_left == stylesheet.FIELD_BORDER + stylesheet.FIELD_PADDING_X
+
+
+def test_spin_box_text_keeps_its_place_when_the_editor_moves(app, qtbot):
+    theme.apply_theme(app, "light")
+    spin = QtWidgets.QDoubleSpinBox()
+    qtbot.addWidget(spin)
+    spin.show()
+    qtbot.waitExposed(spin)
+    editor = spin.lineEdit()
+
+    editor.move(editor.x() + 3, editor.y())
+
+    text_left = editor.x() + editor.textMargins().left()
+    assert text_left == stylesheet.FIELD_BORDER + stylesheet.FIELD_PADDING_X
+
+
+def test_an_options_dock_is_widened_when_it_first_shows(app, qtbot):
+    theme.apply_theme(app, "light")
+    dock = QtWidgets.QDockWidget()
+    qtbot.addWidget(dock)
+
+    dock.show()
+
+    assert dock.minimumWidth() == docks.OPTIONS_DOCK_MIN_WIDTH
+
+
+def test_the_theme_filters_application_events_once(app, monkeypatch):
+    """Each filter runs Python for every event of every widget."""
+    installed = []
+    install = app.installEventFilter
+    monkeypatch.setattr(
+        app, "installEventFilter", lambda f: (installed.append(f), install(f))
+    )
+
+    theme.apply_theme(app, "light")
+
+    assert len(installed) == 1
 
 
 def test_line_edits_keep_proportional_figures(app, qtbot):

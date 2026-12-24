@@ -9,18 +9,18 @@ hovered group header or splitter.
 """
 
 import os
+from collections import defaultdict
+from collections.abc import Callable
 
 from loguru import logger
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from scantailor.app.ui.icons import IconBinder, set_semantic_colors
+from scantailor.app.ui import icons
 
+from . import docks, fonts, spin_boxes
 from .assets import write_assets
-from .docks import DockSizer
-from .fonts import TabularFigures, apply_fonts
 from .layout_style import LayoutStyle
 from .palette import build_palette
-from .spin_boxes import SpinBoxTextInset
 from .stylesheet import build_stylesheet
 from .tokens import DARK, LIGHT, set_active_tokens
 
@@ -108,7 +108,12 @@ def system_color_scheme(app: QtWidgets.QApplication) -> QtCore.Qt.ColorScheme:
 
 
 class _ThemeController(QtCore.QObject):
-    """Owns the application look and re-applies it when the OS scheme changes."""
+    """Owns the application look and re-applies it when the OS scheme changes.
+
+    Python runs for every event of every object that an application event filter
+    sees, so the theme installs only this one. It passes an event on to the handlers
+    that its modules declare for the type.
+    """
 
     def __init__(self, app: QtWidgets.QApplication) -> None:
         super().__init__(app)
@@ -119,11 +124,19 @@ class _ThemeController(QtCore.QObject):
         self.scheme = "light"
         # Native styles ignore the palette and several QSS rules.
         app.setStyle(LayoutStyle(QtWidgets.QStyleFactory.create("Fusion")))
-        apply_fonts(app)
-        app.installEventFilter(IconBinder(self))
-        app.installEventFilter(TabularFigures(self))
-        app.installEventFilter(SpinBoxTextInset(self))
-        app.installEventFilter(DockSizer(self))
+        fonts.apply_fonts(app)
+        self._handlers: defaultdict[
+            QtCore.QEvent.Type, list[Callable[[QtCore.QObject], None]]
+        ] = defaultdict(list)
+        for declared in (
+            {QtCore.QEvent.Type.ApplicationFontChange: self._on_font_changed},
+            docks.EVENT_HANDLERS,
+            spin_boxes.EVENT_HANDLERS,
+            fonts.EVENT_HANDLERS,
+            icons.EVENT_HANDLERS,
+        ):
+            for kind, handler in declared.items():
+                self._handlers[kind].append(handler)
         app.styleHints().colorSchemeChanged.connect(self._on_scheme_changed)
         app.installEventFilter(self)
 
@@ -139,7 +152,9 @@ class _ThemeController(QtCore.QObject):
         tokens = _TOKENS[scheme]
         self.scheme = scheme
         set_active_tokens(tokens)
-        set_semantic_colors(QtGui.QColor(tokens.positive), QtGui.QColor(tokens.danger))
+        icons.set_semantic_colors(
+            QtGui.QColor(tokens.positive), QtGui.QColor(tokens.danger)
+        )
         self._app.setPalette(build_palette(tokens))
         hover = self._requested_hover or resolve_hover()
         self._app.setStyleSheet(
@@ -153,7 +168,7 @@ class _ThemeController(QtCore.QObject):
         return scheme
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
-        """Rebuild the stylesheet sizes when the application font changes.
+        """Run the handlers declared for the event's type.
 
         Args:
             watched (QtCore.QObject): Object receiving the event.
@@ -162,12 +177,14 @@ class _ThemeController(QtCore.QObject):
         Returns:
             bool: Always False; the event is never consumed.
         """
-        if (
-            watched is self._app
-            and event.type() == QtCore.QEvent.Type.ApplicationFontChange
-        ):
-            self._draw()
+        for handler in self._handlers.get(event.type(), ()):
+            handler(watched)
         return False
+
+    def _on_font_changed(self, watched: QtCore.QObject) -> None:
+        """Rebuild the stylesheet sizes, which follow the application font."""
+        if watched is self._app:
+            self._draw()
 
     def _on_scheme_changed(self, _scheme: QtCore.Qt.ColorScheme) -> None:
         mode = self._requested if self._requested is not None else resolve_mode()

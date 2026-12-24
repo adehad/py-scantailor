@@ -126,14 +126,13 @@ def test_icons_are_recognised_as_palette_icons(palette_app):
 
 
 def test_binder_gives_a_button_its_icon_from_the_name_property(palette_app, qtbot):
-    binder = icons.IconBinder()
     button = QtWidgets.QToolButton()
     qtbot.addWidget(button)
     button.setProperty(icons.ICON_NAME_PROPERTY, "eye-off")
     button.setProperty(icons.ICON_NAME_ON_PROPERTY, "eye")
     assert button.icon().isNull()
 
-    binder.eventFilter(button, QtCore.QEvent(QtCore.QEvent.Type.Polish))
+    icons.bind_icon(button)
 
     assert icons.is_palette_icon(button.icon())
     off = button.icon().pixmap(SIZE, Mode.Normal, State.Off).toImage()
@@ -142,10 +141,9 @@ def test_binder_gives_a_button_its_icon_from_the_name_property(palette_app, qtbo
 
 
 def test_binder_ignores_buttons_without_the_property(palette_app, qtbot):
-    binder = icons.IconBinder()
     button = QtWidgets.QToolButton()
     qtbot.addWidget(button)
-    binder.eventFilter(button, QtCore.QEvent(QtCore.QEvent.Type.Polish))
+    icons.bind_icon(button)
     assert button.icon().isNull()
 
 
@@ -360,7 +358,7 @@ def test_binder_applies_the_tint_property(scheme_app, qtbot):
     qtbot.addWidget(button)
     button.setProperty(icons.ICON_NAME_PROPERTY, "trash-2")
     button.setProperty(icons.ICON_TINT_PROPERTY, "danger")
-    icons.IconBinder().eventFilter(button, QtCore.QEvent(QtCore.QEvent.Type.Polish))
+    button.ensurePolished()
     assert dominant_colors(button.icon().pixmap(SIZE)) == {LIGHT.danger}
 
 
