@@ -102,6 +102,7 @@ def test_one_thread_and_eight_threads_cut_the_same_bands_and_give_the_same_pixel
     page = make_page(1400, 420)
     monkeypatch.setattr(row_bands, "_BAND_BYTES", 256 << 10)
     monkeypatch.setattr(filters, "_WIENER_BAND_BYTES", 256 << 10)
+    monkeypatch.setattr(filters, "_SAVGOL_BAND_BYTES", 256 << 10)
     monkeypatch.setattr(cv2, "getNumThreads", lambda: 1)
     one_thread = kernel(page)
     counts_on_one = list(band_counts)
