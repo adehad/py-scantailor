@@ -24,6 +24,9 @@ in this order, and each one works on the result of the stage before it.
    * - :doc:`Output <output>`
      - The output resolution, the binarization, despeckling, zones and dewarping.
 
+A plugin can read the text of the finished pages in an **OCR** block after Output.
+See :doc:`/ocr`.
+
 Debug mode
 **********
 

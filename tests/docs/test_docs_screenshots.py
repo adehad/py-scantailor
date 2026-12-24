@@ -10,11 +10,13 @@ Run with ``pytest -m docs_screenshot``, or ``tools/docs_screenshots.py``.
 """
 
 import importlib.util
+import json
 import os
 import shutil
 import tempfile
 import time
 from collections.abc import Callable
+from importlib.resources import files
 from pathlib import Path
 from types import ModuleType
 
@@ -24,12 +26,18 @@ import shiboken6
 from PIL import Image
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
+from scantailor.app.ui.dialogs.plugins_page import PluginsPage
 from scantailor.app.ui.dialogs.project_files import ProjectFilesDialog
+from scantailor.app.ui.dialogs.settings import SettingsDialog
 from scantailor.app.ui.image_views.output import ImageViewTab, OutputImageView
 from scantailor.app.ui.MainWindow import MainWindowManager
 from scantailor.app.ui.theme import apply_theme
 from scantailor.app.ui.widgets.collapsible_group_box import CollapsibleGroupBox
+from scantailor.app.ui.widgets.stage_list_view import OCR_ROW
 from scantailor.core.models import PageId, SubPage
+from scantailor.core.plugins.environments import ApplicationEnvironment
+from scantailor.core.plugins.registry import PluginRegistry
+from scantailor.core.project import OcrBlock
 from scantailor.core.stage_sequence import FilterStage
 from scantailor.core.zones import (
     FillZoneProperties,
@@ -39,9 +47,12 @@ from scantailor.core.zones import (
 from scantailor.filters.output.params import FillZoneSpec, PictureZoneSpec
 from scantailor.filters.page_layout.guide import Guide
 from scantailor.filters.page_split.page_layout import PageLayout, PageLayoutType
+from tests.core.fake_ocr_plugin import write_fake_plugin
+from tests.docs.sample_ocr_plugin import sample_ocr_source
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _TOOLS = REPO_ROOT / "tools"
+_PLUGIN_SAMPLES = files("scantailor_plugin") / "samples"
 _WINDOW_SIZE = (1440, 1100)
 _RENDER_TIMEOUT_S = 90.0
 _BATCH_TIMEOUT_S = 600.0
@@ -310,6 +321,18 @@ def test_manual_screenshots_capture_every_named_shot(
         manager.batch_dialog.close()
 
     show(6, SINGLE, "stage6_output")
+    capture_ocr(
+        manager,
+        work_dir / "example-ocr",
+        pump_until,
+        lambda: save(manager.ui, "ocr_block"),
+    )
+    in_modal(
+        "settings_plugins",
+        manager.actionSettings.trigger,
+        prepare=lambda dialog: run_plugin_test(dialog, pump_until),
+    )
+    visit_stage(6)
     method = options_child(QtWidgets.QComboBox, "methodCombo")
     fill_outside = options_child(QtWidgets.QCheckBox, "fillOutsidePageBoxCB")
     previous_method = method.currentIndex()
@@ -558,6 +581,72 @@ def capture_open_pdf(
     add.click()
     dialog.reject()
     dialog.deleteLater()
+
+
+def capture_ocr(
+    manager: MainWindowManager,
+    folder: Path,
+    pump_until: Callable[[Callable[[], bool], float, str], None],
+    save_window: Callable[[], None],
+) -> None:
+    """Read the current page with a plugin, save the window, then turn OCR off.
+
+    Args:
+        manager (MainWindowManager): The window, on a page that has output.
+        folder (Path): Where to write the plugin.
+        pump_until (Callable[[Callable[[], bool], float, str], None]): Runs the
+            event loop until a condition holds.
+        save_window (Callable[[], None]): Writes the shot.
+    """
+    lines = _load_tool("sample_book").render_sample_page(SINGLE).text_lines
+    # The Settings dialog tests the plugin on this page.
+    tested = json.loads((_PLUGIN_SAMPLES / "words.json").read_text(encoding="utf-8"))
+    source = sample_ocr_source(
+        [line.text for line in lines],
+        [" ".join(word["text"] for word in line["words"]) for line in tested],
+    )
+    registry = PluginRegistry.load()
+    plugin = registry.add(write_fake_plugin(folder, source), ApplicationEnvironment())
+    registry.set_enabled(plugin.id, True)
+    registry.save()
+    manager.ocr.set_block(OcrBlock(plugin=plugin.id))
+    manager._refresh_ocr()
+    manager.filterList.selectRow(OCR_ROW)
+    button = manager.ui.findChild(QtWidgets.QPushButton, "ocrRecognisePage")
+    assert button is not None
+    button.click()
+    pump_until(lambda: not manager.ocr.is_running, _RENDER_TIMEOUT_S, "the plugin")
+    file = manager._output_files()[manager.current_page]
+    assert manager.ocr.lines_of(file), manager.ocr.note_of(file)
+    pump_until(
+        lambda: QtCore.QThreadPool.globalInstance().activeThreadCount() == 0,
+        _RENDER_TIMEOUT_S,
+        "the output image",
+    )
+    save_window()
+    manager.ocr.set_block(None)
+    manager._refresh_ocr()
+
+
+def run_plugin_test(
+    dialog: QtWidgets.QWidget,
+    pump_until: Callable[[Callable[[], bool], float, str], None],
+) -> None:
+    """Turn the Settings dialog to its plugin and test it, so the results show.
+
+    Args:
+        dialog (QtWidgets.QWidget): The Settings dialog.
+        pump_until (Callable[[Callable[[], bool], float, str], None]): Runs the
+            event loop until a condition holds.
+    """
+    assert isinstance(dialog, SettingsDialog)
+    dialog.show_plugins()
+    page = dialog.findChild(PluginsPage)
+    assert page is not None
+    button = page.findChild(QtWidgets.QPushButton, "testPlugin")
+    assert button is not None
+    button.click()
+    pump_until(lambda: not page.is_busy, _RENDER_TIMEOUT_S, "the plugin's test")
 
 
 def capture_page_box_auto(options_child, finish_render, save_auto) -> None:
