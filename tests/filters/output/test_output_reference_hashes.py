@@ -16,6 +16,8 @@ from tests.dewarping.synthetic import PAGE_DPI, straight_text_page
 
 _NOISE = 5
 _OUTPUT_DPI = 200
+# Set by hand, so that the digests do not depend on what Deskew detects.
+_TURN_DEG = 0.125
 
 # (colour mode, binarisation) -> first 16 hex digits of the SHA-256 of the output.
 _REFERENCES = {
@@ -42,6 +44,7 @@ def test_output_pixels_match_the_stored_reference(
         sub_page=SubPage.SINGLE_PAGE,
     )
     stages = StageSequence()
+    stages.deskew_filter.set_manual_angle(page_id, _TURN_DEG)
     params = stages.output_filter.get_params(page_id)
     stages.output_filter.set_params(
         page_id,

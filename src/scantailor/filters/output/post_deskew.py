@@ -13,9 +13,9 @@ from scantailor.dewarping.raster_dewarper import (
     output_model_domain,
     remap_with_maps,
 )
-from scantailor.imageproc.analysis import find_skew
 from scantailor.imageproc.binarize import binarize_otsu
 from scantailor.imageproc.filters import bgr_to_gray
+from scantailor.imageproc.skew_finder import find_page_skew
 
 from .dewarping_options import DewarpingMode
 from .generator import DewarperSource
@@ -42,7 +42,7 @@ def find_post_deskew_angle(dewarped_gray: NDArray[np.uint8]) -> float:
         float: The rotation in degrees, positive turning the page clockwise;
             0 when the skew is zero or not found with good confidence.
     """
-    skew = find_skew(binarize_otsu(dewarped_gray))
+    skew = find_page_skew(binarize_otsu(dewarped_gray) == 0)
     if skew.angle == 0.0 or not skew.is_confident():
         return 0.0
     return -skew.angle

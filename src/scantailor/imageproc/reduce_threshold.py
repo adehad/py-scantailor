@@ -1,9 +1,13 @@
 """Halve a black-and-white image, keeping a block black by a threshold on its pixels."""
 
+import cv2
 import numpy as np
 from numpy.typing import NDArray
 
 _MAX_THRESHOLD = 4
+_WHITE = 255
+# OpenCV rounds the mean of a block of 0 and 255 to 0, 64, 128, 191 or 255.
+_MEAN_PER_PIXEL = 64
 
 
 def reduce_threshold(image: NDArray[np.bool_], threshold: int) -> NDArray[np.bool_]:
@@ -44,5 +48,6 @@ def reduce_threshold(image: NDArray[np.bool_], threshold: int) -> NDArray[np.boo
             pairs.any(axis=1) if either else pairs.all(axis=1), dtype=np.bool_
         )
 
-    blocks = image[: half_h * 2, : half_w * 2].reshape(half_h, 2, half_w, 2)
-    return blocks.sum(axis=(1, 3), dtype=np.uint8) >= threshold
+    levels = image[: half_h * 2, : half_w * 2].view(np.uint8) * np.uint8(_WHITE)
+    means = cv2.resize(levels, (half_w, half_h), interpolation=cv2.INTER_AREA)
+    return np.asarray(means > (threshold - 0.5) * _MEAN_PER_PIXEL, dtype=np.bool_)

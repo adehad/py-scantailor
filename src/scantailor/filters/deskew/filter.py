@@ -22,9 +22,10 @@ from scantailor.filters.deskew.params import MAX_OBLIQUE_DEG, Params
 from scantailor.filters.deskew.settings import Detection, Settings
 from scantailor.filters.deskew.shadow_cleanup import remove_horizontal_shadows
 from scantailor.filters.deskew.top_edge import find_skew_from_top_edge
-from scantailor.imageproc.analysis import SkewResult, find_skew
+from scantailor.imageproc.analysis import SkewResult
 from scantailor.imageproc.binarize import binarize_otsu
 from scantailor.imageproc.filters import bgr_to_gray
+from scantailor.imageproc.skew_finder import find_page_skew
 
 
 class Filter:
@@ -229,8 +230,8 @@ class Filter:
                     result.confidence,
                 )
             # Pages without a dark surround reaching the top have no usable edge.
-            result = find_skew(
-                binary,
+            result = find_page_skew(
+                binary == 0,
                 max_angle=max_angle,
                 accuracy=accuracy,
                 min_angle=self.DEFAULT_MIN_ANGLE,

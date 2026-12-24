@@ -1,38 +1,100 @@
 """Skew of a black-and-white page found by shearing it and scoring the rows.
 
-A coarse scan over whole degrees is refined by a binary search. A shear that
-lines the text up makes row counts jump between text lines and gaps, which
-shows as a large sum of squared differences between neighbouring rows.
+A shear that lines the text up makes row counts jump between text lines and
+gaps, which shows as a large sum of squared differences between neighbouring
+rows. Both searches score a coarse scan over the angles and refine the best one
+by bisection. ``find_page_skew`` is for whole pages, which may hold columns or
+only a few lines. ``find_skew_binary`` scores whole rows only.
 """
 
 import math
-from dataclasses import dataclass
-from typing import ClassVar
+from collections.abc import Callable
 
 import numpy as np
 from numpy.typing import NDArray
 
+from scantailor.imageproc.analysis import SkewResult
 from scantailor.imageproc.binary_shear import shift_blocks
 from scantailor.imageproc.reduce_threshold import reduce_threshold
 
 _DEG2RAD = math.pi / 180.0
 _COARSE_STEP = 1.0
+_PAGE_SCAN_STEP = 0.5
+# A whole-row score this low comes from specks, not from lines of text.
 _LOW_SCORE = 1000.0
+# Halving a smaller page, such as A4 at 150 dpi, blurs the steps between columns.
+_HALVED_FROM = 1400
+_QUARTERS = 4
+# A small shear moves a short word as one block, so its angle hardly shows.
+_TIE_WITH_LEVEL = 0.9
+# Text scores high near one angle only, a drawing wherever it has long strokes.
+_OTHER_ANGLE = 2.5
+_TEXT_OVER_OTHER_ANGLES = 1.6
 
 
-@dataclass(frozen=True)
-class Skew:
-    """A skew angle and how far it can be trusted.
+def find_page_skew(
+    image: NDArray[np.bool_],
+    *,
+    max_angle: float = 7.0,
+    min_angle: float = 0.1,
+    accuracy: float = 0.1,
+) -> SkewResult:
+    """Find the skew of a page that may hold several columns of text.
 
-    Attributes:
-        angle (float): Degrees; positive means the page is skewed clockwise.
-        confidence (float): 0 is the worst; ``GOOD_CONFIDENCE`` and above is high.
+    The lines of neighbouring columns need not be level with each other, and the
+    slope from one column to the next then looks like a skew. Quarters of
+    the page are scored apart to find the angle roughly. The search goes on with
+    the whole page, its halves or its quarters, whichever makes the lines stand
+    out most: the widest is the most exact where the columns do line up.
+
+    Args:
+        image (numpy.ndarray of numpy.bool): (H, W) page, True for black.
+        max_angle (float): Largest skew searched for, both ways, in degrees. The
+            confidence needs more than ``_OTHER_ANGLE``.
+        min_angle (float): Smaller angles are reported as no skew.
+        accuracy (float): Allowed error of the angle in degrees.
+
+    Returns:
+        SkewResult: The skew, positive for a page turned clockwise, and how far
+            its score stands out from those of clearly different angles.
+
+    Raises:
+        ValueError: If the image is empty.
     """
+    if image.size == 0:
+        raise ValueError("image is empty")
 
-    angle: float
-    confidence: float
+    steps = int(max_angle / _PAGE_SCAN_STEP)
+    angles = _PAGE_SCAN_STEP * np.arange(-steps, steps + 1)
+    full_size = _DivisionScorer(image)
+    scanned = full_size
+    if min(image.shape) >= _HALVED_FROM:
+        scanned = _DivisionScorer(reduce_threshold(image, 1))
+    scores = np.array([scanned.scores(angle) for angle in angles])
+    best = int(np.argmax(scores[:, -1]))
+    if scores[best, -1] == 0.0:
+        return SkewResult(0.0, 0.0)
+    average = np.maximum(scores.mean(axis=0), 1.0)
+    division = int(np.argmax(scores[best] / average))
 
-    GOOD_CONFIDENCE: ClassVar[float] = 2.0
+    def sharpness(angle: float) -> float:
+        return full_size.scores(angle)[division]
+
+    angle = float(angles[best])
+    if accuracy < _PAGE_SCAN_STEP:
+        # Bisecting the wide bracket can settle beside a narrow peak, so the
+        # search repeats closer to its first answer.
+        for reach in (_PAGE_SCAN_STEP, 0.5 * _PAGE_SCAN_STEP):
+            angle, _ = _refine(sharpness, angle, reach, accuracy)
+    if abs(angle) < min_angle or sharpness(0.0) >= _TIE_WITH_LEVEL * sharpness(angle):
+        return SkewResult(0.0, SkewResult.GOOD_CONFIDENCE)
+    # Scores grow with the size of the image, so only one size is compared.
+    elsewhere = np.abs(angles - angle) >= _OTHER_ANGLE
+    runner_up = scores[elsewhere, -1].max(initial=1.0)
+    standing_out = float(scanned.scores(angle)[-1] / runner_up)
+    return SkewResult(
+        -angle, SkewResult.GOOD_CONFIDENCE * standing_out / _TEXT_OVER_OTHER_ANGLES
+    )
 
 
 def find_skew_binary(
@@ -41,48 +103,32 @@ def find_skew_binary(
     max_angle: float = 7.0,
     min_angle: float = 0.1,
     accuracy: float = 0.1,
-    resolution_ratio: float = 1.0,
-    coarse_reduction: int = 2,
-    fine_reduction: int = 1,
-) -> Skew:
-    """Find the skew of a page whose text lines are roughly horizontal.
+) -> SkewResult:
+    """Find the skew of a small image whose text lines are roughly horizontal.
 
     Args:
         image (numpy.ndarray of numpy.bool): (H, W) page, True for black.
         max_angle (float): Largest skew searched for, both ways, in degrees.
         min_angle (float): Smaller angles are reported as no skew.
         accuracy (float): Allowed error of the angle in degrees.
-        resolution_ratio (float): Horizontal over vertical resolution.
-        coarse_reduction (int): Halvings of the image before the coarse scan.
-        fine_reduction (int): Halvings of the image before the fine search.
 
     Returns:
-        Skew: The angle that deskews the page when applied as a rotation, and
-        its confidence.
+        SkewResult: The skew, positive for a page turned clockwise, and how far
+            its score stands out from the other angles.
 
     Raises:
-        ValueError: If a reduction is negative or the image is empty.
+        ValueError: If the image is empty.
     """
-    if coarse_reduction < 0 or fine_reduction < 0:
-        raise ValueError("reductions must not be negative")
     if image.size == 0:
         raise ValueError("image is empty")
 
-    shared = min(coarse_reduction, fine_reduction)
-    coarse = image
-    for i in range(shared):
-        coarse = reduce_threshold(coarse, 1 if i == 0 else 2)
-    fine = coarse
-    for i in range(shared, coarse_reduction):
-        coarse = reduce_threshold(coarse, 1 if i == 0 else 2)
-
-    coarse_scorer = _ShearScorer(coarse, resolution_ratio)
+    scorer = _ShearScorer(image)
     scores: list[float] = []
     best_coarse_score = 0.0
     best_coarse_angle = -max_angle
     angle = -max_angle
     while angle <= max_angle:
-        score = coarse_scorer.score(angle)
+        score = scorer.score(angle)
         scores.append(score)
         if score > best_coarse_score:
             best_coarse_angle = angle
@@ -93,64 +139,63 @@ def find_skew_binary(
 
     if accuracy >= _COARSE_STEP:
         confidence = 0.0
-        if num_coarse > 1 and sum_coarse > 0:
+        if sum_coarse > 0:
             confidence = best_coarse_score / sum_coarse * num_coarse
-        return Skew(-best_coarse_angle, confidence - 1.0)
+        return SkewResult(-best_coarse_angle, confidence - 1.0)
 
-    for i in range(shared, fine_reduction):
-        fine = reduce_threshold(fine, 1 if i == 0 else 2)
-    fine_scorer = (
-        coarse_scorer if fine is coarse else _ShearScorer(fine, resolution_ratio)
+    best_angle, best_score = _refine(
+        scorer.score, best_coarse_angle, 0.5 * _COARSE_STEP, accuracy
     )
+    if abs(best_angle) < min_angle:
+        return SkewResult(0.0, SkewResult.GOOD_CONFIDENCE)
+    if best_score <= _LOW_SCORE:
+        return SkewResult(-best_angle, 0.0)
 
-    bracket_high = best_coarse_angle + 0.5 * _COARSE_STEP
-    bracket_low = best_coarse_angle - 0.5 * _COARSE_STEP
+    confidence = best_score / sum_coarse * num_coarse if sum_coarse > 0 else 0.0
+    return SkewResult(-best_angle, confidence - 1.0)
+
+
+def _refine(
+    score: Callable[[float], float], start: float, reach: float, accuracy: float
+) -> tuple[float, float]:
+    """Bisect for the angle with the best score around a rough one.
+
+    Args:
+        score (Callable[[float], float]): Scores a shear angle in degrees.
+        start (float): The rough angle.
+        reach (float): How far from ``start`` to search, in degrees.
+        accuracy (float): Allowed error of the angle in degrees.
+
+    Returns:
+        tuple[float, float]: The best angle and its score.
+    """
+    bracket_high, bracket_low = start + reach, start - reach
     angle_plus, angle_minus = bracket_high, bracket_low
-    score_plus = fine_scorer.score(angle_plus)
-    score_minus = fine_scorer.score(angle_minus)
-    fine_score_1, fine_score_2 = score_plus, score_minus
+    score_plus, score_minus = score(angle_plus), score(angle_minus)
     while angle_plus - angle_minus > accuracy:
         if score_plus > score_minus:
             angle_minus = 0.5 * (angle_plus + angle_minus)
-            score_minus = fine_scorer.score(angle_minus)
+            score_minus = score(angle_minus)
         elif score_plus < score_minus:
             angle_plus = 0.5 * (angle_plus + angle_minus)
-            score_plus = fine_scorer.score(angle_plus)
+            score_plus = score(angle_plus)
         else:
             break
 
     if score_plus > score_minus:
-        best_angle, best_score = angle_plus, score_plus
-    elif score_plus < score_minus:
-        best_angle, best_score = angle_minus, score_minus
-    else:
-        # Both ends sit on a flat top of the score profile. The bisection may
-        # have narrowed onto one side of it, so find where the flat stretch
-        # ends on each side and report its centre.
-        best_score = score_plus
-        best_angle = 0.5 * (
-            _flat_top_edge(fine_scorer, angle_minus, bracket_low, best_score, accuracy)
-            + _flat_top_edge(
-                fine_scorer, angle_plus, bracket_high, best_score, accuracy
-            )
-        )
-
-    if abs(best_angle) < min_angle:
-        return Skew(0.0, Skew.GOOD_CONFIDENCE)
-    if best_score <= _LOW_SCORE:
-        return Skew(-best_angle, 0.0)
-
-    if num_coarse > 1:
-        confidence = best_score / sum_coarse * num_coarse
-    else:
-        confidence = (best_score / (sum_coarse + fine_score_1 + fine_score_2)) * (
-            num_coarse + 2
-        )
-    return Skew(-best_angle, confidence - 1.0)
+        return angle_plus, score_plus
+    if score_plus < score_minus:
+        return angle_minus, score_minus
+    # Both ends sit on a flat top of the score profile. The bisection may have
+    # narrowed onto one side of it, so find where the flat stretch ends on each
+    # side and report its centre.
+    low = _flat_top_edge(score, angle_minus, bracket_low, score_plus, accuracy)
+    high = _flat_top_edge(score, angle_plus, bracket_high, score_plus, accuracy)
+    return 0.5 * (low + high), score_plus
 
 
 def _flat_top_edge(
-    scorer: _ShearScorer,
+    score: Callable[[float], float],
     inside: float,
     outside: float,
     top_score: float,
@@ -159,7 +204,7 @@ def _flat_top_edge(
     """Bisect for where a flat top of the score profile ends.
 
     Args:
-        scorer (_ShearScorer): Scores shear angles of the fine image.
+        score (Callable[[float], float]): Scores a shear angle in degrees.
         inside (float): An angle known to score ``top_score``.
         outside (float): The end of the search bracket on that side.
         top_score (float): The score on the flat top.
@@ -169,11 +214,11 @@ def _flat_top_edge(
         float: The angle furthest from ``inside`` towards ``outside`` that still
             scores ``top_score``, to within ``accuracy``.
     """
-    if inside == outside or scorer.score(outside) == top_score:
+    if inside == outside or score(outside) == top_score:
         return outside
     while abs(outside - inside) > accuracy:
         middle = 0.5 * (inside + outside)
-        if scorer.score(middle) == top_score:
+        if score(middle) == top_score:
             inside = middle
         else:
             outside = middle
@@ -181,17 +226,10 @@ def _flat_top_edge(
 
 
 class _ShearScorer:
-    """Scores how sharply a vertical shear of one image separates its rows.
+    """Scores how sharply a vertical shear of one image separates its rows."""
 
-    The sheared image is never built: shearing moves whole column blocks along
-    y, so the row counts of the result follow from per-row prefix sums.
-    """
-
-    def __init__(self, image: NDArray[np.bool_], resolution_ratio: float) -> None:
+    def __init__(self, image: NDArray[np.bool_]) -> None:
         height, width = image.shape
-        self._height = height
-        self._width = width
-        self._ratio = resolution_ratio
         self._prefix = np.zeros((height, width + 1), dtype=np.int32)
         np.cumsum(image, axis=1, dtype=np.int32, out=self._prefix[:, 1:])
 
@@ -204,17 +242,76 @@ class _ShearScorer:
         Returns:
             float: The score; larger means better aligned rows.
         """
-        shear = math.tan(angle * _DEG2RAD) / self._ratio
-        counts = np.zeros(self._height, dtype=np.int64)
-        for start, stop, shift in shift_blocks(self._width, shear, 0.5 * self._width):
-            if abs(shift) >= self._height:
-                continue
-            block = self._prefix[:, stop] - self._prefix[:, start]
-            if shift > 0:
-                counts[shift:] += block[: self._height - shift]
-            elif shift < 0:
-                counts[: self._height + shift] += block[-shift:]
-            else:
-                counts += block
-        diffs = np.diff(counts).astype(np.float64)
+        shear = math.tan(angle * _DEG2RAD)
+        diffs = np.diff(_sheared_row_sums(self._prefix, shear, 1)[0]).astype(np.float64)
         return float(np.dot(diffs, diffs))
+
+
+class _DivisionScorer:
+    """Scores a shear for the whole page, its halves and its quarters.
+
+    The page is held as the change of ink from each row to the next. Rows that
+    the shear moves in from outside hold no change, so ink that runs off the
+    sheet does not count as a line.
+    """
+
+    def __init__(self, image: NDArray[np.bool_]) -> None:
+        height, width = image.shape
+        ink = image.view(np.int8)
+        # A sum over a quarter of a page fits 16 bits up to a width of 131,068
+        # pixels, and the difference of two running sums is right even where the
+        # sums themselves wrap around.
+        self._prefix = np.zeros((height - 1, width + 1), dtype=np.int16)
+        np.cumsum(ink[1:] - ink[:-1], axis=1, dtype=np.int16, out=self._prefix[:, 1:])
+
+    def scores(self, angle: float) -> NDArray[np.float64]:
+        """Sum of squared changes between neighbouring rows after the shear.
+
+        Args:
+            angle (float): Shear angle in degrees.
+
+        Returns:
+            numpy.ndarray of numpy.float64: The scores of the whole page, of its
+                halves and of its quarters; larger means better aligned rows.
+        """
+        shear = math.tan(angle * _DEG2RAD)
+        quarters = _sheared_row_sums(self._prefix, shear, _QUARTERS).astype(np.float64)
+        halves = quarters[::2] + quarters[1::2]
+        whole = halves[0] + halves[1]
+        return np.array([np.vdot(part, part) for part in (whole, halves, quarters)])
+
+
+def _sheared_row_sums(
+    prefix: NDArray[np.signedinteger], shear: float, strips: int
+) -> NDArray[np.int64]:
+    """Row sums of vertical strips of a sheared image, without building it.
+
+    Shearing moves whole column blocks along y, so the row sums of the result
+    follow from the running sums of each row.
+
+    Args:
+        prefix (numpy.ndarray of numpy.signedinteger): (H, W + 1) running sums
+            along each row, starting at 0.
+        shear (float): Downward shift in pixels per column.
+        strips (int): Number of strips of equal width.
+
+    Returns:
+        numpy.ndarray of numpy.int64: (strips, H) sums.
+    """
+    height, width = prefix.shape[0], prefix.shape[1] - 1
+    sums = np.zeros((strips, height), dtype=np.int64)
+    blocks = shift_blocks(width, shear, 0.5 * width)
+    for strip, row_sums in enumerate(sums):
+        left, right = strip * width // strips, (strip + 1) * width // strips
+        for block_start, block_stop, shift in blocks:
+            start, stop = max(block_start, left), min(block_stop, right)
+            if start >= stop or abs(shift) >= height:
+                continue
+            block = prefix[:, stop] - prefix[:, start]
+            if shift > 0:
+                row_sums[shift:] += block[: height - shift]
+            elif shift < 0:
+                row_sums[: height + shift] += block[-shift:]
+            else:
+                row_sums += block
+    return sums

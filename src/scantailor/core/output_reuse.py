@@ -27,7 +27,7 @@ from scantailor.filters.deskew.dependencies import DETECTION_SETTINGS
 from scantailor.filters.page_layout.params import ContentSize
 
 # Bump when a change to rendering makes earlier output files stale.
-RECORD_FORMAT = 3
+RECORD_FORMAT = 4
 
 # Held while an output file is read, renamed or deleted: Windows refuses to rename
 # or delete a file that another thread has open.

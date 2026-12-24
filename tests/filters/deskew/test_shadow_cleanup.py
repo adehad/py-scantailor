@@ -102,14 +102,14 @@ class TestDetectSkewWithShadows:
         return page
 
     @staticmethod
-    def _seen_by_find_skew(monkeypatch, run) -> np.ndarray:
+    def _ink_searched_for_skew(monkeypatch, run) -> np.ndarray:
         seen: list[np.ndarray] = []
 
-        def spy(binary, **_kwargs):
-            seen.append(binary.copy())
+        def spy(ink, **_kwargs):
+            seen.append(ink.copy())
             return SkewResult(angle=0.0, confidence=0.0)
 
-        monkeypatch.setattr("scantailor.filters.deskew.filter.find_skew", spy)
+        monkeypatch.setattr("scantailor.filters.deskew.filter.find_page_skew", spy)
         run()
         return seen[0]
 
@@ -118,23 +118,23 @@ class TestDetectSkewWithShadows:
     ):
         page = self._page_with_shadow()
 
-        seen = self._seen_by_find_skew(
+        seen = self._ink_searched_for_skew(
             monkeypatch,
             lambda: Filter().detect_skew(page, PAGE, store_result=False, dpi=DPI_300),
         )
 
-        assert (seen[-45:-5] == WHITE).all()
-        assert (seen[: len(page) - 45] == 0).any()
+        assert not seen[-45:-5].any()
+        assert seen[: len(page) - 45].any()
 
     def test_the_page_is_given_as_it_is_without_a_dpi(self, monkeypatch):
         page = self._page_with_shadow()
 
-        seen = self._seen_by_find_skew(
+        seen = self._ink_searched_for_skew(
             monkeypatch,
             lambda: Filter().detect_skew(page, PAGE, store_result=False),
         )
 
-        assert (seen[-45:-5] == INK).all()
+        assert seen[-45:-5].all()
 
     def test_the_oblique_detection_also_sees_the_cleaned_page(self, monkeypatch):
         page = self._page_with_shadow()
