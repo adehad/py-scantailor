@@ -349,6 +349,9 @@ QLabel#newProjectLabel, QLabel#openProjectLabel, QLabel[textRole="display"] {{
     font-size: {display_px}px; font-weight: {SEMIBOLD};
 }}
 QLabel[textRole="small"] {{ font-size: {small_px}px; color: {t.text_dim}; }}
+QLabel[checkStatus="passed"] {{ color: {t.positive}; }}
+QLabel[checkStatus="failed"] {{ color: {t.danger}; }}
+QLabel[checkStatus="skipped"] {{ color: {t.text_dim}; }}
 
 QMenuBar {{ background: transparent; padding: 2px 8px; }}
 QMenuBar::item {{ padding: 6px 10px; border-radius: 6px; background: transparent; }}
