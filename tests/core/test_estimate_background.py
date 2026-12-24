@@ -385,70 +385,9 @@ def test_a_page_cut_from_a_sheet_is_as_light_as_its_own_and_the_sheets_estimate_
     own = normalize_illumination_gray(page, page_outline).astype(np.int16)
     sheets = normalize_illumination_gray(sheet, outline)[area.rows, area.columns]
     lighter = np.maximum(own, sheets)
-    difference = flat - lighter
-    # In the first three columns of the shadow the sheet's smooth estimate dips
-    # under the paper still seen there and is held up to it, which darkens them.
-    shadow_begins = slice(615, 618)
-    assert np.abs(np.delete(difference, shadow_begins, axis=1)).max() <= 6
-    assert difference[:, shadow_begins].max() <= 6
-    assert difference[:, shadow_begins].min() >= -16
+    assert np.abs(flat - lighter).max() <= 6
     assert np.count_nonzero(flat - own > 20) > 300
     assert np.count_nonzero(flat - sheets.astype(np.int16) > 20) > 300
-
-
-def _printed_page(height: int = 800, width: int = 600) -> np.ndarray:
-    """Build a page of text on evenly lit paper with scanner noise."""
-    page = np.full((height, width), PAPER, dtype=np.uint8)
-    page[_text_block(page, 60, height - 60, 50, width - 120)] = INK
-    noise = np.random.default_rng(4).integers(-4, 5, page.shape)
-    return np.clip(page + noise, 0, 255).astype(np.uint8)
-
-
-def _cut_from_a_sheet(page: np.ndarray, around: int) -> SheetCut:
-    """Put a page on a sheet whose rest has one gray level."""
-    height, width = page.shape
-    sheet = np.full((height + 400, width + 400), around, dtype=np.uint8)
-    area = SheetArea(sheet.shape, slice(200, 200 + height), slice(200, 200 + width))
-    sheet[area.rows, area.columns] = page
-    small = cv2.resize(sheet, working_size(sheet.shape), interpolation=cv2.INTER_AREA)
-    return SheetCut(area, small)
-
-
-def test_a_dark_border_around_the_page_leaves_its_paper_as_light_as_without():
-    page = _printed_page()
-
-    bordered = normalize_illumination_gray(page, cut=_cut_from_a_sheet(page, 25))
-
-    plain = normalize_illumination_gray(page, cut=_cut_from_a_sheet(page, PAPER))
-    assert np.abs(bordered.astype(np.int16) - plain).max() <= 3
-
-
-def test_the_paper_seen_is_read_at_the_centre_of_each_pixel():
-    """Each pixel of the downscaled page is the centre of a 2 x 2 block of the page."""
-    page = np.full((600, 450), PAPER, dtype=np.uint8)
-    # Slanted stripes, too fine for the smooth surface to follow.
-    y, x = np.ogrid[:600, :200]
-    page[:, 250:] = (140 + 60 * np.sin(x / 5 + y / 20)).astype(np.uint8)
-    area = SheetArea((1000, 850), slice(200, 800), slice(200, 650))
-    # A sheet this dark has an estimate below any paper seen on the page.
-    cut = SheetCut(area, np.zeros((300, 255), dtype=np.uint8))
-
-    levels = module._background_levels(page, None, None, cut)
-
-    surface, seen = module._fitted_background(page, None, None)
-    assert seen.shape == (300, 225)
-    rows, columns = np.arange(300) * 2 + 0.5, np.arange(225) * 2 + 0.5
-    fitted = surface.levels_at(page.shape, rows, columns)
-    assert np.allclose(levels(rows, columns), np.minimum(fitted, seen), atol=0.01)
-    assert np.count_nonzero(seen < fitted - 20) > 2_000
-
-
-def test_a_strip_longer_than_opencv_can_remap_is_flattened():
-    strip = np.full((100, 32_765), PAPER, dtype=np.uint8)
-
-    flat = normalize_illumination_gray(strip, cut=_cut_from_a_sheet(strip, PAPER))
-
-    assert flat.min() == 255
 
 
 def _traced_peak(work: Callable[[], object]) -> int:

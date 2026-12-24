@@ -63,9 +63,7 @@ Options
      - Evens out uneven lighting across the page before binarizing, such as a shadow
        from the spine. When only the content is binarized (see `Binarization`_), the
        lighting is estimated from that area and from the whole page, and the darker
-       of the two counts at each place. The whole page's estimate never counts for
-       less than the paper seen at that place, so a scanner's dark border beside the
-       content does not lighten the letters next to it.
+       of the two counts at each place.
    * - **Savitzky-Golay smoothing**, **Morphological smoothing**
      - Smooth the edges of the black strokes.
 

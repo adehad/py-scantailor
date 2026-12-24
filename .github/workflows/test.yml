@@ -60,6 +60,12 @@ jobs:
       - name: Run tests
         run: pdm run cov -m "not benchmark and not docs_screenshot"
 
+      # Plugins run on their own Python, so this package supports older ones than the
+      # application does. 3.10 is the oldest.
+      - name: Test the plugin helper package
+        working-directory: packages/scantailor-plugin
+        run: pipx run uv run --isolated --python 3.10 --group test pytest
+
       - name: Upload coverage reports to Codecov
         if: ${{ !cancelled() }}
         continue-on-error: true
