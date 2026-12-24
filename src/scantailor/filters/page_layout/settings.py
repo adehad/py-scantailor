@@ -57,6 +57,11 @@ class Settings(BaseModel):
     _lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
     _frozen_aggregate_mm: ContentSize | None = PrivateAttr(default=None)
     _held_aggregate_mm: ContentSize | None = PrivateAttr(default=None)
+    # What a page's geometry was worked out from, and the parameters that left.
+    _geometry_sources: dict[PageId, tuple[object, Params]] = PrivateAttr(
+        default_factory=dict
+    )
+    _geometry_updates: int = PrivateAttr(default=0)
     _guides: tuple[Guide, ...] = PrivateAttr(default=())
     _middle_rect_shown: bool = PrivateAttr(default=True)
 
@@ -169,6 +174,7 @@ class Settings(BaseModel):
         """Clear all stored parameters and release the frozen aggregate size."""
         with self._lock:
             self.params.clear()
+            self._geometry_sources.clear()
             self._frozen_aggregate_mm = None
 
     def clear_page(self, page_id: PageId) -> None:
@@ -179,6 +185,7 @@ class Settings(BaseModel):
         """
         with self._lock:
             self.params.pop(page_id, None)
+            self._geometry_sources.pop(page_id, None)
 
     def get_aggregate_hard_size_mm(self) -> ContentSize:
         """Calculate the aggregate hard size across all aligned pages.
@@ -323,8 +330,48 @@ class Settings(BaseModel):
                 }
             )
             self.params[page_id] = params
+            self._geometry_updates += 1
             after = self._aggregate_hard_size_locked()
         return ContentSizeUpdate(params, before, after)
+
+    @contextmanager
+    def recording_geometry_source(
+        self, page_id: PageId, source: object
+    ) -> Iterator[None]:
+        """Remember what the geometry a block stores for a page is worked out from.
+
+        Nothing is remembered when another thread stored geometry during the
+        block, because the page's may then come from an older source.
+
+        Args:
+            page_id (PageId): The page whose geometry the block updates once.
+            source (object): Everything that decides it besides the page's own
+                parameters here, comparable by value and not changed afterwards.
+        """
+        with self._lock:
+            before = self._geometry_updates
+        yield
+        with self._lock:
+            if self._geometry_updates == before + 1:
+                self._geometry_sources[page_id] = (source, self.params[page_id])
+
+    def has_geometry_from(self, page_id: PageId, source: object) -> bool:
+        """Tell whether updating a page's geometry again would change nothing.
+
+        Args:
+            page_id (PageId): The page to look up.
+            source (object): As for ``recording_geometry_source``.
+
+        Returns:
+            bool: True if the source is the recorded one and the page's
+                parameters are still those the update left.
+        """
+        with self._lock:
+            recorded = self._geometry_sources.get(page_id)
+            return recorded is not None and recorded == (
+                source,
+                self.params.get(page_id),
+            )
 
     def check_everything_defined(
         self, pages: Iterable[PageId], ignore: PageId | None = None
