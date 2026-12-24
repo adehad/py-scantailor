@@ -169,15 +169,17 @@ def set_page_count(project: Project, image_id: ImageId, count: int) -> bool:
     Returns:
         bool: True if the image's page count changed.
     """
-    for info in project.images:
-        if info.id != image_id:
-            continue
-        count = _allowed_page_count(info, count)
-        if count == info.num_sub_pages:
-            return False
-        info.num_sub_pages = count
-        return True
-    return False
+    info = next((info for info in project.images if info.id == image_id), None)
+    return info is not None and _change_page_count(info, count)
+
+
+def _change_page_count(info: ImageInfo, count: int) -> bool:
+    """Give an image the page count it allows; False if it had that already."""
+    count = _allowed_page_count(info, count)
+    if count == info.num_sub_pages:
+        return False
+    info.num_sub_pages = count
+    return True
 
 
 def _allowed_page_count(info: ImageInfo, count: int) -> int:
@@ -203,10 +205,14 @@ def adopt_requested_page_counts(
         list[ImageId]: Images whose page count changed.
     """
     split = stages.page_split_filter
+    info_of = {info.id: info for info in project.images}
     changed: list[ImageId] = []
     for image_id in images:
+        info = info_of.get(image_id)
+        if info is None:
+            continue
         count = split.get_layout_type(PageId(image_id=image_id)).sub_page_count()
-        if count is not None and set_page_count(project, image_id, count):
+        if count is not None and _change_page_count(info, count):
             changed.append(image_id)
     return changed
 
@@ -229,14 +235,14 @@ def adopt_stored_page_counts(
     Returns:
         list[ImageId]: Images whose page count changed.
     """
-    metadata_of = {info.id: info.metadata for info in project.images}
+    info_of = {info.id: info for info in project.images}
     changed: list[ImageId] = []
     for image_id in images:
-        metadata = metadata_of.get(image_id)
-        count = (
-            None if metadata is None else _stored_page_count(stages, image_id, metadata)
-        )
-        if count is not None and set_page_count(project, image_id, count):
+        info = info_of.get(image_id)
+        if info is None:
+            continue
+        count = _stored_page_count(stages, image_id, info.metadata)
+        if count is not None and _change_page_count(info, count):
             changed.append(image_id)
     return changed
 

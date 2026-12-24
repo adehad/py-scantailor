@@ -1,5 +1,6 @@
 """Page selection, propagators and "Apply to..." copying."""
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
@@ -17,6 +18,7 @@ from scantailor.core.pipeline import PipelineOptions, process_page
 from scantailor.core.project import ImageMetadata, Project
 from scantailor.core.propagation import (
     ApplyScope,
+    adopt_requested_page_counts,
     adopt_stored_page_counts,
     advise_logical_page_count,
     apply_alignment,
@@ -831,6 +833,43 @@ class TestAdoptStoredPageCounts:
 
         assert adopt_stored_page_counts(project, stages, [image_id]) == []
         assert project.images[0].num_sub_pages == 1
+
+
+class _CountedList(list):
+    """A list that counts how often it is walked."""
+
+    walks = 0
+
+    def __iter__(self) -> Iterator:
+        """Count the walk."""
+        self.walks += 1
+        return super().__iter__()
+
+
+@pytest.mark.parametrize(
+    "adopt", [adopt_requested_page_counts, adopt_stored_page_counts]
+)
+def test_page_counts_are_adopted_in_one_walk_over_the_project(adopt):
+    project = _project(*[(1200, 800)] * 4)
+    images = [info.id for info in project.images]
+    stages = StageSequence()
+    layout = PageLayout.two_pages(1200, 800, 600)
+    for image_id in images:
+        stages.page_split_filter.settings.set_params(
+            PageId(image_id=image_id),
+            SplitParams(
+                layout_type=LayoutType.TWO_PAGES,
+                page_layout=layout,
+                dependencies=SplitDependencies(
+                    image_size=(1200, 800), layout_type=LayoutType.TWO_PAGES
+                ),
+            ),
+        )
+    project.images = counted = _CountedList(project.images)
+
+    assert adopt(project, stages, images) == images
+
+    assert counted.walks == 1
 
 
 class TestPagesAfterSplit:
