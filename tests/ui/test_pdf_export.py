@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pikepdf
 import pytest
 from pdf_helpers import (  # noqa: F401
     PAGE_WORDS,
@@ -103,6 +104,21 @@ def test_export_carries_the_text_layer_of_a_pdf_project(
     assert pdf_window.last_pdf_export.text_pages == len(PAGE_WORDS)
     for index, word in enumerate(PAGE_WORDS):
         assert word in page_text(out, index)
+
+
+def test_export_of_a_right_to_left_project_stores_the_reading_direction(
+    qtbot,
+    pdf_window,  # noqa: F811
+    respond,
+    source_pdf,  # noqa: F811
+):
+    pdf_window.project.layout_direction = "RTL"
+    write_processed_outputs(pdf_window)
+
+    _export(qtbot, pdf_window, respond, _Dialogs())
+
+    with pikepdf.open(source_pdf.parent / "book_processed.pdf") as pdf:
+        assert pdf.Root.ViewerPreferences.Direction == pikepdf.Name.R2L
 
 
 def test_export_without_the_text_layer_option_leaves_the_pages_textless(

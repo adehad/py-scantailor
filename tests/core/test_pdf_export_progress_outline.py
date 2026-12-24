@@ -152,6 +152,17 @@ def test_page_labels_are_carried_over(tmp_path: Path) -> None:
         assert [pdf.pages[i].label for i in range(PAGES)] == ["i", "ii", "p-1", "p-2"]
 
 
+@pytest.mark.parametrize(("direction", "stored"), [("RTL", "/R2L"), ("LTR", None)])
+def test_only_a_right_to_left_book_stores_its_reading_direction(
+    tmp_path, direction, stored
+):
+    export_pdf(_pages(2), tmp_path / "out.pdf", layout_direction=direction)
+
+    with pikepdf.open(tmp_path / "out.pdf") as pdf:
+        preferences = pdf.Root.get("/ViewerPreferences")
+        assert (preferences and str(preferences.Direction)) == stored
+
+
 def test_nothing_is_carried_when_the_page_count_differs(tmp_path: Path) -> None:
     source = _source_with_outline(tmp_path / "source.pdf")
 

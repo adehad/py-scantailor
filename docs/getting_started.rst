@@ -75,6 +75,8 @@ The New Project dialog has these controls:
    * - Right to left layout (for Hebrew and Arabic)
      - Sets the reading direction of the book. It decides how the two halves of a
        split scan are numbered and which half comes first in a two-page spread.
+       An exported PDF stores it, so a PDF reader can show facing pages in the
+       correct order.
        See :ref:`reverse-spread-order`.
    * - Fix DPIs, even if they look OK
      - Opens the Fix DPI dialog for every chosen image, even when each file

@@ -38,12 +38,21 @@ def _page_text(path: Path, index: int) -> str:
 
 
 @pytest.mark.slow
-def test_rebuilt_pdf_keeps_every_page_and_its_text(tmp_path: Path):
+def test_rebuilt_pdf_keeps_pages_text_and_reading_direction(
+    tmp_path: Path,
+):
     source = tmp_path / "source.pdf"
     _write_text_pdf(source)
     out = tmp_path / "out.pdf"
 
-    result = rebuild_pdf(source, out, tmp_path / "work", dpi=150, max_workers=2)
+    result = rebuild_pdf(
+        source,
+        out,
+        tmp_path / "work",
+        dpi=150,
+        max_workers=2,
+        layout_direction="RTL",
+    )
 
     assert result.failed == {}
     assert result.pages_exported == len(PAGE_WORDS)
@@ -51,6 +60,8 @@ def test_rebuilt_pdf_keeps_every_page_and_its_text(tmp_path: Path):
     assert set(result.seconds) == {"import", "detect", "render", "text", "export"}
     for index, word in enumerate(PAGE_WORDS):
         assert word in _page_text(out, index)
+    with pikepdf.open(out) as pdf:
+        assert pdf.Root.ViewerPreferences.Direction == pikepdf.Name.R2L
 
 
 @pytest.mark.slow

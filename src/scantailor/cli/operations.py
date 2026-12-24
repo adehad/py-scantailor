@@ -183,6 +183,7 @@ def export_pdf_file(
         destination,
         bilevel_codec=bilevel_codec,
         outline_source=_source_pdf_of(project),
+        layout_direction=project.layout_direction,
     )
     return ExportReport(
         destination=absolute(destination),

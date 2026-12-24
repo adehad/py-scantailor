@@ -19,6 +19,7 @@ from scantailor.core.pdf_export import BilevelCodec, export_pdf
 from scantailor.core.pdf_import import import_pdf
 from scantailor.core.pdf_pool import PdfCancelled
 from scantailor.core.pdf_source import SOURCE_FILE_NAME, PdfSource
+from scantailor.core.project import LayoutDirection
 from scantailor.core.text_layer import (
     DewarpSpec,
     TextGeometry,
@@ -187,6 +188,7 @@ class PdfExportRequest:
             overwritten. Bookmarks and page labels are carried over only when
             there is exactly one.
         carry_text: Whether to carry the source text onto the pages.
+        layout_direction: Reading direction of the project.
     """
 
     pages: list[PagePlan]
@@ -195,6 +197,7 @@ class PdfExportRequest:
     jpeg_quality: int = 85
     sources: list[PdfSource] = field(default_factory=list)
     carry_text: bool = True
+    layout_direction: LayoutDirection = "LTR"
 
 
 @dataclass
@@ -278,6 +281,7 @@ def _write_pdf(
             cancel=cancel,
             on_progress=report,
             outline_source=_outline_source(request),
+            layout_direction=request.layout_direction,
         )
         if cancel.is_set():
             raise PdfCancelled

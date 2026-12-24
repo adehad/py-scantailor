@@ -25,6 +25,7 @@ from scantailor.core.batch import (
 from scantailor.core.models import Dpi, ImageId, PageId
 from scantailor.core.pdf_export import BilevelCodec, export_pdf
 from scantailor.core.pdf_import import import_pdf
+from scantailor.core.project import LayoutDirection
 from scantailor.core.stage_sequence import StageSequence
 from scantailor.core.text_layer import TextLayer, TextLayerJob, build_text_layers
 
@@ -63,6 +64,7 @@ def rebuild_pdf(
     stages: StageSequence | None = None,
     on_progress: Callable[[BatchEvent], None] | None = None,
     cancel: Event | None = None,
+    layout_direction: LayoutDirection = "LTR",
 ) -> BookResult:
     """Import ``pdf_path``, run every page through the pipeline and export a PDF.
 
@@ -81,6 +83,7 @@ def rebuild_pdf(
         on_progress (Callable[[PageDetected | PageDone | PageFailed], None] | None):
             Batch events.
         cancel (threading.Event | None): Stops the batch from starting further pages.
+        layout_direction (str): Reading direction of the book.
 
     Returns:
         BookResult: Timings, failures and the output location. Pages that
@@ -118,6 +121,7 @@ def rebuild_pdf(
             stages,
             pages,
             work_dir / "output",
+            layout_direction=layout_direction,
             max_workers=workers,
             on_progress=forward,
             cancel=cancel,
@@ -170,6 +174,7 @@ def rebuild_pdf(
             executor=pool,
             max_workers=workers,
             outline_source=pdf_path,
+            layout_direction=layout_direction,
         )
     clock.stop()
     result.pages_exported = len(exported)
