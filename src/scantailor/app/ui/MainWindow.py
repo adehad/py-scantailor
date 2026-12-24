@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from scantailor_plugin import PluginError
 
 from scantailor.__about__ import APP_NAME, __version__
 from scantailor.app.ui import UI_FOLDER, load_ui_widget
@@ -55,6 +56,7 @@ from scantailor.app.ui.dialogs.remove_pages import RemovePagesDialog
 from scantailor.app.ui.dialogs.settings import SettingsDialog
 from scantailor.app.ui.dialogs.split_mode import SplitModeDialog
 from scantailor.app.ui.icons import icon
+from scantailor.app.ui.ocr_panels import OcrPanels
 from scantailor.app.ui.page_renderer import (
     PageRenderer,
     WrittenOutput,
@@ -75,6 +77,7 @@ from scantailor.app.ui.pdf_worker import (
     TextRequest,
     export_pdf_pages,
 )
+from scantailor.app.ui.project_ocr import ProjectOcr
 from scantailor.app.ui.retranslation import LanguageChangeWatcher, retranslate_ui
 from scantailor.app.ui.stage_panels import StagePanels
 from scantailor.app.ui.thumbnails import PictureSize, ThumbnailListWidget
@@ -84,7 +87,7 @@ from scantailor.app.ui.utils import get_cwidget
 from scantailor.app.ui.widgets.debug_image_tabs import DebugImageTabs
 from scantailor.app.ui.widgets.error_widget import ErrorWidget, load_failure_message
 from scantailor.app.ui.widgets.processing_indicator import ProcessingIndicator
-from scantailor.app.ui.widgets.stage_list_view import StageListView
+from scantailor.app.ui.widgets.stage_list_view import OCR_ROW, StageListView
 from scantailor.app.ui.widgets.status_bar_panel import StatusBarPanel
 from scantailor.app.ui.window_geometry import (
     restore_window_geometry,
@@ -118,6 +121,7 @@ from scantailor.core.image_io import ImageLoadError, list_image_pages
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.page_source import DpiOverrides, dpi_overrides_of
 from scantailor.core.pipeline import OutputExtras
+from scantailor.core.plugins.ocr_runner import OcrProgress, OcrResult
 from scantailor.core.project import ImageInfo, ImageMetadata, LayoutDirection, Project
 from scantailor.core.recent_projects import RecentProjects
 from scantailor.core.relinker import Relinker, image_directories
@@ -400,6 +404,7 @@ class MainWindowManager:
         self.stages = StageSequence()
         self._current_page: PageId | None = None
         self._panels: StagePanels | None = None
+        self._ocr_panels: OcrPanels | None = None
         self._failed_image: ImageId | None = None
         self._thumbnail_widget: QWidget | None = None
         self._welcome_widget: QWidget | None = None
@@ -430,6 +435,13 @@ class MainWindowManager:
         self.batch_runner.failed.connect(self._on_batch_failed)
         self.batch_dialog: BatchProgressDialog | None = None
         self._batch_renders = True
+        self.ocr = ProjectOcr(self.ui)
+        self.ocr.progress.connect(self._on_ocr_progress)
+        self.ocr.finished.connect(self._on_ocr_finished)
+        self.ocr.failed.connect(self._on_ocr_failed)
+        self._ocr_follows_batch = False
+        # The batch whose OCR is running.
+        self._batch_before_ocr: BatchResult | None = None
         self._beep_when_finished = False
         self.last_batch_result: BatchResult | None = None
         self.pdf_job = PdfJob(self.ui)
@@ -1185,7 +1197,9 @@ class MainWindowManager:
         self, current: QtCore.QModelIndex, _previous: QtCore.QModelIndex
     ) -> None:
         """Track stage changes made by clicking the filter list."""
-        if current.isValid():
+        if current.row() == OCR_ROW:
+            self._show_ocr()
+        elif current.isValid():
             self.curFilter = current.row()
             self._show_stage()
 
@@ -1199,13 +1213,7 @@ class MainWindowManager:
         panels = self._panels
         if panels and panels.stage == stage and panels.sequence is self.stages:
             return
-        previous = panels.stage if panels and panels.sequence is self.stages else None
-        self._discard_panels()
-        if previous is not None:
-            self._propagate_between_stages(previous, stage)
-        if stage > FilterStage.PAGE_SPLIT and self.project is not None:
-            self._adopt_stored_page_counts([info.id for info in self.project.images])
-        self.thumbnails.set_stage(str(int(stage)), stage.lists_images)
+        self._leave_stage_for(stage)
         panels = StagePanels(stage, self.stages, self.ui)
         panels.set_source_cache(self.renderer.sources)
         panels.set_dpi_overrides(self._dpi_overrides)
@@ -1233,13 +1241,114 @@ class MainWindowManager:
             )
         if panels.stage == FilterStage.PAGE_LAYOUT:
             self._connect_margins_panel(cast(Any, panels.options))
-        self.optionsFrameLayout.addWidget(panels.options)
-        self.imageFrameLayout.addWidget(panels.view)
-        self.imageFrameLayout.setCurrentWidget(panels.view)
+        self._place_panels(panels)
         self._panels = panels
         if self._welcome_widget is not None:
             self.imageFrameLayout.setCurrentWidget(self._welcome_widget)
         self._show_current_page()
+
+    def _leave_stage_for(self, stage: FilterStage) -> None:
+        """Remove the shown panels and bring the pages up to another stage.
+
+        Args:
+            stage (FilterStage): The stage whose pages are shown next.
+        """
+        panels = self._panels
+        previous = panels.stage if panels and panels.sequence is self.stages else None
+        self._discard_panels()
+        if previous is not None:
+            self._propagate_between_stages(previous, stage)
+        if stage > FilterStage.PAGE_SPLIT and self.project is not None:
+            self._adopt_stored_page_counts([info.id for info in self.project.images])
+        self.thumbnails.set_stage(str(int(stage)), stage.lists_images)
+
+    def _place_panels(self, panels: StagePanels | OcrPanels) -> None:
+        self.optionsFrameLayout.addWidget(panels.options)
+        self.imageFrameLayout.addWidget(panels.view)
+        self.imageFrameLayout.setCurrentWidget(panels.view)
+
+    def _show_ocr(self) -> None:
+        """Show the OCR block, which works on the pages Output wrote."""
+        if self._ocr_panels is not None:
+            return
+        self.curFilter = int(FilterStage.OUTPUT)
+        self._leave_stage_for(FilterStage.OUTPUT)
+        panels = OcrPanels(self.ocr, self.ui)
+        panels.block_changed.connect(self._on_ocr_block_changed)
+        panels.recognise_requested.connect(self._recognise_current_page)
+        panels.options.settings_requested.connect(self._open_plugin_settings)
+        self._place_panels(panels)
+        self._ocr_panels = panels
+        self._show_current_page()
+
+    def _refresh_ocr(self) -> None:
+        """Show the plugins as they are now, after they or the project changed."""
+        self._refresh_ocr_row()
+        if self._ocr_panels is not None:
+            self._ocr_panels.show_plugin()
+            self._ocr_panels.show_words()
+
+    def _refresh_ocr_row(self) -> None:
+        """Show the OCR row while there is a plugin or the project names one."""
+        choices = self.ocr.choices() if self.project is not None else []
+        if self.ocr.block is not None:
+            self.filterList.set_ocr(self.tr("OCR"), self.ocr.name())
+        elif choices:
+            self.filterList.set_ocr(self.tr("Add OCR"))
+        else:
+            if self._ocr_panels is not None:
+                self._select_stage_row(int(FilterStage.OUTPUT))
+            self.filterList.set_ocr(None)
+
+    def _on_ocr_block_changed(self) -> None:
+        self.modified = True
+        self._refresh_ocr_row()
+
+    def _output_files(self) -> dict[PageId, pathlib.Path]:
+        """Return where the output file of every page is, or will be."""
+        project = self.project
+        if project is None:
+            return {}
+        pages = project.get_pages()
+        names = output_file_names(
+            pages, project.layout_direction, project.output_file_label_map()
+        )
+        return {page: project.output_directory / names[page] for page in pages}
+
+    def _recognise_current_page(self) -> None:
+        """Read the shown page with the project's plugin."""
+        page = self._current_page
+        file = self._output_files().get(page) if page is not None else None
+        if page is not None and file is not None and file.is_file():
+            self._start_ocr({page: file})
+        if self._ocr_panels is not None:
+            self._ocr_panels.options.set_reading(self.ocr.is_running)
+
+    def _start_ocr(self, files: dict[PageId, pathlib.Path]) -> None:
+        try:
+            self.ocr.start(files)
+        except PluginError as error:
+            self._on_ocr_failed(str(error))
+
+    def _on_ocr_progress(self, progress: OcrProgress) -> None:
+        if self._batch_before_ocr is not None and self.batch_dialog is not None:
+            self.batch_dialog.show_ocr(progress, self.ocr.name())
+
+    def _on_ocr_finished(self, result: OcrResult) -> None:
+        self._end_ocr(result, "")
+
+    def _on_ocr_failed(self, message: str) -> None:
+        dialog = self.batch_dialog if self._batch_before_ocr is not None else None
+        self._end_ocr(None, message)
+        if dialog is None or not dialog.isVisible():
+            QMessageBox.warning(self.ui, self.tr("OCR"), message)
+
+    def _end_ocr(self, result: OcrResult | None, problem: str) -> None:
+        batch, self._batch_before_ocr = self._batch_before_ocr, None
+        if batch is not None:
+            self._end_batch(batch, result, problem)
+        elif self._ocr_panels is not None:
+            self._ocr_panels.show_words()
 
     def _removed_halves_of(self, image_id: ImageId) -> tuple[bool, bool]:
         """Return whether the left and the right half of an image were removed."""
@@ -1460,8 +1569,9 @@ class MainWindowManager:
             _LOG.exception("The oblique default could not be stored")
 
     def _discard_panels(self) -> None:
-        """Remove the widgets of the stage that is being left."""
-        panels, self._panels = self._panels, None
+        """Remove the widgets of the stage or block that is being left."""
+        panels = self._panels or self._ocr_panels
+        self._panels = self._ocr_panels = None
         self._failed_image = None
         if panels is None:
             return
@@ -1483,6 +1593,11 @@ class MainWindowManager:
     def _show_current_page(self) -> None:
         """Point the stage panels at the current page and render it."""
         self._update_status_bar()
+        if self._ocr_panels is not None:
+            page = self._current_page
+            file = self._output_files().get(page) if page is not None else None
+            written = file is not None and file.is_file()
+            self._ocr_panels.show_page(file if written else None)
         panels = self._panels
         if panels is None:
             return
@@ -1556,7 +1671,7 @@ class MainWindowManager:
 
     def _set_render_pending(self, pending: bool) -> None:
         self._render_pending = pending
-        self.processing_indicator.set_active(pending or self.batch_runner.is_running)
+        self.processing_indicator.set_active(pending or self.batch_is_running)
 
     def _is_output_ready(self) -> bool:
         """Whether the Output stage may render the current page.
@@ -1819,6 +1934,7 @@ class MainWindowManager:
         self.pauseSortingBtn.setEnabled(loaded)
         if not loaded:
             self.pauseSortingBtn.setChecked(False)
+        self._refresh_ocr()
 
     def tr(self, source_text: str, disambiguation: str | None = None) -> str:
         """Translate text of this window in the context lupdate files it under.
@@ -2134,26 +2250,45 @@ class MainWindowManager:
     def startBatchProcessing(self) -> None:
         """Run every page, in display order, up to the selected stage.
 
-        Only a batch from Output renders and writes files, as upstream does.
+        Only a batch from Output renders and writes files, as upstream does. One
+        from OCR does the same and then reads the text of the pages.
         """
         project = self.project
-        if project is None or self.batch_runner.is_running:
+        if project is None or self.batch_is_running:
+            return
+        with_ocr = self._ocr_panels is not None and self.ocr.block is not None
+        if with_ocr and (problem := self.ocr.problem()):
+            QMessageBox.warning(self.ui, self.tr("OCR"), problem)
             return
         self.focusButton.setChecked(True)
-        self._start_batch(self._batch_pages(), FilterStage(self.curFilter))
+        self._start_batch(
+            self._batch_pages(), FilterStage(self.curFilter), with_ocr=with_ocr
+        )
+
+    @property
+    def batch_is_running(self) -> bool:
+        """Whether a batch, or the OCR that belongs to it, is running."""
+        return self.batch_runner.is_running or self._batch_before_ocr is not None
 
     def _start_batch(
-        self, pages: list[PageId], end_stage: FilterStage = FilterStage.OUTPUT
+        self,
+        pages: list[PageId],
+        end_stage: FilterStage = FilterStage.OUTPUT,
+        *,
+        with_ocr: bool = False,
     ) -> None:
         """Process ``pages`` up to ``end_stage`` in the background.
 
         Args:
             pages (list[PageId]): Pages to process, in order.
             end_stage (FilterStage): Last stage to run; only Output writes files.
+            with_ocr (bool): Read the text of the project's pages afterwards.
         """
         project = self.project
-        if project is None or self.batch_runner.is_running or not pages:
+        if project is None or self.batch_is_running or not pages:
             return
+        self.ocr.stop_and_wait()
+        self._ocr_follows_batch = with_ocr
         self._cancel_render()
         self._set_batch_ui(True)
         if self.batch_dialog is not None:
@@ -2182,14 +2317,18 @@ class MainWindowManager:
         )
 
     def stopBatchProcessing(self) -> None:
-        """Stop starting new pages; pages already running finish."""
+        """Stop starting new pages; pages already running finish, but not OCR."""
+        self._ocr_follows_batch = False
         self.batch_runner.cancel()
+        self.ocr.stop()
 
     def _abort_batch(self) -> None:
         """Stop the batch and wait for its thread, so settings are free to change."""
+        self._ocr_follows_batch = False
         if self.batch_runner.is_running:
             self.batch_runner.cancel()
             self.batch_runner.wait()
+        self.ocr.stop_and_wait()
 
     def _set_batch_ui(self, in_progress: bool) -> None:
         """Lock the stage controls and page view while the worker owns the settings.
@@ -2248,10 +2387,29 @@ class MainWindowManager:
             self.project.set_output_records(result.output_records)
             self._refresh_written_output()
             remember_text_geometry(self.project, result.render_info)
+        follows, self._ocr_follows_batch = self._ocr_follows_batch, False
+        if follows and self.project is not None:
+            self._adopt_stored_page_counts(result.reached_images())
+            files = self._output_files()
+            self._batch_before_ocr = result
+            self._start_ocr({p: file for p, file in files.items() if file.is_file()})
+        else:
+            self._end_batch(result)
+
+    def _end_batch(
+        self, result: BatchResult, ocr: OcrResult | None = None, ocr_problem: str = ""
+    ) -> None:
+        """Unlock the window and show how the batch, and any OCR after it, went.
+
+        Args:
+            result (BatchResult): The finished batch.
+            ocr (OcrResult | None): What the OCR after it found, if it ran.
+            ocr_problem (str): Why the OCR could not run, or empty.
+        """
         self._set_batch_ui(False)
         if self.batch_dialog is not None:
             self._beep_when_finished = self.batch_dialog.beep_when_finished
-            self.batch_dialog.finish(result)
+            self.batch_dialog.finish(result, ocr, ocr_problem)
         if self.project is None:
             return
         if result.detected or result.written or result.failed:
@@ -2259,13 +2417,16 @@ class MainWindowManager:
         self._adopt_stored_page_counts(result.reached_images())
         self._invalidate_thumbnails()
         self._remember_aggregate_size()
+        if self._ocr_panels is not None:
+            self._show_current_page()
         self._request_render(visit=True)
         self._run_deferred_auto_save()
-        if not result.cancelled:
+        if not result.cancelled and not (ocr is not None and ocr.cancelled):
             self._announce_batch_completed()
             self.goFirstPage()
 
     def _on_batch_failed(self, message: str) -> None:
+        self._ocr_follows_batch = False
         self._set_batch_ui(False)
         self._run_deferred_auto_save()
         _LOG.warning(f"Batch processing failed: {message}")
@@ -2305,7 +2466,7 @@ class MainWindowManager:
         The pages go to ``<stem>_pages`` beside the PDF, which is also the output
         folder's parent. Cancelling at any step leaves the open project alone.
         """
-        if self.pdf_job.is_running or self.batch_runner.is_running:
+        if self.pdf_job.is_running or self.batch_is_running:
             return
         if not self._close_project_interactive():
             return
@@ -2332,35 +2493,45 @@ class MainWindowManager:
     def exportPdf(self, _checked: bool = False) -> None:
         """Write the processed pages of the project to one PDF in the background."""
         project = self.project
-        if project is None or self.batch_runner.is_running or self.pdf_job.is_running:
+        if project is None or self.batch_is_running or self.pdf_job.is_running:
             return
-        pages = project.get_pages()
-        if not pages:
+        files = self._output_files()
+        if not files:
             return
-        names = output_file_names(
-            pages, project.layout_direction, project.output_file_label_map()
-        )
-        files = {page: project.output_directory / names[page] for page in pages}
-        unprocessed = [page for page in pages if not files[page].is_file()]
+        unprocessed = [page for page, file in files.items() if not file.is_file()]
         if unprocessed:
-            if self.run_batch_prompt(len(unprocessed), len(pages)):
+            if self.run_batch_prompt(len(unprocessed), len(files)):
                 self._start_batch(unprocessed)
             return
         can_carry_text = any(source.is_available for source in self.pdf_sources)
         dialog = self.pdf_export_dialog_factory(
             self._default_pdf_path(), can_carry_text, self.ui
         )
+        block = self.ocr.block
+        if block is not None:
+            dialog.offer_ocr(self.ocr.name(), self.ocr.problem())
         accepted = dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted
         options = dialog.options()
         dialog.deleteLater()
         if not accepted:
             return
         request = self._pdf_export_request(files, options)
+        runner = None
+        if block is not None and options.recognise_text:
+            self.ocr.stop_and_wait()
+            try:
+                runner = self.ocr.runner()
+            except PluginError as error:
+                QMessageBox.warning(self.ui, self.tr("OCR"), str(error))
+                return
+            request = replace(request, ocr=runner, replace_text=block.replace_text)
         self._run_pdf_job(
             self.tr("Export PDF"),
             lambda report, cancel: export_pdf_pages(request, report, cancel),
             self._on_pdf_exported,
         )
+        if runner is not None and self._pdf_progress is not None:
+            self._pdf_progress.cancel_requested.connect(runner.cancel)
 
     def _default_pdf_path(self) -> pathlib.Path:
         """Return where the exported PDF goes unless the user picks another place."""
@@ -2441,6 +2612,12 @@ class MainWindowManager:
         )
         if result.text_pages:
             message += self.tr(" ({count} with text)").format(count=result.text_pages)
+        if result.ocr_failures:
+            message += self.tr(". OCR failed on {count} pages, see the log").format(
+                count=result.ocr_failures
+            )
+        if self._ocr_panels is not None:
+            self._ocr_panels.show_words()
         get_cwidget(self.ui, QtWidgets.QStatusBar, "statusBar").showMessage(
             message, 10000
         )
@@ -2858,12 +3035,21 @@ class MainWindowManager:
 
     def openSettingsDialog(self) -> None:
         """Open settings dialog."""
+        self._open_settings()
+
+    def _open_plugin_settings(self) -> None:
+        self._open_settings(at_plugins=True)
+
+    def _open_settings(self, *, at_plugins: bool = False) -> None:
         settings = ApplicationSettings.get_instance()
         dialog = SettingsDialog(settings, self.ui)
+        if at_plugins:
+            dialog.show_plugins()
         dialog.settings_changed.connect(
             lambda: self._apply_thumbnail_settings(settings)
         )
         self._run_dialog(dialog)
+        self._refresh_ocr()
 
     def openDefaultParamsDialog(self) -> None:
         """Open default params dialog."""
@@ -3125,6 +3311,7 @@ class MainWindowManager:
         self.renderer.sources.clear()
         self._thumbnail_epoch += 1
         self.project = project
+        self.ocr.set_project(project)
         self._refresh_dpi_overrides()
         self.stages = stages
         self._bind_thumbnail_stages()
@@ -3339,6 +3526,7 @@ class MainWindowManager:
         release_thumbnail_memory()
         self._thumbnail_epoch += 1
         self.project = None
+        self.ocr.set_project(None)
         self._refresh_dpi_overrides()
         self.stages = StageSequence()
         self._bind_thumbnail_stages()

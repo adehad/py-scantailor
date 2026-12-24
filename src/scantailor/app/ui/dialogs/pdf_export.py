@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 
 from scantailor.core.pdf_export import BilevelCodec
 
@@ -23,12 +23,14 @@ class PdfExportOptions:
         bilevel_codec: Codec of black and white pages.
         jpeg_quality: JPEG quality of grey and colour pages.
         carry_text: Carry the source PDF's text layer onto the output.
+        recognise_text: Let the project's OCR plugin find the text that is missing.
     """
 
     out_path: Path
     bilevel_codec: BilevelCodec
     jpeg_quality: int
     carry_text: bool
+    recognise_text: bool = False
 
 
 class PdfExportDialog(QtWidgets.QDialog):
@@ -60,6 +62,12 @@ class PdfExportDialog(QtWidgets.QDialog):
         self._carry_text = QtWidgets.QCheckBox(self.tr("Carry text layer"), self)
         self._carry_text.setEnabled(can_carry_text)
         self._carry_text.setChecked(can_carry_text)
+        self._recognise_text = QtWidgets.QCheckBox(self)
+        self._recognise_text.setObjectName("recogniseText")
+        self._ocr_problem = QtWidgets.QLabel(self)
+        self._ocr_problem.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._ocr_problem.setProperty("textRole", "small")
+        self._ocr_problem.setWordWrap(True)
         self._path = QtWidgets.QLineEdit(str(default_path), self)
         browse = QtWidgets.QPushButton(self.tr("Browse..."), self)
         browse.clicked.connect(self._browse)
@@ -79,9 +87,32 @@ class PdfExportDialog(QtWidgets.QDialog):
         form.addRow(self.tr("Black and white pages"), self._codec)
         form.addRow(self.tr("JPEG quality"), self._quality)
         form.addRow(self._carry_text)
+        form.addRow(self._recognise_text)
+        form.addRow(self._ocr_problem)
         form.addRow(self.tr("Output file"), path_row)
         form.addRow(self._buttons)
+        self._form = form
+        form.setRowVisible(self._recognise_text, False)
+        form.setRowVisible(self._ocr_problem, False)
         self._update_ok()
+
+    def offer_ocr(self, plugin: str, problem: str = "") -> None:
+        """Offer the project's OCR.
+
+        Args:
+            plugin (str): The plugin's name.
+            problem (str): Why it cannot run, which disables the option, or empty.
+        """
+        self._recognise_text.setText(
+            self.tr("Recognise text with {plugin}").format(
+                plugin=plugin.replace("&", "&&")
+            )
+        )
+        self._recognise_text.setEnabled(not problem)
+        self._recognise_text.setChecked(not problem)
+        self._ocr_problem.setText(problem)
+        self._form.setRowVisible(self._recognise_text, True)
+        self._form.setRowVisible(self._ocr_problem, bool(problem))
 
     def options(self) -> PdfExportOptions:
         """Return what is currently chosen."""
@@ -93,6 +124,7 @@ class PdfExportDialog(QtWidgets.QDialog):
             bilevel_codec=self._codec.currentData(),
             jpeg_quality=self._quality.value(),
             carry_text=self._carry_text.isEnabled() and self._carry_text.isChecked(),
+            recognise_text=self._recognise_text.isChecked(),
         )
 
     def _browse(self) -> None:
