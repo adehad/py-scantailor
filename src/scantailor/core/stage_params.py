@@ -171,6 +171,30 @@ def apply_stage_params(
             set_params(entry.page, params_type.model_validate(entry.params))
 
 
+def restore_stages(
+    defaults: dict[str, Any], stage_params: dict[str, list[StageParamsEntry]]
+) -> StageSequence:
+    """Build stages from saved settings, such as those of a project.
+
+    Args:
+        defaults (dict[str, Any]): As for :func:`apply_stage_defaults`.
+        stage_params (dict[str, list[StageParamsEntry]]): As for
+            :func:`apply_stage_params`.
+
+    Returns:
+        StageSequence: New stages holding the settings.
+
+    Raises:
+        ValueError: If a stored value is not valid for its setting.
+    """
+    stages = StageSequence()
+    # A changed deskew method marks the angles already there as found by the
+    # other one, so the method comes before the angles.
+    apply_stage_defaults(stages, defaults)
+    apply_stage_params(stages, stage_params)
+    return stages
+
+
 def collect_stage_defaults(stages: StageSequence) -> dict[str, Any]:
     """Read the stage-wide values that pages without their own parameters use.
 

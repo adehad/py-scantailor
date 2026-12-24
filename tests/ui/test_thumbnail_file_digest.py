@@ -18,6 +18,8 @@ from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi, ImageId, PageId
 from scantailor.core.project import Project
 from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.filters.deskew.dependencies import Dependencies
+from scantailor.filters.deskew.params import Params
 from scantailor.filters.output.color_mode import ColorMode
 
 
@@ -149,3 +151,14 @@ def test_removing_a_page_deletes_its_kept_thumbnails_and_keeps_the_others(
         for stage in ("0", "3"):
             stem = ThumbnailKey(kept, stage).file_stem()
             assert f"{stem}.png" in remaining
+
+
+def test_how_a_deskew_angle_was_found_leaves_the_digest_alone(page):
+    stages = StageSequence()
+    stages.deskew_filter.set_params(page, Params())
+    before = thumbnail_file_digest([page], stages, FilterStage.OUTPUT)
+
+    found = Dependencies(dpi=300, measures_polarity=True, content_based=True)
+    stages.deskew_filter.set_params(page, Params(dependencies=found))
+
+    assert thumbnail_file_digest([page], stages, FilterStage.OUTPUT) == before

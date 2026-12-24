@@ -8,6 +8,8 @@ import pytest
 from scantailor.cli.errors import CliError, ExitCode
 from scantailor.cli.operations import project_status, set_option, show_options
 from scantailor.cli.project_file import load_project, save_project
+from scantailor.core.project import Project, StageParamsEntry
+from scantailor.filters.deskew.dependencies import Dependencies
 
 
 def test_status_before_any_run_lists_both_pages_with_no_output(
@@ -57,6 +59,26 @@ def test_set_option_reads_json_values(project_path: Path) -> None:
     report = set_option(project_path, "page_detection_tolerance", "0.25")
 
     assert report.defaults["page_detection_tolerance"] == pytest.approx(0.25)
+
+
+def test_an_angle_with_no_recorded_method_is_kept_until_the_method_changes(
+    project_path,
+):
+    outline = ((0.0, 0.0), (9.0, 0.0), (9.0, 9.0), (0.0, 9.0))
+    project = Project.load(project_path)
+    page = project.get_pages()[0]
+    params = {"deskew_angle_deg": 2.0, "dependencies": {"page_outline": outline}}
+    project.stage_params = {"deskew": [StageParamsEntry(page=page, params=params)]}
+    project.stage_defaults["deskew_content_based"] = False
+    project.save(project_path)
+    now = Dependencies(page_outline=outline, dpi=300, measures_polarity=True)
+
+    _, opened = load_project(project_path)
+    set_option(project_path, "deskew_content_based", "true")
+    _, changed = load_project(project_path)
+
+    assert not opened.deskew_filter.needs_detection(page, now)
+    assert changed.deskew_filter.needs_detection(page, now)
 
 
 def test_set_option_rejects_a_bad_value_and_leaves_the_file_untouched(

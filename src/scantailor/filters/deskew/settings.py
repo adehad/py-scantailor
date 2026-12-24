@@ -128,10 +128,22 @@ class Settings(BaseModel):
     def set_content_based(self, enabled: bool) -> None:
         """Choose how the skew is found.
 
+        Automatic rotations with no record of their method are taken to have
+        been detected with the one in force until now.
+
         Args:
             enabled: True to use the page content, False to use the top page edge.
         """
         with self._lock:
+            if enabled == self.content_based:
+                return
+            known = {"content_based": self.content_based}
+            for page_id, params in self.params.items():
+                if params.is_auto() and params.dependencies.content_based is None:
+                    dependencies = params.dependencies.model_copy(update=known)
+                    self.params[page_id] = params.model_copy(
+                        update={"dependencies": dependencies}
+                    )
             self.content_based = enabled
 
     def get_content_based(self) -> bool:
@@ -190,7 +202,7 @@ class Settings(BaseModel):
 
         Args:
             page_id: The page the detection ran for.
-            dependencies: The upstream geometry the detection ran under.
+            dependencies: What the detection ran on.
             rotation: The detected deskew angle, or None if not detected.
             oblique: The detected oblique angle, or None if not detected.
 

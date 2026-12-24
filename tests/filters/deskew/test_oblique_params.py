@@ -343,7 +343,9 @@ class TestDetection:
         params = filter_.get_params(page)
         assert params.oblique_mode is AUTO
         assert params.oblique_angle_deg == pytest.approx(3.0, abs=1.0)
-        assert params.dependencies == DEPENDENCIES
+        assert params.dependencies == DEPENDENCIES.model_copy(
+            update={"content_based": True}
+        )
 
     def test_auto_mode_finds_nothing_on_an_upright_page(self):
         filter_ = Filter()

@@ -194,6 +194,18 @@ class TestOutputParamsHash:
 
         assert _hash(stages, page) == before
 
+    def test_how_a_deskew_angle_was_found_leaves_the_hash_alone(self, stages, page):
+        deskew = stages.deskew_filter
+        params = deskew.get_params(page)
+        before = _hash(stages, page)
+
+        found = params.dependencies.model_copy(
+            update={"dpi": 300, "measures_polarity": True, "content_based": True}
+        )
+        deskew.set_params(page, params.model_copy(update={"dependencies": found}))
+
+        assert _hash(stages, page) == before
+
     def test_view_only_defaults_leave_the_hash_alone(self, stages, page):
         layout = stages.page_layout_filter.settings
         before = _hash(stages, page)

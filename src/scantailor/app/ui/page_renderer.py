@@ -41,6 +41,7 @@ from scantailor.core.project import PageOutputRecord
 from scantailor.core.settings import ApplicationSettings
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.dewarping.metrics import DewarpMetrics
+from scantailor.filters.deskew.dependencies import DETECTION_SETTINGS
 from scantailor.filters.output.params import DistortionModelSpec
 
 __all__ = [
@@ -756,7 +757,12 @@ class _ParamDigests:
         for stage, params in params_of.items():
             if stage > end_stage:
                 break
-            digest.update(params(page_id).model_dump_json().encode())
+            unseen = (
+                {"dependencies": set(DETECTION_SETTINGS)}
+                if stage == FilterStage.DESKEW
+                else None
+            )
+            digest.update(params(page_id).model_dump_json(exclude=unseen).encode())
             if stage in _DETECTING_STAGES:
                 detecting.append(digest.hexdigest())
         if end_stage >= FilterStage.PAGE_LAYOUT:

@@ -17,11 +17,13 @@ from scantailor.core.models import Dpi, PageId
 from scantailor.core.project import FileStamp, PageOutputRecord
 from scantailor.core.settings import TiffCompressions
 from scantailor.core.stage_params import (
+    STAGE_KEYS,
     collect_effective_stage_params,
     collect_stage_defaults,
 )
-from scantailor.core.stage_sequence import StageSequence
+from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.dewarping.metrics import DewarpMetrics
+from scantailor.filters.deskew.dependencies import DETECTION_SETTINGS
 from scantailor.filters.page_layout.params import ContentSize
 
 # Bump when a change to rendering makes earlier output files stale.
@@ -74,9 +76,13 @@ def output_params_hash(
         for key, value in collect_stage_defaults(stages).items()
         if key not in _VIEW_ONLY_DEFAULTS
     }
+    params = collect_effective_stage_params(stages, [page])
+    for entry in params[STAGE_KEYS[FilterStage.DESKEW]]:
+        for name in DETECTION_SETTINGS:
+            del entry["params"]["dependencies"][name]
     data: dict[str, Any] = {
         "format": RECORD_FORMAT,
-        "params": collect_effective_stage_params(stages, [page]),
+        "params": params,
         "defaults": defaults,
         "aggregate": aggregate_mm.model_dump(mode="json") if aligned else None,
         "dpi_override": None
