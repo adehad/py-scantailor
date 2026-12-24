@@ -28,6 +28,16 @@ STAGE_KEYS: dict[FilterStage, str] = {
     FilterStage.OUTPUT: "output",
 }
 
+# The values each stage-wide default with a fixed set of them accepts.
+STAGE_DEFAULT_CHOICES: dict[str, tuple[str | bool, ...]] = {
+    "page_split_layout_type": tuple(layout.value for layout in LayoutType),
+    "output_color_mode": tuple(mode.value for mode in ColorMode),
+    "output_despeckle_level": tuple(level.value for level in DespeckleLevel),
+    "deskew_auto_oblique": (True, False),
+    "deskew_content_based": (True, False),
+    "page_layout_middle_rect_shown": (True, False),
+}
+
 
 def _params_type(stage: FilterStage) -> type[BaseModel]:
     """Return the Params model class of a per-page stage.

@@ -9,6 +9,8 @@ from scantailor.cli.errors import CliError, ExitCode
 from scantailor.cli.operations import project_status, set_option, show_options
 from scantailor.cli.project_file import load_project, save_project
 from scantailor.core.project import Project, StageParamsEntry
+from scantailor.core.stage_params import STAGE_DEFAULT_CHOICES, collect_stage_defaults
+from scantailor.core.stage_sequence import StageSequence
 from scantailor.filters.deskew.dependencies import Dependencies
 
 
@@ -81,16 +83,45 @@ def test_an_angle_with_no_recorded_method_is_kept_until_the_method_changes(
     assert changed.deskew_filter.needs_detection(page, now)
 
 
-def test_set_option_rejects_a_bad_value_and_leaves_the_file_untouched(
-    project_path: Path,
-) -> None:
+@pytest.mark.parametrize("name", STAGE_DEFAULT_CHOICES)
+def test_a_refused_value_names_the_ones_that_work_and_leaves_the_file_untouched(
+    project_path, name
+):
     before = project_path.read_bytes()
 
     with pytest.raises(CliError) as refused:
-        set_option(project_path, "output_color_mode", "not-a-mode")
+        set_option(project_path, name, "not-a-value")
 
     assert refused.value.code == ExitCode.OPTION
     assert project_path.read_bytes() == before
+    listed = refused.value.message.partition("accepted values: ")[2].split(", ")
+    returned = []
+    saved = []
+    for value in listed:
+        returned.append(set_option(project_path, name, value).defaults[name])
+        saved.append(show_options(project_path).defaults[name])
+    # Compared as JSON, because 1 == True in Python.
+    expected = json.dumps(STAGE_DEFAULT_CHOICES[name])
+    assert json.dumps(returned) == expected
+    assert json.dumps(saved) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "typed"), [("deskew_auto_oblique", "1"), ("page_detection_box", "true")]
+)
+def test_a_value_of_the_wrong_type_is_refused(project_path, name, typed):
+    with pytest.raises(CliError) as refused:
+        set_option(project_path, name, typed)
+
+    assert refused.value.code == ExitCode.OPTION
+
+
+def test_every_default_with_a_fixed_set_has_its_values_listed():
+    defaults = collect_stage_defaults(StageSequence())
+
+    fixed = {key for key, value in defaults.items() if isinstance(value, str | bool)}
+
+    assert set(STAGE_DEFAULT_CHOICES) == fixed
 
 
 def test_set_option_rejects_an_unknown_name_and_lists_the_known_ones(
