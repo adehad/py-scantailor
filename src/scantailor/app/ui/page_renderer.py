@@ -884,11 +884,15 @@ class _RenderTask(QtCore.QRunnable):
 
     def _render_and_report(self) -> None:
         debug_images = DebugImages() if self._debug else None
+        failure = None
         try:
-            self._render_and_report_into(debug_images)
+            failure = self._render_and_report_into(debug_images)
         finally:
             if debug_images is not None and not self._handed_over(debug_images):
                 debug_images.close()
+        # The files are gone by the time anyone hears of the failure.
+        if failure is not None and not self.cancelled.is_set():
+            self._signals.failed.emit(self._generation, self._page_id, failure)
 
     def _handed_over(self, debug_images: DebugImages) -> bool:
         """Send the images of a finished render to the GUI thread.
@@ -904,7 +908,13 @@ class _RenderTask(QtCore.QRunnable):
         self._signals.debug_found.emit(self._generation, self._page_id, debug_images)
         return True
 
-    def _render_and_report_into(self, debug_images: DebugImages | None) -> None:
+    def _render_and_report_into(self, debug_images: DebugImages | None) -> str | None:
+        """Render and report the picture.
+
+        Returns:
+            str | None: What went wrong, for the caller to report; None when the
+                render finished or was cancelled.
+        """
         try:
             image, model = render_page_with_model(
                 self._page_id,
@@ -919,19 +929,18 @@ class _RenderTask(QtCore.QRunnable):
                 output_memo=self._output_memo,
             )
         except pipeline.PipelineCancelled:
-            return
+            return None
         except Exception as error:
             logger.opt(exception=not isinstance(error, ImageLoadError)).warning(
                 "Cannot render: {}", error
             )
-            if not self.cancelled.is_set():
-                self._signals.failed.emit(self._generation, self._page_id, str(error))
-            return
+            return str(error)
         if not self.cancelled.is_set():
             self.image = image
             if model is not None:
                 self._signals.model_found.emit(self._generation, self._page_id, model)
             self._signals.done.emit(self._generation, self._page_id, image)
+        return None
 
     @property
     def page_id(self) -> PageId:
