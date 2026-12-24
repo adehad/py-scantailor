@@ -138,6 +138,28 @@ def test_enlarging_a_page_does_not_raise_the_confidence():
     assert large.confidence == pytest.approx(small.confidence, rel=0.1)
 
 
+@pytest.mark.parametrize(
+    ("angle", "width", "factor"),
+    [
+        pytest.param(1.2, 280, 2, id="searched at full size"),
+        pytest.param(1.2, 350, 4, id="scanned at half size"),
+        pytest.param(0.5, 350, 4, id="refined at full size"),
+        pytest.param(4.0, 280, 3, id="twice the pixel height fits better"),
+        pytest.param(1.2, 295, 7, id="half the pixel height is uneven"),
+    ],
+)
+def test_a_turned_page_enlarged_in_level_blocks_of_pixels_is_not_level(
+    angle, width, factor
+):
+    page = _text_page(angle, width=width)
+    enlarged = page.repeat(factor, axis=0).repeat(factor, axis=1)
+
+    skew = find_page_skew(enlarged)
+
+    assert skew.angle == pytest.approx(-angle, abs=0.1)
+    assert skew.is_confident()
+
+
 def test_ink_that_runs_off_the_sheet_is_not_taken_for_a_line():
     assert not find_page_skew(np.ones((700, 500), dtype=bool)).is_confident()
 
