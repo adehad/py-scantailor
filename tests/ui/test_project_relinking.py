@@ -191,6 +191,28 @@ def test_project_with_all_images_present_does_not_open_the_relinking_dialog(
     assert not main_window.modified
 
 
+def test_opening_a_project_with_nothing_relinked_leaves_its_paths_alone(
+    main_window: MainWindowManager,
+    file_dialogs: FileDialogStub,
+    page_images: PageImages,
+    tmp_path: pathlib.Path,
+    monkeypatch,
+):
+    """Rewriting the paths copies every stored record of the project."""
+    project_file = tmp_path / "book.ScanTailor"
+    _save_project(page_images.paths, project_file)
+    rewrites = []
+    monkeypatch.setattr(Project, "remap_image_paths", lambda *_args: rewrites.append(1))
+
+    _open(main_window, file_dialogs, project_file)
+
+    assert main_window.project is not None
+    assert [info.id.file_path for info in main_window.project.images] == list(
+        page_images.paths
+    )
+    assert rewrites == []
+
+
 def test_project_and_images_moved_together_open_without_relinking(
     main_window: MainWindowManager,
     file_dialogs: FileDialogStub,
