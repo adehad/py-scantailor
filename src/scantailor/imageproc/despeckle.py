@@ -69,6 +69,8 @@ _BAND_BYTES_PER_PIXEL = 24
 _BAND_HALOS = 4
 # Pixels of a band whose borders are worked out at a time.
 _BORDER_STRIP_PIXELS = 1 << 16
+# Labels of a band whose source pixels are looked up at a time.
+_LOOKUP_CHUNK = 1 << 16
 
 # Lower node id, higher node id and squared distance, one entry per pair.
 type _Pairs = tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]
@@ -476,25 +478,30 @@ def _sources_by_label(
             of the label's source pixel and that pixel's node. Entry 0 is unused.
             ``flat`` is int32 unless ``nodes`` has more pixels than that counts.
     """
-    # One entry per source pixel, so on a page dense with ink these two arrays
-    # are as large as the page.
+    # These arrays have an entry or two per source pixel, so on a page dense with
+    # ink they are as large as the page.
     index_type = np.int32 if sources.size <= np.iinfo(np.int32).max else np.int64
     flat = np.flatnonzero(sources).astype(index_type)
     node = nodes[sources]
-    row_counts = np.count_nonzero(sources, axis=1)
-    row_ends = np.cumsum(row_counts)
-    row_starts = row_ends - row_counts
-    rows_in_label_order = [
-        slice(start, end)
-        for start, end in zip(row_starts, row_ends, strict=True)
-        for _ in range(scale)
-    ]
-    unused_flat = np.zeros(1, dtype=flat.dtype)
-    unused_node = np.full(1, -1, dtype=node.dtype)
-    return (
-        np.concatenate([unused_flat, *(flat[row] for row in rows_in_label_order)]),
-        np.concatenate([unused_node, *(node[row] for row in rows_in_label_order)]),
-    )
+    counts = np.count_nonzero(sources, axis=1)
+    counts = counts[counts > 0]
+    first_copy = scale * (np.cumsum(counts) - counts)
+    # Entry n counts up through ``flat`` with the label n, and goes back to the
+    # row's first source where each further copy of the row begins.
+    by_label = np.ones(scale * flat.size + 1, dtype=index_type)
+    by_label[:2] = 0
+    for copy in range(1, scale):
+        by_label[1 + first_copy + copy * counts] -= counts.astype(index_type)
+    np.cumsum(by_label, dtype=index_type, out=by_label)
+    label_node = np.empty(by_label.size, dtype=node.dtype)
+    # In chunks and in place, because a page dense with ink has no room for
+    # another array, nor for the int64 copy NumPy makes of the index.
+    for start in range(0, by_label.size, _LOOKUP_CHUNK):
+        chunk = by_label[start : start + _LOOKUP_CHUNK]
+        label_node[start : start + _LOOKUP_CHUNK] = node[chunk]
+        chunk[:] = flat[chunk]
+    label_node[0] = -1
+    return by_label, label_node
 
 
 def _border_pairs(
