@@ -61,7 +61,9 @@ Options
        rectangle. The two exclude each other.
    * - **Equalize illumination**
      - Evens out uneven lighting across the page before binarizing, such as a shadow
-       from the spine.
+       from the spine. When only the content is binarized (see `Binarization`_), the
+       lighting is estimated from that area and from the whole page, and the darker
+       of the two counts at each place.
    * - **Savitzky-Golay smoothing**, **Morphological smoothing**
      - Smooth the edges of the black strokes.
 
@@ -82,7 +84,8 @@ found. The threshold adjustment or coefficient sets how far it moves.
      - How the threshold is found
      - When to use it
    * - Otsu
-     - One threshold for the whole page, from its histogram.
+     - One threshold for the whole page, from the histogram of the binarized area. What
+       lies around the area counts as blank paper.
      - Even lighting and clean paper.
    * - Sauvola, Wolf, Bradley
      - A threshold for each area from its neighbourhood, with a window size.
@@ -96,6 +99,12 @@ found. The threshold adjustment or coefficient sets how far it moves.
      - EdgeDiv uses an edge term and a blur term. EdgePlus and BlurDiv use only one
        of them, each with its own coefficient.
      - Faint strokes, such as pencil or light print, that the other methods drop.
+
+Black and white output with **Fill margins** on binarizes only the content box and
+a strip around it, at least 40 pixels wide and wide enough for the window of a local
+method. What lies farther out, such as a dark scanner border, does not change the
+threshold. The whole page is binarized instead when **Fill margins** is off, when the
+page is dewarped, when the ink is coloured, and in Mixed mode.
 
 Local methods take the window size and the threshold adjustment. A positive
 adjustment turns more pixels black. Compare the methods on a sample page in the

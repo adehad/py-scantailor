@@ -20,6 +20,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from scantailor.core.models import Dpi, OrthogonalRotation
+from scantailor.core.sheet_area import SheetArea
 from scantailor.imageproc.filters import shift_levels
 
 
@@ -723,6 +724,7 @@ def render_transformed(
     *,
     invert: bool = False,
     source_scale: tuple[float, float] = (1.0, 1.0),
+    area: SheetArea | None = None,
 ) -> NDArray[np.uint8]:
     """Resample an image through a transformation in a single pass.
 
@@ -749,12 +751,17 @@ def render_transformed(
         source_scale (tuple[float, float]): Width and height of ``image`` over
             those of the source the transformation was made for, when
             ``image`` is a shrunk copy of it.
+        area (scantailor.core.sheet_area.SheetArea | None): The only part of the
+            result to render; None for all of it. A pixel can differ by a level
+            or so from the one in the whole result, because OpenCV rounds
+            positions from the image's corner.
 
     Returns:
         numpy.ndarray of numpy.uint8:
             New array with the same channel layout as the input
-        and ``size``, or the size of transformation.resulting_rect rounded to
-        whole pixels and at least 1x1. The input is not modified.
+        and the shape of ``area``, or ``size``, or the size of
+        transformation.resulting_rect rounded to whole pixels and at least 1x1.
+        The input is not modified.
 
     Raises:
         TypeError: If the image is not uint8.
@@ -766,11 +773,15 @@ def render_transformed(
     full_height = max(1, round(rect.height))
     out_width, out_height = (full_width, full_height) if size is None else size
     scale = (full_width / out_width, full_height / out_height)
+    origin = (0, 0)
+    if area is not None:
+        origin = area.origin
+        out_height, out_width = area.shape
 
     # OpenCV addresses pixel centres at integer coordinates while the
     # transformation addresses pixel corners, hence the half pixel shifts.
     dst_to_src = _then(
-        _translation_matrix(0.5, 0.5),
+        _translation_matrix(origin[0] + 0.5, origin[1] + 0.5),
         _scale_matrix(*scale),
         _translation_matrix(rect.x, rect.y),
         transformation.transform_back,
@@ -792,6 +803,7 @@ def render_transformed(
         result = result.reshape(out_height, out_width, 1)
 
     crop_area = (transformation.resulting_pre_crop_area - [rect.x, rect.y]) / scale
+    crop_area -= origin
     _whiten_outside(result, crop_area)
     return result
 

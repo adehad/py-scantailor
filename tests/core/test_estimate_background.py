@@ -4,6 +4,7 @@ import math
 import time
 import tracemalloc
 from collections.abc import Callable
+from functools import partial
 
 import cv2
 import numpy as np
@@ -14,7 +15,9 @@ from scantailor.core.estimate_background import (
     estimate_background,
     normalize_illumination_gray,
     raise_above_background,
+    working_size,
 )
+from scantailor.core.sheet_area import SheetArea, SheetCut
 
 PAPER = 235
 INK = 40
@@ -328,7 +331,12 @@ class TestMatchesTheDirectEvaluation:
         assert surface.levels_at(page.shape).min() < -10
 
         applied = np.vstack(
-            [band for _, band in module._background_bands(surface, page.shape)]
+            [
+                band
+                for _, band in module._background_bands(
+                    partial(surface.levels_at, page.shape), page.shape
+                )
+            ]
         )
 
         assert cv2.absdiff(applied, surface.render(page.shape)).max() <= 2
@@ -356,6 +364,30 @@ class TestMatchesTheDirectEvaluation:
         normalize_illumination_gray(page)
 
         assert np.array_equal(page, before)
+
+
+def test_a_page_cut_from_a_sheet_is_as_light_as_its_own_and_the_sheets_estimate_allow():
+    sheet, _, _ = _lit_page(1200, 900)
+    # A shadow that only the sheet shows whole, and a stain in the page.
+    sheet[:, 715:835] = (sheet[:, 715:835] * 0.7).astype(np.uint8)
+    cv2.circle(sheet, (300, 900), 90, 150, -1)
+    area = SheetArea(sheet.shape, slice(300, 1100), slice(100, 730))
+    page = sheet[area.rows, area.columns]
+    small = cv2.resize(sheet, working_size(sheet.shape), interpolation=cv2.INTER_AREA)
+
+    # Slanted, and it leaves out a dark strip, so its place on the sheet matters.
+    outline = [(150, 60), (850, 60), (850, 1150), (260, 1150)]
+
+    page_outline = [(x - 100, y - 300) for x, y in outline]
+
+    flat = normalize_illumination_gray(page, page_outline, cut=SheetCut(area, small))
+
+    own = normalize_illumination_gray(page, page_outline).astype(np.int16)
+    sheets = normalize_illumination_gray(sheet, outline)[area.rows, area.columns]
+    lighter = np.maximum(own, sheets)
+    assert np.abs(flat - lighter).max() <= 6
+    assert np.count_nonzero(flat - own > 20) > 300
+    assert np.count_nonzero(flat - sheets.astype(np.int16) > 20) > 300
 
 
 def _traced_peak(work: Callable[[], object]) -> int:

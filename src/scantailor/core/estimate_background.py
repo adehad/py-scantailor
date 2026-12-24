@@ -5,13 +5,15 @@ version of the page after text and shadows have been suppressed morphologically.
 """
 
 import math
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from functools import partial
 
 import cv2
 import numpy as np
 from numpy.typing import NDArray
 
 from scantailor.core.debug_images import DebugImages
+from scantailor.core.sheet_area import SheetCut
 from scantailor.imageproc.polynomial_line import fit_polynomial_lines
 from scantailor.imageproc.polynomial_surface import PolynomialSurface
 from scantailor.imageproc.reconstruction import reconstruction
@@ -144,6 +146,19 @@ def _drop_sparse_lines(mask: NDArray[np.bool_]) -> NDArray[np.bool_]:
     return result
 
 
+def working_size(shape: tuple[int, int]) -> tuple[int, int]:
+    """Return the (width, height) at which the background of a page is estimated.
+
+    Args:
+        shape (tuple[int, int]): (height, width) of the page.
+    """
+    height, width = shape
+    # Small pages are enlarged too: the vertical opening height is tuned for a
+    # longer side of exactly _WORKING_SIZE.
+    factor = _WORKING_SIZE / max(height, width)
+    return max(1, round(width * factor)), max(1, round(height * factor))
+
+
 def _resized(gray: NDArray[np.uint8], size: tuple[int, int]) -> NDArray[np.uint8]:
     """Resize a page, in two steps if it is large and shrinks a lot.
 
@@ -212,10 +227,7 @@ def estimate_background(
         raise ValueError("gray must be a non-empty 2-D array")
 
     height, width = gray.shape
-    # Small pages are enlarged too: the vertical opening height is tuned for a
-    # longer side of exactly _WORKING_SIZE.
-    factor = _WORKING_SIZE / max(height, width)
-    small_size = (max(1, round(width * factor)), max(1, round(height * factor)))
+    small_size = working_size((height, width))
     small = _resized(gray, small_size)
     if dbg is not None:
         dbg.add(small, "downscaled")
@@ -294,13 +306,47 @@ def raise_above_background(
     return out
 
 
+type _Levels = Callable[[NDArray[np.float64], NDArray[np.float64]], NDArray[np.float64]]
+"""Gives the background where some rows and columns of a page cross."""
+
+
+def _background_levels(
+    gray: NDArray[np.uint8],
+    area_to_consider: Sequence[tuple[float, float]] | None,
+    dbg: DebugImages | None,
+    cut: SheetCut | None,
+) -> _Levels:
+    """Estimate the background as ``normalize_illumination_gray`` describes."""
+    surface = estimate_background(gray, area_to_consider, dbg)
+    if cut is None:
+        return partial(surface.levels_at, gray.shape)
+
+    sheet, (left, top) = cut.area.sheet, cut.area.origin
+    if area_to_consider is not None:
+        small_height, small_width = cut.small_sheet.shape
+        shrink = (small_width / sheet[1], small_height / sheet[0])
+        on_sheet = np.asarray(area_to_consider, dtype=np.float64) + cut.area.origin
+        area_to_consider = [(x, y) for x, y in on_sheet * shrink]
+    sheet_surface = estimate_background(cut.small_sheet, area_to_consider)
+
+    def darker(
+        rows: NDArray[np.float64], columns: NDArray[np.float64]
+    ) -> NDArray[np.float64]:
+        return np.minimum(
+            surface.levels_at(gray.shape, rows, columns),
+            sheet_surface.levels_at(sheet, rows + top, columns + left),
+        )
+
+    return darker
+
+
 def _background_bands(
-    surface: PolynomialSurface, shape: tuple[int, int]
+    levels_at: _Levels, shape: tuple[int, int]
 ) -> Iterator[tuple[slice, NDArray[np.uint8]]]:
-    """Render a surface a band at a time, interpolating between block centres.
+    """Render a background a band at a time, interpolating between block centres.
 
     Args:
-        surface (PolynomialSurface): The background.
+        levels_at (_Levels): The background.
         shape (tuple[int, int]): (height, width) of the page.
 
     Yields:
@@ -313,7 +359,7 @@ def _background_bands(
         (np.arange(-1.0, math.ceil(size / block) + 1) + 0.5) * block - 0.5
         for size in shape
     )
-    centres = surface.levels_at(shape, rows, columns).astype(np.float32)
+    centres = levels_at(rows, columns).astype(np.float32)
     for first in range(0, len(rows) - 2, _BAND_BLOCKS):
         around = centres[first : first + _BAND_BLOCKS + 2]
         size = (around.shape[1] * block, around.shape[0] * block)
@@ -330,8 +376,15 @@ def normalize_illumination_gray(
     gray: NDArray[np.uint8],
     area_to_consider: Sequence[tuple[float, float]] | None = None,
     dbg: DebugImages | None = None,
+    cut: SheetCut | None = None,
 ) -> NDArray[np.uint8]:
     """Flatten uneven lighting in a grayscale page.
+
+    When the page was cut from a sheet, the background is estimated from the
+    page and from the whole sheet, and the darker one counts at each place. The
+    page's own follows stains and gradients more closely. The sheet's knows what
+    lies around the page, which keeps a shadow along the page's edge from
+    printing as a wider black bar.
 
     Args:
         gray (NDArray[np.uint8]): 2-D grayscale page. Not modified.
@@ -339,6 +392,8 @@ def normalize_illumination_gray(
             where the background is sampled; see ``estimate_background``.
         dbg (DebugImages | None): Receives the page, the estimation's images,
             the background it is divided by and the normalised page.
+        cut (SheetCut | None): The sheet ``gray`` was cut from; None when
+            ``gray`` is a whole sheet.
 
     Returns:
         NDArray[np.uint8]: New array of the same shape in which the estimated
@@ -346,15 +401,15 @@ def normalize_illumination_gray(
     """
     if dbg is not None:
         dbg.add(gray, "toBeNormalized")
-    surface = estimate_background(gray, area_to_consider, dbg)
+    levels_at = _background_levels(gray, area_to_consider, dbg, cut)
     if dbg is not None:
         dbg.add(
-            np.vstack([band for _, band in _background_bands(surface, gray.shape)]),
+            np.vstack([band for _, band in _background_bands(levels_at, gray.shape)]),
             "background",
         )
     gray = np.ascontiguousarray(gray)
     out = np.empty(gray.shape, dtype=np.uint8)
-    for rows, background in _background_bands(surface, gray.shape):
+    for rows, background in _background_bands(levels_at, gray.shape):
         _divide_by_background(gray[rows], background, out[rows])
     if dbg is not None:
         dbg.add(out, "normalized_illumination")

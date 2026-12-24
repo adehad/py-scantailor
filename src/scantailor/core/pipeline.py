@@ -21,12 +21,14 @@ import time
 from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass, field, replace
 
+import cv2
 import numpy as np
 from loguru import logger
 from numpy.typing import NDArray
 
 from scantailor.core.black_on_white_estimator import is_black_on_white
 from scantailor.core.debug_images import DebugImages
+from scantailor.core.estimate_background import working_size
 from scantailor.core.models import Dpi, OrthogonalDegrees, PageId, SubPage, page_name
 from scantailor.core.page_geometry import (
     page_crop_area,
@@ -35,6 +37,7 @@ from scantailor.core.page_geometry import (
     transformation_dpi,
 )
 from scantailor.core.settings import BlackOnWhiteDetection
+from scantailor.core.sheet_area import SheetArea, SheetCut
 from scantailor.core.stage_summary import summarize_stage
 from scantailor.core.transformation import (
     ImageTransformation,
@@ -91,6 +94,9 @@ from .stage_sequence import FilterStage, StageSequence
 # it, Page Split reduces to it and below, Select Content to 150 dpi. A source
 # shrunk to it still holds every detail detection looks at.
 DETECTION_DPI = 300.0
+# Source pixels along a pixel of the small sheet from which the source is halved
+# before it is resampled. Two or more of the halved ones still go into a pixel.
+_HALVED_FROM = 4.0
 
 
 class PipelineCancelled(Exception):
@@ -284,6 +290,7 @@ class _PageState:
         self._source_dpi = transformation_dpi(dpi, rotation_degrees)
         self._view: NDArray[np.uint8] | None = None
         self._gray_view: NDArray[np.uint8] | None = None
+        self._gray_cut: SheetCut | None = None
         self._detection_views: dict[
             tuple[bool, tuple[int, int]], NDArray[np.uint8]
         ] = {}
@@ -409,7 +416,7 @@ class _PageState:
 
     def geometry(self) -> bytes:
         """Return everything the state holds except pixels, by value."""
-        views = {"_view", "_gray_view", "_detection_views"}
+        views = {"_view", "_gray_view", "_gray_cut", "_detection_views"}
         pixels = {"_source", "_deferred", "_source_gray"} | views
         measured = {"_outside_masks", "_black_on_white", "_polarity_recorded"}
         skipped = pixels | measured | {"_owns_source"}
@@ -433,21 +440,58 @@ class _PageState:
             self._view = render_transformed(self.source, self.xform)
         return self._view
 
-    def gray_view(self) -> NDArray[np.uint8]:
+    def gray_view(self, area: SheetArea | None = None) -> NDArray[np.uint8]:
         """Return ``source_gray`` resampled as ``view`` resamples the source.
 
-        This is ``view()`` itself when the source is gray.
+        This is ``view()`` itself when all of it is wanted and the source is
+        gray.
+
+        Args:
+            area (SheetArea | None): The part of the view to resample; None for
+                all of it.
 
         Raises:
-            ValueError: If ``source`` is a shrunk copy, which lacks the detail.
+            ValueError: If ``source`` is a shrunk copy, which lacks the detail,
+                or the state holds a gray view of another part.
         """
         if self._gray_view is None:
-            if self.source_gray is self.source:
+            self._require_full_size()
+            if area is not None:
+                self._gray_cut = SheetCut(area, self._small_sheet(area.sheet))
+                self._gray_view = render_transformed(
+                    self.source_gray, self.xform, area=area
+                )
+            elif self.source_gray is self.source:
                 self._gray_view = self.view()
             else:
-                self._require_full_size()
                 self._gray_view = render_transformed(self.source_gray, self.xform)
+        elif area != self._gray_area:
+            msg = f"the gray view held is of {self._gray_area}, not {area}"
+            raise ValueError(msg)
         return self._gray_view
+
+    @property
+    def gray_cut(self) -> SheetCut | None:
+        """The sheet ``gray_view`` was cut from; None when it is whole."""
+        return self._gray_cut
+
+    @property
+    def _gray_area(self) -> SheetArea | None:
+        return None if self._gray_cut is None else self._gray_cut.area
+
+    def _small_sheet(self, sheet: tuple[int, int]) -> NDArray[np.uint8]:
+        """Resample the source's gray to the size illumination is estimated at."""
+        size = working_size(sheet)
+        gray, scale = self.source_gray, 1.0
+        sheet_pixel = np.linalg.norm(self.xform.transform_back[:2, :2], axis=0).min()
+        if sheet_pixel * min(sheet[0] / size[1], sheet[1] / size[0]) >= _HALVED_FROM:
+            # OpenCV halves an image for a fraction of what filtering it costs.
+            scale = 0.5
+            halved = cv2.resize(
+                gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA
+            )
+            gray = np.asarray(halved, dtype=np.uint8)
+        return render_transformed(gray, self.xform, size, source_scale=(scale, scale))
 
     def _require_full_size(self) -> None:
         if self.source_scale != (1.0, 1.0):
@@ -460,8 +504,8 @@ class _PageState:
         Args:
             color (bool): Return ``view()``, otherwise ``gray_view()``.
         """
-        view = self.view() if color else self.gray_view()
-        self._view = self._gray_view = None
+        view = self.view() if color else self.gray_view(self._gray_area)
+        self._view = self._gray_view = self._gray_cut = None
         return view
 
     def adopt_polarity(self, black_on_white: bool | None) -> None:
@@ -471,15 +515,17 @@ class _PageState:
     def adopt_views(self, steps: OutputSteps) -> None:
         """Take over the views ``steps`` holds, which show the same geometry."""
         self._view, self._gray_view = steps.view, steps.gray_view
+        self._gray_cut = steps.cut
 
     def leave_views(self, steps: OutputSteps) -> None:
         """Leave the views made so far and the measured polarity in ``steps``."""
         steps.view, steps.gray_view = self._view, self._gray_view
+        steps.cut = self._gray_cut
         steps.black_on_white = self._black_on_white
 
     def _forget_views(self) -> None:
         """Drop every view rendered through the transformation, which changed."""
-        self._view = self._gray_view = None
+        self._view = self._gray_view = self._gray_cut = None
         self._detection_views.clear()
         self._outside_masks.clear()
 
@@ -1377,10 +1423,11 @@ def _process_output(
     """Process the Output stage.
 
     The view is resampled at the output resolution through the accumulated
-    transformation, in gray when the output takes no colour from the page. The
-    page for the view's tabs has the scan's colours. Content, page outline and zones
-    are mapped into that view's pixels. Auto picture zones the render settles are
-    stored in the page's parameters.
+    transformation, in gray when the output takes no colour from the page, and
+    then only in the area ``black_and_white_area`` gives. The page for the view's
+    tabs is whole and has the scan's colours. Content, page outline and zones are
+    mapped into the whole view's pixels. Auto picture zones the render settles
+    are stored in the page's parameters.
 
     Returns:
         Tuple of (stage metadata, generated output or None in detect-only mode,
@@ -1389,7 +1436,10 @@ def _process_output(
         automatic dewarping found or None, the auto picture zones the render
         settled or None when they stayed).
     """
-    from scantailor.filters.output.generator import generate_output
+    from scantailor.filters.output.generator import (
+        black_and_white_area,
+        generate_output,
+    )
 
     memo = options.output_memo
     # A run that records debug images has to go through every step, and a
@@ -1424,19 +1474,24 @@ def _process_output(
         return metadata, None, None, None, None, None
 
     state.scale_to_dpi(params.output_dpi)
-    steps = None
-    if memo is not None:
-        steps = OutputSteps(inputs, params) if kept is None else kept.start(params)
-        state.adopt_views(steps)
-    takes_color = RenderParams.from_params(params).takes_color
-    view = state.view() if takes_color else state.gray_view()
-    extras_page = state.view() if options.keep_output_extras else None
-    if steps is not None:
-        state.leave_views(steps)
     polygon = state.content_polygon_source
     content_polygon = (
         None if polygon is None else _polygon_points(state.to_view(polygon))
     )
+    width, height = state.view_size()
+    area = black_and_white_area(params, content_polygon, (height, width))
+    steps = None
+    if memo is not None:
+        steps = (
+            OutputSteps(inputs, params) if kept is None else kept.start(params, area)
+        )
+        state.adopt_views(steps)
+    takes_color = RenderParams.from_params(params).takes_color
+    view = state.view() if takes_color else state.gray_view(area)
+    cut = state.gray_cut
+    extras_page = state.view() if options.keep_output_extras else None
+    if steps is not None:
+        state.leave_views(steps)
     rect = state.xform.resulting_rect
     page_outline = _polygon_points(
         state.xform.resulting_pre_crop_area - [rect.x, rect.y]
@@ -1486,6 +1541,7 @@ def _process_output(
         keep_despeckle_source=options.keep_output_extras,
         dbg=options.debug_images_for(FilterStage.OUTPUT),
         steps=steps,
+        cut=cut,
     )
     if memo is not None and steps is not None:
         steps.freeze()

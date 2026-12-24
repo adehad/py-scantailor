@@ -6,6 +6,7 @@ import pytest
 from numpy.typing import NDArray
 
 from scantailor.core.models import Dpi
+from scantailor.core.sheet_area import SheetArea
 from scantailor.core.transformation import (
     ImageTransformation,
     _box_taps,
@@ -349,3 +350,25 @@ class TestAreaAveragingProperties:
             return float(np.sqrt(np.mean(difference**2)))
 
         assert error(result) < error(bilinear)
+
+
+@pytest.mark.parametrize("output_dpi", [150, 600])
+def test_a_part_of_a_page_is_resampled_as_it_is_in_the_whole_page(output_dpi):
+    rng = np.random.default_rng(4)
+    page = cv2.GaussianBlur(rng.integers(0, 256, (260, 200), dtype=np.uint8), (0, 0), 2)
+    xform = _transformation(200, 260, 300, output_dpi)
+    xform.set_pre_crop_area(
+        np.array([(20, 10), (170, 30), (190, 240), (5, 250)], float)
+    )
+    xform.set_post_rotation(3.0)
+    xform.post_scale_to_dpi(Dpi.uniform(output_dpi))
+    whole = render_transformed(page, xform)
+    height, width = whole.shape
+    area = SheetArea(whole.shape, slice(7, height - 21), slice(3, width // 2))
+
+    part = render_transformed(page, xform, area=area)
+
+    assert part.shape == area.shape
+    different = cv2.absdiff(part, whole[area.rows, area.columns]) > 2
+    # OpenCV clips a slanted outline at the image's sides, which can move a pixel of it.
+    assert np.count_nonzero(different) < sum(area.shape) // 2
