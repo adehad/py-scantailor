@@ -9,7 +9,6 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from scantailor.filters.output.generator import _EDGE_SMOOTHING_PATTERNS
 from scantailor.imageproc import filters, row_bands
 from scantailor.imageproc.binarize import (
     binarize_edge_div,
@@ -19,7 +18,6 @@ from scantailor.imageproc.binarize import (
     binarize_window,
     binarize_wolf,
 )
-from scantailor.imageproc.binary_morphology import hit_miss_replace
 from scantailor.imageproc.despeckle import despeckle
 from scantailor.imageproc.filters import (
     savgol_filter_2d,
@@ -76,12 +74,6 @@ KERNELS: dict[str, tuple[Kernel, Callable[[int, int], NDArray[np.uint8]]]] = {
     "fox 25": (lambda page: binarize_fox(page, 25, 0.3), _gray_page),
     "grad 25": (lambda page: binarize_grad(page, 25, 0.3), _gray_page),
     "edge div 25": (lambda page: binarize_edge_div(page, 25), _gray_page),
-    "hit miss 3x3": (
-        lambda page: hit_miss_replace(page == 0, _EDGE_SMOOTHING_PATTERNS[0]).view(
-            np.uint8
-        ),
-        _speckled_page,
-    ),
 }
 
 

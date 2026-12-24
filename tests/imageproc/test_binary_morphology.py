@@ -6,11 +6,12 @@ import pytest
 
 from scantailor.filters.output.generator import _EDGE_SMOOTHING_PATTERNS
 from scantailor.imageproc.binary_morphology import (
+    all_directions,
     hit_miss_replace,
-    hit_miss_replace_all_directions,
     open_brick,
     seed_fill,
 )
+from scantailor.imageproc.packed_mask import PackedMask
 
 
 def _blobs(height: int, width: int, seed: int) -> np.ndarray:
@@ -197,6 +198,19 @@ def _replaced_by_definition(black: np.ndarray, pattern: tuple[str, ...]) -> np.n
     return ((padded | plus) & ~minus)[rows : rows + h, cols : cols + w]
 
 
+def _replaced(black: np.ndarray, *patterns: tuple[str, ...]) -> np.ndarray:
+    """Run ``hit_miss_replace`` on an image that is not packed.
+
+    Args:
+        black (np.ndarray): (H, W) bool image, True for black.
+        *patterns (tuple[str, ...]): Patterns in the order to apply them.
+
+    Returns:
+        np.ndarray: The recoloured (H, W) bool image.
+    """
+    return hit_miss_replace(PackedMask.of(black), patterns).unpacked()
+
+
 def _turned(pattern: tuple[str, ...], quarter_turns: int) -> tuple[str, ...]:
     """``pattern`` turned counter-clockwise by ``quarter_turns`` quarter turns.
 
@@ -218,33 +232,43 @@ _SMOOTHING_PATTERNS = pytest.mark.parametrize(
 )
 
 
+def test_all_directions_turns_clockwise_then_upside_down_then_counter_clockwise():
+    assert all_directions(("X-", " ?")) == [
+        ("X-", " ?"),
+        (" X", "?-"),
+        ("? ", "-X"),
+        ("-?", "X "),
+    ]
+
+
 class TestHitMissReplace:
-    @_SMOOTHING_PATTERNS
-    @pytest.mark.parametrize("seed", [0, 1])
+    @pytest.mark.parametrize(
+        "pattern",
+        [_EDGE_SMOOTHING_PATTERNS[0], _EDGE_SMOOTHING_PATTERNS[5]],
+        ids=["pattern0", "pattern5"],
+    )
+    @pytest.mark.parametrize("width", [40, 64, 70])
     def test_recolours_the_marked_cells_of_every_match_found_before_any_change(
-        self, pattern, seed
+        self, pattern, width
     ):
-        image = _speckled(30, 40, seed)
+        """The other smoothing patterns are too large to match in noise."""
+        image = _speckled(30, width, seed=width)
+        expected = _replaced_by_definition(image, pattern)
+        assert (expected != image).any()
 
-        got = hit_miss_replace(image, pattern)
+        np.testing.assert_array_equal(_replaced(image, pattern), expected)
 
-        np.testing.assert_array_equal(got, _replaced_by_definition(image, pattern))
+    def test_each_pattern_works_on_the_result_of_the_one_before(self):
+        image = np.array([[True, True, False]])
 
-    @_SMOOTHING_PATTERNS
-    def test_all_directions_turns_clockwise_then_upside_down_then_counter_clockwise(
-        self, pattern
-    ):
-        """Each turn works on the result of the one before."""
-        image = _speckled(30, 40, seed=3)
-        expected = image
-        for quarter_turns in (0, -1, 2, 1):
-            expected = _replaced_by_definition(
-                expected, _turned(pattern, quarter_turns)
-            )
+        assert not _replaced(image, ("X-",), ("-  ",)).any()
 
-        got = hit_miss_replace_all_directions(image, pattern)
+    def test_the_end_of_a_row_does_not_touch_the_start_of_the_next(self):
+        """The row fills its word of 64 pixels, so the next word is the next row."""
+        image = np.zeros((2, 64), dtype=bool)
+        image[0, 63] = image[1, 0] = True
 
-        np.testing.assert_array_equal(got, expected)
+        assert not _replaced(image, (" - ",)).any()
 
     @_SMOOTHING_PATTERNS
     @pytest.mark.parametrize("quarter_turns", [0, 1, 2, 3])
@@ -252,49 +276,66 @@ class TestHitMissReplace:
         self, pattern, quarter_turns
     ):
         cells = np.array([list(row) for row in _turned(pattern, quarter_turns)])
-        image = np.pad(np.isin(cells, ["X", "-"]), 2)
+        paper_around = ((11, 2), (75, 3))
+        image = np.pad(np.isin(cells, ["X", "-"]), paper_around)
 
-        got = hit_miss_replace_all_directions(image, pattern)
+        got = _replaced(image, *all_directions(pattern))
 
-        np.testing.assert_array_equal(got, np.pad(np.isin(cells, ["X", "+"]), 2))
+        np.testing.assert_array_equal(
+            got, np.pad(np.isin(cells, ["X", "+"]), paper_around)
+        )
+
+    @pytest.mark.parametrize("cell", ["-", "+"])
+    def test_a_match_across_a_word_border_recolours_the_cells_on_both_sides(self, cell):
+        """Three marked cells in a row, at each place around the 64th pixel."""
+        pattern = ("XXXXX", f"X{cell * 3}X")
+        cells = np.array([list(row) for row in pattern])
+        for left in range(58, 66):
+            image = np.pad(np.isin(cells, ["X", "-"]), ((2, 2), (left, 9)))
+            # Ink in the first column makes the words start there.
+            image[0, 0] = True
+            expected = image.copy()
+            expected[3, left + 1 : left + 4] = cell == "+"
+
+            np.testing.assert_array_equal(_replaced(image, pattern), expected)
 
     def test_a_bump_two_pixels_wide_does_not_match_a_one_pixel_pattern(self):
         image = np.zeros((5, 9), dtype=bool)
         image[1, 1:8] = True
         image[2, 4:6] = True
 
-        np.testing.assert_array_equal(
-            hit_miss_replace(image, ("XXX", " - ", "   ")), image
-        )
+        np.testing.assert_array_equal(_replaced(image, ("XXX", " - ", "   ")), image)
 
     def test_a_notch_in_the_top_row_is_filled_as_the_outside_counts_as_white(self):
         image = np.zeros((4, 5), dtype=bool)
         image[0:2, 1:4] = True
         image[0, 2] = False
 
-        got = hit_miss_replace(image, ("   ", "X+X", "XXX"))
+        got = _replaced(image, ("   ", "X+X", "XXX"))
 
         assert got[0, 2]
 
-    def test_a_pattern_that_recolours_nothing_gives_an_equal_new_image(self):
+    def test_a_pattern_that_recolours_nothing_gives_an_equal_image(self):
         image = _speckled(10, 12, seed=5)
 
-        got = hit_miss_replace(image, ("X X", "?  "))
+        np.testing.assert_array_equal(_replaced(image, ("X X", "?  ")), image)
 
-        assert got is not image
-        np.testing.assert_array_equal(got, image)
+    @pytest.mark.parametrize("shape", [(0, 6), (4, 6)], ids=["no rows", "no ink"])
+    def test_an_image_without_ink_stays_as_it_is(self, shape):
+        blank = np.zeros(shape, dtype=bool)
 
-    def test_an_image_without_rows_keeps_its_shape(self):
-        empty = np.zeros((0, 6), dtype=bool)
+        np.testing.assert_array_equal(
+            _replaced(blank, *all_directions(("   ", "X+X", "XXX"))), blank
+        )
 
-        got = hit_miss_replace_all_directions(empty, ("   ", "X+X", "XXX"))
+    @pytest.mark.parametrize("pattern", [(" + ", "XXX"), ("X+",), ("+",)])
+    def test_a_pattern_that_could_blacken_pixels_outside_the_ink_is_refused(
+        self, pattern
+    ):
+        with pytest.raises(ValueError, match="inside the box"):
+            _replaced(_speckled(4, 4, seed=6), pattern)
 
-        assert got.shape == (0, 6)
-
-    def test_does_not_modify_its_input(self):
-        image = _speckled(20, 20, seed=4)
-        before = image.copy()
-
-        hit_miss_replace_all_directions(image, ("   ", "X+X", "XXX"))
-
-        np.testing.assert_array_equal(image, before)
+    def test_a_pattern_wider_than_a_word_is_refused(self):
+        """Its cells could reach past the white word into the next row."""
+        with pytest.raises(ValueError, match="at most 64 columns"):
+            _replaced(_speckled(4, 4, seed=6), ("-" + "?" * 63 + "X",))
