@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from scantailor.core.batch import DEFAULT_DPI
+from scantailor.core.batch import DEFAULT_DPI, substitute_pages
 from scantailor.core.default_params import DefaultParams
 from scantailor.core.models import Dpi, ImageId, OrthogonalRotation, PageId, SubPage
 from scantailor.core.page_geometry import build_transformation
@@ -279,15 +279,7 @@ def pages_after_split(
         if count != info.num_sub_pages:
             resized = info.model_copy(update={"num_sub_pages": count})
             regrown[image_id] = project.pages_of_image(resized)
-    listed: list[PageId] = []
-    placed: set[ImageId] = set()
-    for page in pages:
-        if page.image_id not in regrown:
-            listed.append(page)
-        elif page.image_id not in placed:
-            placed.add(page.image_id)
-            listed.extend(regrown[page.image_id])
-    return listed
+    return substitute_pages(pages, regrown)
 
 
 def split_is_settled(

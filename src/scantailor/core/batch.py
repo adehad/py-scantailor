@@ -39,7 +39,14 @@ from scantailor.core.image_io import (
     tiff_compressions_in_use,
     write_image,
 )
-from scantailor.core.models import Dpi, ImageId, PageId, SubPage, page_name
+from scantailor.core.models import (
+    Dpi,
+    ImageId,
+    OrthogonalDegrees,
+    PageId,
+    SubPage,
+    page_name,
+)
 from scantailor.core.output_reuse import (
     OUTPUT_FILES_LOCK,
     build_record,
@@ -103,6 +110,9 @@ from scantailor.filters.output.split_output import (
 )
 from scantailor.filters.page_layout.page_rect import rect_size_mm
 from scantailor.filters.page_layout.params import ContentSize
+from scantailor.filters.page_split.page_layout import PageLayout
+from scantailor.filters.page_split.page_layout_adapter import correct_page_layout_type
+from scantailor.imageproc.filters import bgr_to_gray
 
 DEFAULT_DPI = 300.0
 
@@ -207,7 +217,10 @@ class PagesListed:
     """Page Split changed which pages the batch carries through later stages.
 
     Attributes:
-        pages: Every page the batch now processes past Page Split, in order.
+        pages: The pages past Page Split as far as they are known, in order. An
+            image that is not split yet counts as the pages it was given as, so
+            the last event can name pages of an image that then fails or is
+            cancelled, which the batch does not process.
     """
 
     pages: tuple[PageId, ...]
@@ -223,6 +236,30 @@ class PageLister(Protocol):
     def pages_after_split(self, pages: Sequence[PageId]) -> list[PageId]:
         """List the pages the stored layouts give, in the order of ``pages``."""
         ...
+
+
+def substitute_pages(
+    pages: Iterable[PageId], pages_of: Mapping[ImageId, Sequence[PageId]]
+) -> list[PageId]:
+    """Put an image's new pages where its first page is in a list.
+
+    Args:
+        pages (Iterable[PageId]): The list, in order.
+        pages_of (Mapping[ImageId, Sequence[PageId]]): New pages of the images
+            whose pages change.
+
+    Returns:
+        list[PageId]: ``pages`` with every other page as and where it was.
+    """
+    listed: list[PageId] = []
+    placed: set[ImageId] = set()
+    for page in pages:
+        if page.image_id not in pages_of:
+            listed.append(page)
+        elif page.image_id not in placed:
+            placed.add(page.image_id)
+            listed.extend(pages_of[page.image_id])
+    return listed
 
 
 ProgressEvent = PageDone | PageFailed
@@ -1020,6 +1057,21 @@ class _PageJob:
     rendered_source: FileStamp | None = None
 
 
+@dataclass(frozen=True)
+class _SplitOutcome:
+    """What a worker found on an image it split.
+
+    Attributes:
+        split: Parameters of the job's page after Page Split.
+        source_size: Width and height of the source image.
+        detected: Parameters of each page of the layout that could be measured.
+    """
+
+    split: StageParamsData
+    source_size: tuple[int, int]
+    detected: dict[PageId, StageParamsData]
+
+
 def _job_page_name(job: _PageJob) -> str:
     return page_name(job.page)
 
@@ -1038,6 +1090,48 @@ def _worker_stages_for(config: _PhaseConfig) -> StageSequence:
     return _worker_stages
 
 
+def _open_for_detection(
+    job: _PageJob,
+) -> tuple[Callable[[], NDArray[np.uint8]], tuple[int, int], PipelineOptions]:
+    """Read a job's scan, shrunk for detection.
+
+    A scan that is known to decode is only decoded when the function is called.
+
+    Returns:
+        tuple[Callable[[], NDArray[np.uint8]], tuple[int, int], PipelineOptions]:
+            A function to call once for the pixels, the width and height of
+            the source, and the options to detect with.
+    """
+    overrides = {job.page.image_id: job.dpi_override} if job.dpi_override else None
+    load = functools.partial(
+        load_page,
+        job.page.image_id,
+        overrides,
+        min_dpi=DETECTION_DPI,
+        default_dpi=job.config.default_dpi,
+    )
+    path = job.page.image_id.file_path
+    if job.rendered_source and FileStamp.of(path) == job.rendered_source:
+        header = read_image_metadata(job.page.image_id, job.dpi_override)
+        source_size, dpi = (header.width, header.height), header.dpi
+
+        def scan() -> NDArray[np.uint8]:
+            return load().pixels
+
+    else:
+        loaded = load()
+        source_size, dpi = loaded.size, loaded.dpi
+        scan = hand_over(loaded.pixels)
+        # The scan is the pipeline's to free only once nothing here names it.
+        del loaded
+    options = PipelineOptions(
+        dpi=effective_dpi(dpi, job.config.default_dpi),
+        end_stage=job.config.end_stage,
+        black_on_white_detection=job.config.black_on_white_detection,
+    )
+    return scan, source_size, options
+
+
 def _detect_page(job: _PageJob) -> tuple[StageParamsData, tuple[int, int]]:
     """Detect one page's geometry in a worker, from a decode shrunk for detection.
 
@@ -1050,112 +1144,165 @@ def _detect_page(job: _PageJob) -> tuple[StageParamsData, tuple[int, int]]:
     """
     with logger.contextualize(page=page_name(job.page)):
         stages = _worker_stages_for(job.config)
-        overrides = {job.page.image_id: job.dpi_override} if job.dpi_override else None
-        load = functools.partial(
-            load_page,
-            job.page.image_id,
-            overrides,
-            min_dpi=DETECTION_DPI,
-            default_dpi=job.config.default_dpi,
-        )
-        path = job.page.image_id.file_path
-        if job.rendered_source and FileStamp.of(path) == job.rendered_source:
-            header = read_image_metadata(job.page.image_id, job.dpi_override)
-            source_size, dpi = (header.width, header.height), header.dpi
-
-            def scan() -> NDArray[np.uint8]:
-                return load().pixels
-
-        else:
-            loaded = load()
-            source_size, dpi = loaded.size, loaded.dpi
-            scan = hand_over(loaded.pixels)
-            # The scan is the pipeline's to free only once nothing here names it.
-            del loaded
-        options = PipelineOptions(
-            dpi=effective_dpi(dpi, job.config.default_dpi),
-            end_stage=job.config.end_stage,
-            black_on_white_detection=job.config.black_on_white_detection,
-        )
+        scan, source_size, options = _open_for_detection(job)
         detect_geometry(scan, job.page, stages, options, full_size=source_size)
-        params = _dump_entries(collect_stage_params(stages, [job.page]))
-        return params, source_size
+        return _stored_params(stages, job.page), source_size
 
 
-def _detect_geometry(
-    stages: StageSequence,
-    pages: Sequence[PageId],
-    default_dpi: float,
-    dpi_overrides: DpiOverrides | None,
-    pool: ProcessPoolExecutor,
-    workers: int,
-    worker_limit: Callable[[], int | None] | None,
-    cancel: Event | None,
-    report: Callable[[BatchEvent], None],
-    result: BatchResult,
-    end_stage: FilterStage,
-    black_on_white_detection: BlackOnWhiteDetection,
-    output_records: Mapping[PageId, PageOutputRecord],
-) -> list[PageId]:
-    """Detect every page's geometry up to ``end_stage`` and store it in ``stages``.
+def _stored_params(stages: StageSequence, page: PageId) -> StageParamsData:
+    return _dump_entries(collect_stage_params(stages, [page]))
 
-    Pages that cannot be measured are reported as failed and dropped; pages
-    never started because of cancellation go to ``result.cancelled``. The
-    aggregate page size follows from the stored layout parameters of all pages,
-    so it needs no separate step.
 
-    Returns:
-        list[PageId]: Pages that are ready to render, in project order.
+def _turned_gray(
+    scan: Callable[[], NDArray[np.uint8]], degrees: OrthogonalDegrees
+) -> NDArray[np.uint8]:
+    """Convert a scan to gray as Fix Orientation turns it, with no unturned gray."""
+    turned = np.rot90(scan(), -degrees // 90)
+    return np.ascontiguousarray(bgr_to_gray(turned))
+
+
+def _split_and_detect_image(job: _PageJob) -> _SplitOutcome:
+    """Split one image in a worker and detect its pages, from a single decode.
+
+    The pages are those of the layout, so they can include a half that the
+    project removed. One that cannot be measured is left out.
     """
-    overrides = dpi_overrides or {}
-    config = _PhaseConfig(
-        token=uuid.uuid4().hex,
-        stage_params=_dump_entries(collect_stage_params(stages, list(pages))),
-        defaults=collect_stage_defaults(stages),
-        default_dpi=default_dpi,
-        end_stage=end_stage,
-        black_on_white_detection=black_on_white_detection,
-    )
-    jobs = [
-        _PageJob(
-            page,
-            config,
-            dpi_override=overrides.get(page.image_id),
-            rendered_source=output_records[page].source
-            if page in output_records
-            else None,
+    with logger.contextualize(page=page_name(job.page)):
+        stages = _worker_stages_for(job.config)
+        scan, source_size, options = _open_for_detection(job)
+        rotation = stages.fix_orientation_filter.get_rotation(job.page.image_id)
+        gray = functools.cache(functools.partial(_turned_gray, scan, rotation.degrees))
+        # The gray comes turned already.
+        options = replace(options, orient=lambda turned, _degrees: turned)
+        detect_geometry(
+            gray,
+            job.page,
+            stages,
+            replace(options, end_stage=FilterStage.PAGE_SPLIT),
+            full_size=source_size,
         )
-        for page in pages
-    ]
-    detected: set[PageId] = set()
+        split = _stored_params(stages, job.page)
+        layout = stages.page_split_filter.get_page_layout(job.page)
+        detected: dict[PageId, StageParamsData] = {}
+        for sub_page in () if layout is None else _sub_pages(layout):
+            page = PageId(image_id=job.page.image_id, sub_page=sub_page)
+            try:
+                detect_geometry(gray, page, stages, options, full_size=source_size)
+            except Exception as error:
+                logger.warning(
+                    "{} could not be measured along with its scan: {}",
+                    page_name(page),
+                    _describe(error),
+                )
+                continue
+            detected[page] = _stored_params(stages, page)
+        return _SplitOutcome(split, source_size, detected)
 
-    def on_outcome(
-        job: _PageJob,
-        outcome: tuple[StageParamsData, tuple[int, int]] | None,
-        error: BaseException | None,
+
+def _sub_pages(layout: PageLayout) -> tuple[SubPage, ...]:
+    if correct_page_layout_type(layout).num_sub_pages == 1:
+        return (SubPage.SINGLE_PAGE,)
+    return SubPage.LEFT_PAGE, SubPage.RIGHT_PAGE
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Detection:
+    """What the passes that detect a batch's geometry share."""
+
+    stages: StageSequence
+    default_dpi: float
+    dpi_overrides: DpiOverrides
+    end_stage: FilterStage
+    black_on_white_detection: BlackOnWhiteDetection
+    output_records: Mapping[PageId, PageOutputRecord]
+    pool: ProcessPoolExecutor
+    workers: int
+    worker_limit: Callable[[], int | None]
+    cancel: Event | None
+    report: Callable[[BatchEvent], None]
+    result: BatchResult
+
+    def run[Found](
+        self,
+        measure: Callable[[_PageJob], Found],
+        jobs: Mapping[PageId, Sequence[PageId]],
+        known: Iterable[PageId],
+        on_found: Callable[[PageId, Found], None],
     ) -> None:
-        if outcome is None:
+        """Run ``measure`` in the workers, one job for each key of ``jobs``.
+
+        Args:
+            measure (Callable[[_PageJob], Found]): Picklable module-level callable.
+            jobs (Mapping[PageId, Sequence[PageId]]): The batch's pages that each
+                job covers. They fail with it, or go to ``result.cancelled``
+                when it never starts.
+            known (Iterable[PageId]): Pages whose stored parameters the workers get.
+            on_found (Callable[[PageId, Found], None]): Called with a job's page
+                and what ``measure`` returned.
+        """
+        config = _PhaseConfig(
+            token=uuid.uuid4().hex,
+            stage_params=_dump_entries(collect_stage_params(self.stages, list(known))),
+            defaults=collect_stage_defaults(self.stages),
+            default_dpi=self.default_dpi,
+            end_stage=self.end_stage,
+            black_on_white_detection=self.black_on_white_detection,
+        )
+
+        def on_outcome(
+            job: _PageJob, found: Found | None, error: BaseException | None
+        ) -> None:
+            if found is not None:
+                on_found(job.page, found)
+                return
             error = error or RuntimeError("no result")
             _log_page_failure(job.page, "geometry pass", error)
-            report(PageFailed(job.page, _describe(error)))
-            return
-        params, source_size = outcome
-        apply_stage_params(stages, _load_entries(params))
-        detected.add(job.page)
-        report(PageDetected(job.page, source_size))
+            for page in jobs[job.page]:
+                self.report(PageFailed(page, _describe(error)))
 
-    unscheduled = run_pool(
-        _detect_page,
-        jobs,
-        on_outcome,
-        max_workers=workers,
-        cancel=cancel,
-        executor=pool,
-        name_job=_job_page_name,
-        worker_limit=worker_limit,
-    )
-    result.cancelled.extend(job.page for job in unscheduled)
-    return [page for page in pages if page in detected]
+        unscheduled = run_pool(
+            measure,
+            [
+                _PageJob(
+                    page,
+                    config,
+                    dpi_override=self.dpi_overrides.get(page.image_id),
+                    rendered_source=self.output_records[page].source
+                    if page in self.output_records
+                    else None,
+                )
+                for page in jobs
+            ],
+            on_outcome,
+            max_workers=self.workers,
+            cancel=self.cancel,
+            executor=self.pool,
+            name_job=_job_page_name,
+            worker_limit=self.worker_limit,
+        )
+        for job in unscheduled:
+            self.result.cancelled.extend(jobs[job.page])
+
+
+def _detect_geometry(detection: _Detection, pages: Sequence[PageId]) -> set[PageId]:
+    """Detect every page's geometry and store it in the batch's stages.
+
+    The aggregate page size follows from the stored layout parameters of all
+    pages, so it needs no separate step.
+
+    Returns:
+        set[PageId]: The pages that could be measured.
+    """
+    detected: set[PageId] = set()
+
+    def on_found(page: PageId, found: tuple[StageParamsData, tuple[int, int]]) -> None:
+        params, source_size = found
+        apply_stage_params(detection.stages, _load_entries(params))
+        detected.add(page)
+        detection.report(PageDetected(page, source_size))
+
+    detection.run(_detect_page, {page: [page] for page in pages}, pages, on_found)
+    return detected
 
 
 def _as_writable(image: NDArray[np.uint8], is_binary: bool) -> NDArray:
@@ -1272,12 +1419,12 @@ def run_batch(
 ) -> BatchResult:
     """Process pages through the pipeline up to ``end_stage``.
 
-    With ``page_lister``, a batch that goes past Page Split first runs Fix
-    Orientation and Page Split once on each image whose split is not settled,
-    then asks it for the pages the stored layouts give, so a detected spread
-    goes on as its two halves.
-    A ``PagesListed`` event reports a list that differs from ``pages``, and
-    the output files of the pages that left it are deleted.
+    With ``page_lister``, a batch that goes past Page Split first splits each
+    image whose split is not settled and detects the geometry of the pages this
+    gives, so a detected spread goes on as its two halves.
+    A ``PagesListed`` event reports each change of the list, before any
+    ``PageDetected`` of the pages it brings, and the output files of the pages
+    that left the list are deleted once every image is split.
 
     Geometry detection runs per page on the worker pool and fills ``stages``
     with each page's detected parameters. When ``end_stage`` is Output,
@@ -1425,42 +1572,41 @@ def run_batch(
     with ExitStack() as stack:
         pool = executor or stack.enter_context(spawn_pool(workers))
 
-        def detect(
-            batch_pages: Sequence[PageId],
-            last_stage: FilterStage,
-            sink: Callable[[BatchEvent], None],
-        ) -> list[PageId]:
-            return _detect_geometry(
-                stages,
-                batch_pages,
-                default_dpi,
-                dpi_overrides,
-                pool,
-                workers,
-                running_limit,
-                cancel,
-                sink,
-                result,
-                last_stage,
-                polarity,
-                output_records or {},
-            )
-
         # Labels follow the pages as given, so a same-named source that the
         # Page Split pass drops does not move the labels of the others.
         labels = assign_output_file_labels(
             (page.image_id.file_path for page in pages), file_labels
         )
+        detection = _Detection(
+            stages=stages,
+            default_dpi=default_dpi,
+            dpi_overrides=dpi_overrides or {},
+            end_stage=end_stage,
+            black_on_white_detection=polarity,
+            output_records=output_records or {},
+            pool=pool,
+            workers=workers,
+            worker_limit=running_limit,
+            cancel=cancel,
+            report=report,
+            result=result,
+        )
+        detected: set[PageId] = set()
         if page_lister is not None and end_stage > FilterStage.PAGE_SPLIT:
             given = pages
-            pages = _split_images(pages, page_lister, detect, report, result)
+            pages, detected = _split_images(detection, pages, page_lister)
             if pages != given:
                 page_bytes = price(pages)
             if result.replaced:
                 _erase_replaced_outputs(
                     result.replaced, given, pages, out_dir, layout_direction, labels
                 )
-        ready = detect(pages, end_stage, report)
+        detected.update(
+            _detect_geometry(
+                detection, [page for page in pages if page not in detected]
+            )
+        )
+        ready = [page for page in pages if page in detected]
         if end_stage == FilterStage.OUTPUT:
             names = output_file_names(pages, layout_direction, labels)
             ready = _keep_unchanged_outputs(
@@ -1501,56 +1647,80 @@ def run_batch(
 
 
 def _split_images(
-    pages: Sequence[PageId],
-    page_lister: PageLister,
-    detect: Callable[
-        [Sequence[PageId], FilterStage, Callable[[BatchEvent], None]], list[PageId]
-    ],
-    report: Callable[[BatchEvent], None],
-    result: BatchResult,
-) -> list[PageId]:
-    """Run Page Split on each unsettled image and list the pages that follow.
+    detection: _Detection, pages: Sequence[PageId], page_lister: PageLister
+) -> tuple[list[PageId], set[PageId]]:
+    """Split each unsettled image, detect its pages and list what follows.
 
-    One page of each image whose split is not settled is decoded; settled
-    images are not. Only failures are reported from this pass, once for each
-    of the failed image's pages; the full detection pass reports every page
-    it measures.
-    An image never started goes to ``result.cancelled`` with all its pages.
+    The pages of settled images are left to ``_detect_geometry``, and so is a
+    page that ``page_lister`` lists and the worker did not measure.
 
     Returns:
-        list[PageId]: The pages the later stages process, in order.
+        tuple[list[PageId], set[PageId]]: The pages the later stages process, in
+            order, and those of them that are detected already.
     """
-    pages_of: dict[ImageId, list[PageId]] = {}
-    for page in pages:
-        pages_of.setdefault(page.image_id, []).append(page)
-
-    def report_failures(event: BatchEvent) -> None:
-        if isinstance(event, PageFailed):
-            for page in pages_of[event.page.image_id]:
-                report(PageFailed(page, event.error))
-
+    stages, result = detection.stages, detection.result
+    pages_of = _by_image(pages)
     unsettled = [
         image_id for image_id in pages_of if not page_lister.is_settled(image_id)
     ]
-    first_cancelled = len(result.cancelled)
-    split = detect(
-        [pages_of[image_id][0] for image_id in unsettled],
-        FilterStage.PAGE_SPLIT,
-        report_failures,
+    waiting = set(unsettled)
+    settled = [page for page in pages if page.image_id not in waiting]
+    settled_pages = _by_image(page_lister.pages_after_split(settled))
+    regrown = {
+        image_id: listed
+        for image_id, listed in settled_pages.items()
+        if listed != pages_of[image_id]
+    }
+    detected: set[PageId] = set()
+
+    def kept_pages() -> list[PageId]:
+        gone = {*result.failed, *result.cancelled}
+        return [page for page in pages if page not in gone]
+
+    def report_list() -> None:
+        listed = substitute_pages(kept_pages(), regrown)
+        detection.report(PagesListed(tuple(listed)))
+
+    if regrown:
+        report_list()
+
+    def on_found(page: PageId, found: _SplitOutcome) -> None:
+        given = pages_of[page.image_id]
+        apply_stage_params(stages, _load_entries(found.split))
+        listed = page_lister.pages_after_split(given)
+        if listed != given:
+            regrown[page.image_id] = listed
+            report_list()
+        for listed_page in listed:
+            if listed_page in found.detected:
+                params = _load_entries(found.detected[listed_page])
+                apply_stage_params(stages, params)
+                detected.add(listed_page)
+                detection.report(PageDetected(listed_page, found.source_size))
+
+    detection.run(
+        _split_and_detect_image,
+        {pages_of[image_id][0]: pages_of[image_id] for image_id in unsettled},
+        [
+            PageId(image_id=image_id, sub_page=sub_page)
+            for image_id in unsettled
+            for sub_page in SubPage
+        ],
+        on_found,
     )
-    result.cancelled[first_cancelled:] = [
-        page
-        for unstarted in result.cancelled[first_cancelled:]
-        for page in pages_of[unstarted.image_id]
-    ]
-    dropped = set(unsettled) - {page.image_id for page in split}
-    kept = [page for page in pages if page.image_id not in dropped]
-    listed = page_lister.pages_after_split(kept)
-    if listed != kept:
-        still_listed = set(listed)
-        result.replaced = [page for page in kept if page not in still_listed]
-        report(PagesListed(tuple(listed)))
-    return listed
+    kept = kept_pages()
+    listed = substitute_pages(kept, regrown)
+    still_listed = set(listed)
+    result.replaced = [page for page in kept if page not in still_listed]
+    return listed, detected
+
+
+def _by_image(pages: Iterable[PageId]) -> dict[ImageId, list[PageId]]:
+    """Group pages by image, each in the order it is first met."""
+    pages_of: dict[ImageId, list[PageId]] = {}
+    for page in pages:
+        pages_of.setdefault(page.image_id, []).append(page)
+    return pages_of
 
 
 def _erase_replaced_outputs(
