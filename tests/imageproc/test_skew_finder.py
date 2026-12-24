@@ -107,8 +107,8 @@ def test_a_level_drawing_with_strokes_at_several_angles_is_not_turned():
     assert not find_page_skew(page > 0).is_confident()
 
 
-def test_lines_that_curve_a_little_still_show_a_small_angle():
-    """The lines arch by 7 pixels, as after a dewarp that left some curl."""
+def _arched_text(arch: float, turn: float) -> np.ndarray:
+    """Lines that rise ``arch`` pixels at mid page, turned by ``turn`` degrees."""
     height, width = 700, 1400
     page = np.zeros((height, width), dtype=np.uint8)
     text = (
@@ -119,14 +119,32 @@ def test_lines_that_curve_a_little_still_show_a_small_angle():
         words = (text * 3)[line * 7 % 40 :][:94]
         cv2.putText(page, words, (70, baseline), cv2.FONT_HERSHEY_SIMPLEX, 0.7, 255, 2)
     x, y = np.meshgrid(np.arange(width), np.arange(height))
-    arch = 7 * (1 - (2 * x / width - 1) ** 2)
+    lift = arch * (1 - (2 * x / width - 1) ** 2)
     page = cv2.remap(
-        page, x.astype(np.float32), (y + arch).astype(np.float32), cv2.INTER_LINEAR
+        page, x.astype(np.float32), (y + lift).astype(np.float32), cv2.INTER_LINEAR
     )
-    turn = cv2.getRotationMatrix2D((width / 2, height / 2), 0.3, 1.0)
-    page = cv2.warpAffine(page, turn, (width, height))
+    if turn:
+        matrix = cv2.getRotationMatrix2D((width / 2, height / 2), turn, 1.0)
+        page = cv2.warpAffine(page, matrix, (width, height))
+    return page > 127
 
-    assert find_page_skew(page > 127).angle == pytest.approx(-0.3, abs=0.1)
+
+@pytest.mark.parametrize(
+    ("arch", "turn"),
+    [
+        pytest.param(7, 0.3, id="left-by-an-imperfect-dewarp"),
+        pytest.param(12, 0.3, id="arched-more-than-the-skew-lifts-a-line"),
+        pytest.param(12, 1.5, id="arched-and-clearly-turned"),
+    ],
+)
+def test_arched_lines_show_the_angle_of_the_page(arch, turn):
+    assert find_page_skew(_arched_text(arch, turn)).angle == pytest.approx(
+        -turn, abs=0.1
+    )
+
+
+def test_a_level_page_of_arched_lines_is_not_turned():
+    assert find_page_skew(_arched_text(20, 0.0)).angle == 0.0
 
 
 def test_enlarging_a_page_does_not_raise_the_confidence():
