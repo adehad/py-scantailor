@@ -8,6 +8,7 @@ output stage does with its stored output parameters.
 
 import hashlib
 import json
+import threading
 from collections.abc import Iterable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -24,6 +25,10 @@ from scantailor.filters.page_layout.params import ContentSize
 
 # Bump when a change to rendering makes earlier output files stale.
 RECORD_FORMAT = 2
+
+# Held while an output file is read, renamed or deleted: Windows refuses to rename
+# or delete a file that another thread has open.
+OUTPUT_FILES_LOCK = threading.Lock()
 
 # Stage-wide values that only steer the interactive view, never a page's pixels.
 _VIEW_ONLY_DEFAULTS = frozenset({"page_layout_middle_rect_shown", "page_layout_guides"})
@@ -146,6 +151,36 @@ def is_reusable(
     if FileStamp.of(record.page.image_id.file_path) != record.source:
         return False
     return _files_unchanged(record.files, output_dir)
+
+
+def read_reusable(
+    record: PageOutputRecord,
+    params_hash: str,
+    output_dir: Path,
+    output_name: str,
+) -> bytes | None:
+    """Read a page's main output file if ``is_reusable`` accepts the page.
+
+    Args:
+        record (PageOutputRecord): What the files were rendered from.
+        params_hash (str): ``output_params_hash`` of the current settings.
+        output_dir (pathlib.Path): The project's output folder.
+        output_name (str): The page's current output file name.
+
+    Returns:
+        bytes | None: The file's contents, or None when the page must be
+            rendered or its file cannot be read.
+    """
+    if not is_reusable(record, params_hash, output_dir, output_name):
+        return None
+    path = output_dir / output_name
+    with OUTPUT_FILES_LOCK:
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return None
+        # A file replaced since the check above may hold another picture.
+        return data if FileStamp.of(path) == record.files[output_name] else None
 
 
 def _files_unchanged(files: Mapping[str, FileStamp], output_dir: Path) -> bool:

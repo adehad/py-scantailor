@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import Event
 from typing import Any, Protocol
@@ -41,6 +41,7 @@ from scantailor.core.image_io import (
 )
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage, page_name
 from scantailor.core.output_reuse import (
+    OUTPUT_FILES_LOCK,
     build_record,
     is_reusable,
     output_params_hash,
@@ -172,6 +173,8 @@ class PageDone:
         files: Every file written for the page, the output file first.
         reused: True when the page's existing output files matched its
             settings, so nothing was rendered.
+        record: What the files were rendered from; None when they could not be
+            stamped.
     """
 
     page: PageId
@@ -179,6 +182,7 @@ class PageDone:
     info: RenderInfo | None = None
     files: tuple[Path, ...] = ()
     reused: bool = False
+    record: PageOutputRecord | None = None
 
 
 @dataclass(frozen=True)
@@ -364,19 +368,20 @@ def erase_output_files(
     candidates = {names[variant] for variant in variants}
 
     deleted: list[Path] = []
-    for name in sorted(candidates):
-        for folder in (root, *(root / layer for layer in _SPLIT_LAYER_DIRS)):
-            path = folder / name
-            if os.path.normcase(os.path.abspath(path)) in protected:
-                continue
-            if path.is_symlink() or not path.is_file():
-                continue
-            try:
-                path.unlink()
-            except OSError as error:
-                logger.warning("Could not delete output file {}: {}", path, error)
-                continue
-            deleted.append(path)
+    with OUTPUT_FILES_LOCK:
+        for name in sorted(candidates):
+            for folder in (root, *(root / layer for layer in _SPLIT_LAYER_DIRS)):
+                path = folder / name
+                if os.path.normcase(os.path.abspath(path)) in protected:
+                    continue
+                if path.is_symlink() or not path.is_file():
+                    continue
+                try:
+                    path.unlink()
+                except OSError as error:
+                    logger.warning("Could not delete output file {}: {}", path, error)
+                    continue
+                deleted.append(path)
     return deleted
 
 
@@ -412,19 +417,25 @@ def rename_split_outputs(
     new_names = output_file_names(pages, new_direction, file_labels)
     root = Path(os.path.abspath(output_dir))
     renamed: list[tuple[Path, Path]] = []
-    for page in pages:
-        if page.sub_page == SubPage.SINGLE_PAGE or old_names[page] == new_names[page]:
-            continue
-        for folder in (root, *(root / layer for layer in _SPLIT_LAYER_DIRS)):
-            source, target = folder / old_names[page], folder / new_names[page]
-            if source.is_symlink() or not source.is_file():
+    with OUTPUT_FILES_LOCK:
+        for page in pages:
+            if (
+                page.sub_page == SubPage.SINGLE_PAGE
+                or old_names[page] == new_names[page]
+            ):
                 continue
-            try:
-                os.replace(source, target)
-            except OSError as error:
-                logger.warning("Could not rename {} to {}: {}", source, target, error)
-                continue
-            renamed.append((source, target))
+            for folder in (root, *(root / layer for layer in _SPLIT_LAYER_DIRS)):
+                source, target = folder / old_names[page], folder / new_names[page]
+                if source.is_symlink() or not source.is_file():
+                    continue
+                try:
+                    os.replace(source, target)
+                except OSError as error:
+                    logger.warning(
+                        "Could not rename {} to {}: {}", source, target, error
+                    )
+                    continue
+                renamed.append((source, target))
     return renamed
 
 
@@ -1372,7 +1383,7 @@ def run_batch(
                         event.page, event.info.black_on_white
                     )
             if not event.reused:
-                _record_output(result, event, params_hash(event.page), out_dir)
+                event = _record_output(result, event, params_hash(event.page), out_dir)
         elif isinstance(event, PageDetected):
             result.detected.append(event.page)
             if event.source_size is not None:
@@ -1591,19 +1602,28 @@ def _keep_unchanged_outputs(
             continue
         result.output_records[page] = record
         files = tuple(output_dir / key for key in record.files)
-        report(PageDone(page, output_dir / names[page], files=files, reused=True))
+        report(
+            PageDone(
+                page, output_dir / names[page], files=files, reused=True, record=record
+            )
+        )
     return to_render
 
 
 def _record_output(
     result: BatchResult, done: PageDone, params_hash: str, output_dir: Path
-) -> None:
-    """Remember what a rendered page's files came from, or forget a stale record."""
+) -> PageDone:
+    """Remember what a rendered page's files came from, or forget a stale record.
+
+    Returns:
+        PageDone: ``done`` with its record.
+    """
     record = build_record(done.page, params_hash, output_dir, done.files)
     if record is None:
         result.output_records.pop(done.page, None)
     else:
         result.output_records[done.page] = record
+    return replace(done, record=record)
 
 
 def _render_ready_pages(

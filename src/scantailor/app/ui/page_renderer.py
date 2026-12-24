@@ -3,8 +3,9 @@
 import hashlib
 import threading
 import weakref
-from collections.abc import Callable, Hashable, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Hashable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -21,8 +22,13 @@ from scantailor.app.ui.thumbnails.render_memo import (
 )
 from scantailor.core import pipeline
 from scantailor.core.debug_images import DebugImages
-from scantailor.core.image_io import ImageLoadError, shrink_factor
+from scantailor.core.image_io import (
+    ImageLoadError,
+    decode_written_page,
+    shrink_factor,
+)
 from scantailor.core.models import Dpi, ImageId, PageId, page_name
+from scantailor.core.output_reuse import output_params_hash, read_reusable
 from scantailor.core.page_source import (
     FALLBACK_DPI,
     DpiOverrides,
@@ -31,6 +37,7 @@ from scantailor.core.page_source import (
     shrink_page,
 )
 from scantailor.core.pipeline import OutputExtras
+from scantailor.core.project import PageOutputRecord
 from scantailor.core.settings import ApplicationSettings
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.output.params import DistortionModelSpec
@@ -38,11 +45,13 @@ from scantailor.filters.output.params import DistortionModelSpec
 __all__ = [
     "FALLBACK_DPI",
     "PageRenderer",
+    "WrittenOutput",
     "bgr_to_rgb",
     "render_page",
     "render_page_with_model",
     "render_thumbnail",
     "thumbnail_file_digest",
+    "thumbnail_from_output_file",
     "warm_up_qt_image_types",
 ]
 
@@ -415,6 +424,66 @@ def render_thumbnail(
         for digest in before.detecting:
             memo.settle(digest)
     return thumbnail
+
+
+@dataclass(frozen=True)
+class WrittenOutput:
+    """The files batches wrote for a project, as a snapshot for worker threads.
+
+    Attributes:
+        directory (Path): The project's output folder.
+        names (Mapping[PageId, str]): Output file name of every page.
+        records (Mapping[PageId, PageOutputRecord]): What the files were
+            rendered from.
+    """
+
+    directory: Path = Path()
+    names: Mapping[PageId, str] = field(default_factory=dict)
+    records: Mapping[PageId, PageOutputRecord] = field(default_factory=dict)
+
+
+def thumbnail_from_output_file(
+    page_id: PageId,
+    sequence: StageSequence,
+    max_size: QtCore.QSize,
+    written: WrittenOutput,
+    dpi_overrides: DpiOverrides | None = None,
+) -> QtGui.QImage | None:
+    """Shrink the output file of a page that the next batch would keep.
+
+    The result has the pixels ``render_thumbnail`` gives at Output. Safe to call
+    from worker threads; settings are only read.
+
+    Args:
+        page_id (PageId): Page to show.
+        sequence (StageSequence): Stages holding the page's parameters.
+        max_size (QtCore.QSize): Bounding size of the result.
+        written (WrittenOutput): The files to choose from.
+        dpi_overrides (DpiOverrides | None): Project resolutions that win over
+            the image file's.
+
+    Returns:
+        QtGui.QImage | None: 8-bit gray or RGB888, or None when the page must be
+            rendered: its file is missing, out of date or inexact.
+    """
+    record, name = written.records.get(page_id), written.names.get(page_id)
+    if record is None or name is None:
+        return None
+    settings = ApplicationSettings.get_instance()
+    params_hash = output_params_hash(
+        sequence,
+        page_id,
+        dpi_override=(dpi_overrides or {}).get(page_id.image_id),
+        default_dpi=FALLBACK_DPI,
+        tiff_compressions=settings.tiff_compressions,
+        aggregate_mm=sequence.page_layout_filter.settings.get_aggregate_hard_size_mm(),
+        measures_polarity=settings.polarity_detection.output,
+    )
+    data = read_reusable(record, params_hash, written.directory, name)
+    pixels = None if data is None else decode_written_page(data)
+    if pixels is None:
+        return None
+    return shrink_to_thumbnail(pixels, max_size).rgbSwapped()
 
 
 def _render_from_reduced_source(

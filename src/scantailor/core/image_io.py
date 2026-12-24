@@ -746,6 +746,29 @@ def load_image(
     return pixels, metadata
 
 
+def decode_written_page(data: bytes) -> NDArray[np.uint8] | None:
+    """Decode a TIFF from ``write_image`` that holds the exact pixels written.
+
+    The decoder overlooks some damage, above all in CCITT G4 and uncompressed
+    files, so the caller must know by other means that the file is as it was
+    written.
+
+    Args:
+        data (bytes): The file's contents.
+
+    Returns:
+        NDArray[np.uint8] | None: ``(H, W)`` gray or ``(H, W, 3)`` BGR pixels, or
+            None when they cannot be decoded or JPEG has altered its pixels.
+    """
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            if image.info.get("compression") == "jpeg":
+                return None
+            return _to_array(image)
+    except (*_DAMAGED_FILE_ERRORS, Image.DecompressionBombError):
+        return None
+
+
 def shrink_factor(dpi: Dpi, min_dpi: float | None, unknown_dpi: float) -> int:
     """Return the largest whole factor that leaves at least ``min_dpi`` on both axes.
 

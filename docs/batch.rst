@@ -200,6 +200,11 @@ size of the pages that were kept.
 The interactive Output view always renders the page in memory and never reads or
 writes the output files.
 
+On the Output stage, ScanTailor makes a page's thumbnail from its output file when
+a batch would keep that file, also while a batch runs. Otherwise it renders the
+page. It always renders grey and colour pages saved with JPEG compression, because
+JPEG changes their pixels.
+
 See :mod:`scantailor.core.output_reuse`.
 
 Batch and PDF export
