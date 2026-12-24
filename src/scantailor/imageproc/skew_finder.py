@@ -1,10 +1,11 @@
 """Skew of a black-and-white page found by shearing it and scoring the rows.
 
 A shear that lines the text up makes row counts jump between text lines and
-gaps, which shows as a large sum of squared differences between neighbouring
-rows. Both searches score a coarse scan over the angles and refine the best one
+gaps, which shows as a large sum of squared differences between nearby rows.
+Both searches score a coarse scan over the angles and refine the best one
 by bisection. ``find_page_skew`` is for whole pages, which may hold columns or
-only a few lines. ``find_skew_binary`` scores whole rows only.
+only a few lines, and compares rows further apart in enlarged scans.
+``find_skew_binary`` scores whole rows only and compares neighbours.
 """
 
 import math
@@ -30,6 +31,14 @@ _TIE_WITH_LEVEL = 0.9
 # Text scores high near one angle only, a drawing wherever it has long strokes.
 _OTHER_ANGLE = 2.5
 _TEXT_OVER_OTHER_ANGLES = 1.6
+# Deskew looks at 300 dpi at most, so this covers originals down to 38 dpi.
+_TALLEST_PIXEL = 8
+# How much more alike the edge counts of rows one pixel height apart are than those
+# of neighbours, as a share of all edges. Turned text that was not enlarged stays
+# below 0.4.
+_MORE_ALIKE = 0.5
+# Edges repeat along a row, so a sample of the columns is enough and costs less.
+_EDGE_COLUMN_STEP = 8
 
 
 def find_page_skew(
@@ -66,10 +75,12 @@ def find_page_skew(
 
     steps = int(max_angle / _PAGE_SCAN_STEP)
     angles = _PAGE_SCAN_STEP * np.arange(-steps, steps + 1)
-    full_size = _DivisionScorer(image)
+    pixel_height = _pixel_height(image)
+    full_size = _DivisionScorer(image, pixel_height)
     scanned = full_size
     if min(image.shape) >= _HALVED_FROM:
-        scanned = _DivisionScorer(reduce_threshold(image, 1))
+        half_height = math.ceil(pixel_height / 2)
+        scanned = _DivisionScorer(reduce_threshold(image, 1), half_height)
     scores = np.array([scanned.scores(angle) for angle in angles])
     best = int(np.argmax(scores[:, -1]))
     if scores[best, -1] == 0.0:
@@ -250,22 +261,27 @@ class _ShearScorer:
 class _DivisionScorer:
     """Scores a shear for the whole page, its halves and its quarters.
 
-    The page is held as the change of ink from each row to the next. Rows that
-    the shear moves in from outside hold no change, so ink that runs off the
-    sheet does not count as a line.
+    The page is held as the change of ink from each row to the one
+    ``rows_apart`` below it. Rows that the shear moves in from outside hold no
+    change, so ink that runs off the sheet does not count as a line.
+
+    Args:
+        image (numpy.ndarray of numpy.bool): (H, W) page, True for black.
+        rows_apart (int): The height of the page's pixels, see ``_pixel_height``.
     """
 
-    def __init__(self, image: NDArray[np.bool_]) -> None:
+    def __init__(self, image: NDArray[np.bool_], rows_apart: int) -> None:
         height, width = image.shape
         ink = image.view(np.int8)
         # A sum over a quarter of a page fits 16 bits up to a width of 131,068
         # pixels, and the difference of two running sums is right even where the
         # sums themselves wrap around.
-        self._prefix = np.zeros((height - 1, width + 1), dtype=np.int16)
-        np.cumsum(ink[1:] - ink[:-1], axis=1, dtype=np.int16, out=self._prefix[:, 1:])
+        self._prefix = np.zeros((height - rows_apart, width + 1), dtype=np.int16)
+        changes = ink[rows_apart:] - ink[:-rows_apart]
+        np.cumsum(changes, axis=1, dtype=np.int16, out=self._prefix[:, 1:])
 
     def scores(self, angle: float) -> NDArray[np.float64]:
-        """Sum of squared changes between neighbouring rows after the shear.
+        """Sum of squared changes between rows after the shear.
 
         Args:
             angle (float): Shear angle in degrees.
@@ -279,6 +295,32 @@ class _DivisionScorer:
         halves = quarters[::2] + quarters[1::2]
         whole = halves[0] + halves[1]
         return np.array([np.vdot(part, part) for part in (whole, halves, quarters)])
+
+
+def _pixel_height(image: NDArray[np.bool_]) -> int:
+    """Rows that one pixel of the original covers in a scan that was enlarged.
+
+    All ink edges of such a scan lie between those pixels. Compared from one row
+    to the next they line up at 0 degrees, whatever the slope of the text.
+
+    Args:
+        image (numpy.ndarray of numpy.bool): (H, W) page, True for black.
+
+    Returns:
+        int: The height, rounded where it is uneven. It is 1 for other scans,
+            also ones enlarged smoothly, except for level pages whose edges
+            repeat or lie in few rows, such as ruled paper, tables and
+            halftones.
+    """
+    columns = image[:, ::_EDGE_COLUMN_STEP]
+    edges = np.count_nonzero(columns[1:] != columns[:-1], axis=1)
+    heights = range(1, min(_TALLEST_PIXEL, edges.size // 2) + 1)
+    unlike = [int(np.abs(edges[n:] - edges[:-n]).sum()) for n in heights]
+    if not unlike or unlike[0] - min(unlike) <= _MORE_ALIKE * edges.sum():
+        return 1
+    # Twice the height fits as well as the height itself, so the first fit counts.
+    good_fit = 0.5 * (min(unlike) + unlike[0])
+    return next(n for n in heights if unlike[n - 1] < good_fit)
 
 
 def _sheared_row_sums(
