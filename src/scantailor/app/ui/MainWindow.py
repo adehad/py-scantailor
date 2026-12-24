@@ -2129,6 +2129,8 @@ class MainWindowManager:
             self.batch_dialog.deleteLater()
         renders = end_stage == FilterStage.OUTPUT
         self._batch_renders = renders
+        # The batch would number same-named scans by its own page order.
+        project.register_output_file_labels()
         dialog = BatchProgressDialog(len(pages), self.ui, renders=renders)
         dialog.beep_when_finished = self._beep_when_finished
         dialog.stop_requested.connect(self.stopBatchProcessing)
