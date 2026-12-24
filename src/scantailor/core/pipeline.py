@@ -70,6 +70,7 @@ from scantailor.filters.output.params import (
     PictureZoneSpec,
 )
 from scantailor.filters.output.post_deskew import measure_post_deskew
+from scantailor.filters.output.render_params import RenderParams
 from scantailor.filters.output.split_output import SplitImages
 from scantailor.filters.page_layout.page_rect import (
     adapt_content_rect,
@@ -282,6 +283,7 @@ class _PageState:
         self._rotation_degrees = rotation_degrees
         self._source_dpi = transformation_dpi(dpi, rotation_degrees)
         self._view: NDArray[np.uint8] | None = None
+        self._gray_view: NDArray[np.uint8] | None = None
         self._detection_views: dict[
             tuple[bool, tuple[int, int]], NDArray[np.uint8]
         ] = {}
@@ -407,7 +409,8 @@ class _PageState:
 
     def geometry(self) -> bytes:
         """Return everything the state holds except pixels, by value."""
-        pixels = {"_source", "_deferred", "_source_gray", "_view", "_detection_views"}
+        views = {"_view", "_gray_view", "_detection_views"}
+        pixels = {"_source", "_deferred", "_source_gray"} | views
         measured = {"_outside_masks", "_black_on_white", "_polarity_recorded"}
         skipped = pixels | measured | {"_owns_source"}
         return pickle.dumps({k: v for k, v in vars(self).items() if k not in skipped})
@@ -425,31 +428,58 @@ class _PageState:
         Raises:
             ValueError: If ``source`` is a shrunk copy, which lacks the detail.
         """
-        if self.source_scale != (1.0, 1.0):
-            msg = "a shrunk source cannot give the full-size view"
-            raise ValueError(msg)
+        self._require_full_size()
         if self._view is None:
             self._view = render_transformed(self.source, self.xform)
         return self._view
 
-    def take_view(self) -> NDArray[np.uint8]:
-        """Return ``view()`` and forget it, so the caller holds the only reference."""
-        view = self.view()
-        self._view = None
+    def gray_view(self) -> NDArray[np.uint8]:
+        """Return ``source_gray`` resampled as ``view`` resamples the source.
+
+        This is ``view()`` itself when the source is gray.
+
+        Raises:
+            ValueError: If ``source`` is a shrunk copy, which lacks the detail.
+        """
+        if self._gray_view is None:
+            if self.source_gray is self.source:
+                self._gray_view = self.view()
+            else:
+                self._require_full_size()
+                self._gray_view = render_transformed(self.source_gray, self.xform)
+        return self._gray_view
+
+    def _require_full_size(self) -> None:
+        if self.source_scale != (1.0, 1.0):
+            msg = "a shrunk source cannot give the full-size view"
+            raise ValueError(msg)
+
+    def take_view(self, color: bool) -> NDArray[np.uint8]:
+        """Return a view and forget both, so that the state keeps neither alive.
+
+        Args:
+            color (bool): Return ``view()``, otherwise ``gray_view()``.
+        """
+        view = self.view() if color else self.gray_view()
+        self._view = self._gray_view = None
         return view
 
     def adopt_polarity(self, black_on_white: bool | None) -> None:
         """Take over a polarity measured on the same pixels and geometry."""
         self._black_on_white = black_on_white
 
-    def share_with(self, steps: OutputSteps) -> None:
-        """Take over the view ``steps`` holds, and leave the view and polarity there."""
-        self._view = steps.view
-        steps.view, steps.black_on_white = self.view(), self._black_on_white
+    def adopt_views(self, steps: OutputSteps) -> None:
+        """Take over the views ``steps`` holds, which show the same geometry."""
+        self._view, self._gray_view = steps.view, steps.gray_view
+
+    def leave_views(self, steps: OutputSteps) -> None:
+        """Leave the views made so far and the measured polarity in ``steps``."""
+        steps.view, steps.gray_view = self._view, self._gray_view
+        steps.black_on_white = self._black_on_white
 
     def _forget_views(self) -> None:
         """Drop every view rendered through the transformation, which changed."""
-        self._view = None
+        self._view = self._gray_view = None
         self._detection_views.clear()
         self._outside_masks.clear()
 
@@ -1339,10 +1369,11 @@ def _process_output(
 ]:
     """Process the Output stage.
 
-    The view is resampled once, at the output resolution, through the
-    accumulated transformation. Content, page outline and zones are mapped into
-    that view's pixels. Auto picture zones the render settles are stored in the
-    page's parameters.
+    The view is resampled at the output resolution through the accumulated
+    transformation, in gray when the output takes no colour from the page. The
+    page for the view's tabs has the scan's colours. Content, page outline and zones
+    are mapped into that view's pixels. Auto picture zones the render settles are
+    stored in the page's parameters.
 
     Returns:
         Tuple of (stage metadata, generated output or None in detect-only mode,
@@ -1389,8 +1420,12 @@ def _process_output(
     steps = None
     if memo is not None:
         steps = OutputSteps(inputs, params) if kept is None else kept.start(params)
-        state.share_with(steps)
-    view = state.view()
+        state.adopt_views(steps)
+    takes_color = RenderParams.from_params(params).takes_color
+    view = state.view() if takes_color else state.gray_view()
+    extras_page = state.view() if options.keep_output_extras else None
+    if steps is not None:
+        state.leave_views(steps)
     polygon = state.content_polygon_source
     content_polygon = (
         None if polygon is None else _polygon_points(state.to_view(polygon))
@@ -1424,7 +1459,6 @@ def _process_output(
         sequence.output_filter.settings.set_post_deskew_angle(
             page_id, post_deskew_angle
         )
-    extras_page = view if options.keep_output_extras else None
     # Black and white output frees the view before it binarises the page,
     # which it can only do while no other reference to it is left.
     del view
@@ -1433,7 +1467,7 @@ def _process_output(
     finds_edges = params.dewarping.is_auto() and callable(source)
     state.drop_source(keep_gray=finds_edges)
     result = generate_output(
-        state.take_view(),
+        state.take_view(takes_color),
         params,
         dewarper=source,
         color_options=params.color_common,

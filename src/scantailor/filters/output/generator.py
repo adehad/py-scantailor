@@ -159,9 +159,15 @@ _UNREAD_BEFORE_BINARISING = {
 _UNREAD_BY_POST_DESKEW = {
     **_UNREAD_BEFORE_DESPECKLING,
     "binarization": {
-        *_UNREAD_BEFORE_BINARISING["binarization"],
-        "savitzky_golay_smoothing",
-        "color_segmenter",
+        **dict.fromkeys(_UNREAD_BEFORE_BINARISING["binarization"], True),
+        "savitzky_golay_smoothing": True,
+        # ``enabled`` decides which view the gray they are measured on is from.
+        "color_segmenter": {
+            "noise_reduction",
+            "red_threshold_adjustment",
+            "green_threshold_adjustment",
+            "blue_threshold_adjustment",
+        },
     },
     "color_common": {
         "fill_offcut",
@@ -183,7 +189,10 @@ class OutputSteps:
         inputs: Names the page, its pixels and its geometry by value.
         params: The output parameters.
         black_on_white: The measured polarity; None when it was not needed.
-        view: The page at output resolution, before Output changes it.
+        view: The page at output resolution in the scan's colours, before Output
+            changes it. None when neither the output nor the view's tabs took it.
+        gray_view: The same resampled from the scan's gray; None when the output
+            takes the colours.
         detected: The page curves automatic or marginal dewarping found, None in
             place of the model when there are none, with the metrics of
             automatic dewarping. None when nothing was detected.
@@ -201,6 +210,7 @@ class OutputSteps:
     params: Params
     black_on_white: bool | None = None
     view: NDArray[np.uint8] | None = None
+    gray_view: NDArray[np.uint8] | None = None
     detected: tuple[DistortionModel | None, DewarpMetrics | None] | None = None
     post_deskew_angle: float | None = None
     gray: NDArray[np.uint8] | None = None
@@ -217,7 +227,8 @@ class OutputSteps:
             params (scantailor.filters.output.params.Params): Output parameters.
 
         Returns:
-            OutputSteps: A new record without the results that would differ.
+            OutputSteps: A new record without the results that would differ, or
+            that the render does not read.
         """
         # A render stores the curves it detects in ``distortion_model``, where
         # only manual dewarping reads them.
@@ -229,7 +240,9 @@ class OutputSteps:
 
         steps = replace(self, params=params)
         if self.params.output_dpi != params.output_dpi:
-            steps.view = None
+            steps.view = steps.gray_view = None
+        if RenderParams.from_params(params).takes_color:
+            steps.gray_view = None
         if not same(_UNREAD_BY_DETECTION):
             steps.detected = None
         if not same(_UNREAD_BY_POST_DESKEW):
@@ -246,7 +259,7 @@ class OutputSteps:
 
     def freeze(self) -> None:
         """Make the arrays read-only, because later renders share them."""
-        for array in (self.view, self.gray):
+        for array in (self.view, self.gray_view, self.gray):
             if array is not None:
                 array.flags.writeable = False
 
@@ -371,7 +384,8 @@ def generate_output(
 
     Args:
         image (numpy.ndarray of numpy.uint8):
-            Input image, 2-D gray or BGR(A) colour. Not modified.
+            Input image, 2-D gray or BGR(A) colour. Not modified. Its gray is
+            all that is read unless ``RenderParams.takes_color``.
         params (scantailor.filters.output.params.Params): Output parameters.
         dewarper (Any): The page's dewarper, or a function
             that builds it from the illumination-normalised gray page. Used

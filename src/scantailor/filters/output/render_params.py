@@ -111,6 +111,11 @@ class RenderParams:
         """True if output is purely binary (not mixed mode)."""
         return self.need_binarization and not self.mixed_output
 
+    @property
+    def takes_color(self) -> bool:
+        """True if the page's colours reach the output, not only its gray."""
+        return not self.binary_output or self.color_segmentation
+
     def needs_smoothing(self) -> bool:
         """True if any smoothing is enabled."""
         return self.savitzky_golay_smoothing or self.morphological_smoothing
