@@ -482,7 +482,7 @@ def _distance_to_ink(
     The selected borders lie one pixel outside the image.
 
     Returns:
-        numpy.ndarray of numpy.float32: Euclidean distances; a large constant when there
+        numpy.ndarray of numpy.float32: Distances; a large constant when there
             is nothing to measure to.
     """
     padded = np.zeros((ink.shape[0] + 2, ink.shape[1] + 2), dtype=bool)
@@ -497,10 +497,8 @@ def _distance_to_ink(
 
 
 def _distance_to_zero(mask: NDArray[np.bool_]) -> NDArray[np.float32]:
-    """Exact Euclidean distance from every True pixel to the nearest False one."""
-    distance = cv2.distanceTransform(
-        mask.view(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE
-    )
+    """Distance from every True pixel to the nearest False one, within 2 percent."""
+    distance = cv2.distanceTransform(mask.view(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_5)
     return np.asarray(distance, dtype=np.float32)
 
 
@@ -769,7 +767,7 @@ def _segment_garbage(
 
 
 def _distance_to_seeds(seeds: NDArray[np.bool_]) -> NDArray[np.float32]:
-    """Exact Euclidean distance from every pixel to the nearest seed, inf if none."""
+    """Distance from every pixel to the nearest seed, inf if there is none."""
     if not seeds.any():
         return np.full(seeds.shape, np.inf, dtype=np.float32)
     return _distance_to_zero(~seeds)

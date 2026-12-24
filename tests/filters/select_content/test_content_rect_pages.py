@@ -69,4 +69,4 @@ def test_distance_to_ink_inside_a_crop_matches_the_whole_image() -> None:
     whole = _distance_to_ink(ink)[rows, columns]
     cropped = _distance_to_ink(ink[rows, columns])
 
-    assert np.array_equal(whole, cropped)
+    np.testing.assert_allclose(whole, cropped, rtol=1e-6)

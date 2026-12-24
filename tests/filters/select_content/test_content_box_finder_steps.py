@@ -161,14 +161,17 @@ class TestRemoveBlocksTouchingBorders:
 
 
 class TestDistanceToInk:
-    def test_distance_is_euclidean(self) -> None:
-        ink = np.zeros((11, 11), dtype=bool)
-        ink[5, 5] = True
+    def test_distance_is_euclidean_within_2_percent_in_every_direction(self):
+        ink = np.zeros((401, 401), dtype=bool)
+        ink[200, 200] = True
+        rows, cols = np.indices(ink.shape)
+        far = ~ink
 
         distance = finder._distance_to_ink(ink)
 
-        assert distance[5, 8] == pytest.approx(3.0, abs=1e-4)
-        assert distance[8, 9] == pytest.approx(5.0, abs=1e-4)
+        exact = np.hypot(rows - 200, cols - 200)
+        assert distance[200, 200] == 0
+        assert np.abs(distance[far] / exact[far] - 1).max() < 0.02
 
     def test_selected_borders_lie_one_pixel_outside(self) -> None:
         ink = np.zeros((6, 20), dtype=bool)
@@ -303,7 +306,10 @@ class TestSegmentGarbage:
 
     @pytest.mark.parametrize("seed", range(4))
     def test_garbage_joins_the_nearest_kind_of_seed(self, seed: int) -> None:
-        """Brute-force nearest seeds on blobs that touch the edges of a small image."""
+        """Brute-force nearest seeds on blobs that touch the edges of a small image.
+
+        A pixel almost as far from one kind as from the other may join either.
+        """
         rng = np.random.default_rng(seed)
         garbage = cv2.dilate(
             (rng.random((40, 50)) < 0.03).view(np.uint8), np.ones((5, 5), np.uint8)
@@ -318,21 +324,23 @@ class TestSegmentGarbage:
 
         rows, cols = np.indices(garbage.shape)
 
-        def squared_distance(seeds: np.ndarray) -> np.ndarray:
+        def distance_to(seeds: np.ndarray) -> np.ndarray:
             seed_rows, seed_cols = np.nonzero(seeds)
             if seed_rows.size == 0:
                 return np.full(garbage.shape, np.inf)
-            return (
-                (rows[..., None] - seed_rows) ** 2 + (cols[..., None] - seed_cols) ** 2
+            return np.hypot(
+                rows[..., None] - seed_rows, cols[..., None] - seed_cols
             ).min(axis=-1)
 
-        nearer_vertical = squared_distance(vertical_seeds) < squared_distance(
-            horizontal_seeds
-        )
+        to_vertical = distance_to(vertical_seeds)
+        to_horizontal = distance_to(horizontal_seeds)
         reached = finder._fill_from_seeds(vertical_seeds | horizontal_seeds, garbage, 8)
-        assert reached.any()
-        assert np.array_equal(vertical & reached, reached & nearer_vertical)
-        assert np.array_equal(horizontal & reached, reached & ~nearer_vertical)
+        clearly_vertical = reached & (to_vertical < 0.96 * to_horizontal)
+        clearly_horizontal = reached & (to_horizontal < 0.96 * to_vertical)
+        assert clearly_vertical.any() and clearly_horizontal.any()
+        assert np.array_equal(vertical & reached, reached & ~horizontal)
+        assert vertical[clearly_vertical].all()
+        assert horizontal[clearly_horizontal].all()
 
 
 class TestTrim:
