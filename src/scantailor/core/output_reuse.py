@@ -36,6 +36,19 @@ OUTPUT_FILES_LOCK = threading.Lock()
 # Stage-wide values that only steer the interactive view, never a page's pixels.
 _VIEW_ONLY_DEFAULTS = frozenset({"page_layout_middle_rect_shown", "page_layout_guides"})
 
+# Stage-wide values that reach a page only through its effective parameters or,
+# for the frozen size, through the aggregate size. The digest has both.
+_DEFAULTS_COUNTED_PER_PAGE = frozenset(
+    {
+        "page_split_layout_type",
+        "output_dpi",
+        "output_color_mode",
+        "output_despeckle_level",
+        "deskew_auto_oblique",
+        "page_layout_frozen_aggregate_size",
+    }
+)
+
 
 def output_params_hash(
     stages: StageSequence,
@@ -50,9 +63,10 @@ def output_params_hash(
     """Digest everything that decides how a page's output files come out.
 
     That is the page's effective parameters at every stage, the stage-wide
-    defaults, the aggregate page size when the page is aligned with the others,
-    the resolution it is read at, the TIFF compression it is written with and,
-    unless the user chose the page's polarity, whether Output measures it.
+    values that detection reads directly, the aggregate page size when the page
+    is aligned with the others, the resolution it is read at, the TIFF
+    compression it is written with and, unless the user chose the page's
+    polarity, whether Output measures it.
 
     Args:
         stages (StageSequence): Settings the page would be rendered with.
@@ -74,7 +88,7 @@ def output_params_hash(
     defaults = {
         key: value
         for key, value in collect_stage_defaults(stages).items()
-        if key not in _VIEW_ONLY_DEFAULTS
+        if key not in _VIEW_ONLY_DEFAULTS | _DEFAULTS_COUNTED_PER_PAGE
     }
     params = collect_effective_stage_params(stages, [page])
     for entry in params[STAGE_KEYS[FilterStage.DESKEW]]:
