@@ -14,7 +14,7 @@ subclasses draw overlays and handle their own handles.
 
 import math
 from enum import IntFlag, auto
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -24,6 +24,8 @@ from PySide6.QtCore import (
     QCoreApplication,
     QPointF,
     QRectF,
+    QSize,
+    QSizeF,
     Qt,
     QTimer,
     Signal,
@@ -69,6 +71,13 @@ _PIXEL_FORMATS = {
     (3, 3, True): QImage.Format.Format_BGR888,
     (3, 4, False): QImage.Format.Format_RGBA8888,
 }
+
+
+class _KeptView(NamedTuple):
+    """The page as the viewport shows it, and everything that decided its pixels."""
+
+    drawn_from: tuple[object, ...]
+    picture: QPixmap
 
 
 class Edge(IntFlag):
@@ -216,6 +225,7 @@ class ImageViewBase(QtWidgets.QAbstractScrollArea):
         self._pixmap: QPixmap | None = None
         self._pixmap_to_image = QTransform()
         self._hq_ready = False
+        self._kept_view: _KeptView | None = None
 
         self._image_to_virtual = QTransform()
         self._virtual_to_image = QTransform()
@@ -272,6 +282,7 @@ class ImageViewBase(QtWidgets.QAbstractScrollArea):
 
         self._image = image
         self._hq_ready = False
+        self._kept_view = None
         if downscaled_image is not None:
             self._pixmap = QPixmap.fromImage(downscaled_image)
             scale = image.width() / max(1, downscaled_image.width())
@@ -601,7 +612,54 @@ class ImageViewBase(QtWidgets.QAbstractScrollArea):
     def _paint_image(self, painter: QPainter) -> None:
         if self._image is None or self._pixmap is None:
             return
+        if self._hq_ready:
+            self._paint_sharp_image(painter)
+        else:
+            self._kept_view = None
+            self._draw_image(painter)
 
+    def _paint_sharp_image(self, painter: QPainter) -> None:
+        """Draw the full-size image, resampling it only when its pixels would change.
+
+        One picture of the viewport is kept, so an overlay can repaint, for
+        example while a box is dragged, without the page being resampled.
+        """
+        assert self._image is not None
+        viewport = self.viewport()
+        assert viewport is not None
+        ratio = painter.device().devicePixelRatioF()
+        # On a fractionally scaled screen the viewport can start between two
+        # device pixels, which shifts how the image is resampled.
+        origin = painter.deviceTransform().map(QPointF(0, 0))
+        inset = QPointF(origin.x() % 1.0, origin.y() % 1.0) / ratio
+        background = viewport.palette().brush(viewport.backgroundRole())
+        drawn_from = (
+            self._image.cacheKey(),
+            self._image_to_virtual,
+            self._virtual_to_widget,
+            self._virtual_crop_area,
+            viewport.size(),
+            ratio,
+            inset,
+            background,
+        )
+        if self._kept_view is None or self._kept_view.drawn_from != drawn_from:
+            self._kept_view = None
+            # The extra pixel makes room for the inset.
+            size = (QSizeF(viewport.size()) * ratio).toSize() + QSize(1, 1)
+            picture = QPixmap(size)
+            picture.setDevicePixelRatio(ratio)
+            picture.fill(background.color())
+            page_painter = QPainter(picture)
+            page_painter.translate(inset)
+            self._draw_image(page_painter)
+            page_painter.end()
+            self._kept_view = _KeptView(drawn_from, picture)
+        painter.drawPixmap(-inset, self._kept_view.picture)
+
+    def _draw_image(self, painter: QPainter) -> None:
+        """Resample the full-size image, or its small copy while the view changes."""
+        assert self._image is not None and self._pixmap is not None
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         if not self._virtual_crop_area.isEmpty():
@@ -611,10 +669,12 @@ class ImageViewBase(QtWidgets.QAbstractScrollArea):
             painter.setClipPath(clip)
 
         if self._hq_ready:
-            painter.setTransform(self.image_to_widget())
+            painter.setTransform(self.image_to_widget(), combine=True)
             painter.drawImage(0, 0, self._image)
         else:
-            painter.setTransform(self._pixmap_to_image * self.image_to_widget())
+            painter.setTransform(
+                self._pixmap_to_image * self.image_to_widget(), combine=True
+            )
             painter.drawPixmap(0, 0, self._pixmap)
         painter.restore()
 
@@ -676,6 +736,15 @@ class ImageViewBase(QtWidgets.QAbstractScrollArea):
         Args:
             painter (QPainter): Painter on the viewport, in widget coordinates.
         """
+
+    def hideEvent(self, event: QtGui.QHideEvent) -> None:
+        """Free the kept picture of the page while nothing is shown.
+
+        Args:
+            event (QtGui.QHideEvent): The hide event.
+        """
+        super().hideEvent(event)
+        self._kept_view = None
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         """Keep the image fitted, or the view position valid, after a resize.
