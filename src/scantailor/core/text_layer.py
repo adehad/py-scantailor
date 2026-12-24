@@ -39,6 +39,7 @@ _TEXT_STATE_OPERATORS: Final = frozenset({"Tc", "Tw", "Tz", "TL", "Tf", "Ts"})
 _MIN_DETERMINANT: Final = 1e-12
 _DIRECT_OBJECT: Final = (0, 0)
 _MAX_FORM_DEPTH: Final = 12
+_SHOWS_TEXT: Final = frozenset({"Tj", "TJ", "'", '"'})
 # pdfium extracts no text from codes below 0x21, so the codes of a generated
 # font start there.
 _FIRST_CODE: Final = 0x21
@@ -511,7 +512,7 @@ def _extract_layer(source: pikepdf.Pdf, job: TextLayerJob) -> TextLayerData | No
     page = source.pages[job.page_index]
     collector = _TextCollector()
     collector.collect(page)
-    if not collector.output:
+    if not any(str(i.operator) in _SHOWS_TEXT for i in collector.output):
         logger.info("Page {}: no text to carry over", job.page_index)
         return None
 
