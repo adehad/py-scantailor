@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import numpy as np
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 from pytestqt.qtbot import QtBot
 
 from scantailor.app.ui import page_renderer
@@ -247,13 +247,20 @@ def test_failed_debug_render_deletes_its_files(
     assert project_window.renderer.wait_for_done(RENDER_TIMEOUT_MS)
     monkeypatch.setattr(page_renderer, "render_page_with_model", failing_render)
     project_window.debug = True
+    left_when_reported: list[int] = []
+    # A direct connection runs on the worker, before it does anything more.
+    project_window.renderer._signals.failed.connect(
+        lambda *_args: left_when_reported.append(len(made[0].images)),
+        QtCore.Qt.ConnectionType.DirectConnection,
+    )
 
     with qtbot.waitSignal(
         project_window.renderer.render_failed, timeout=RENDER_TIMEOUT_MS
     ):
         project_window._request_render()
 
-    assert made and made[0].images == ()
+    qtbot.waitUntil(lambda: bool(left_when_reported))
+    assert left_when_reported == [0]
     assert project_window.debug_image_tabs.count() == 0
 
 
