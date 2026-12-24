@@ -943,7 +943,7 @@ def test_a_batch_reprices_its_pages_after_page_split_lists_new_ones(
         batch, "largest_page_bytes", lambda stages, pages, *args: len(pages)
     )
     monkeypatch.setattr(batch, "memory_worker_limit", lambda workers, page: page)
-    monkeypatch.setattr(batch, "_split_images", lambda *args: halves)
+    monkeypatch.setattr(batch, "_split_images", lambda *args: (halves, set()))
     monkeypatch.setattr(batch, "_detect_geometry", lambda *args: list(args[1]))
     monkeypatch.setattr(batch, "_render_ready_pages", fake_render)
     monkeypatch.setattr(batch, "spawn_pool", _NoPool)
