@@ -15,7 +15,7 @@ import numpy as np
 
 from scantailor.core.batch import DEFAULT_DPI
 from scantailor.core.default_params import DefaultParams
-from scantailor.core.models import ImageId, OrthogonalRotation, PageId, SubPage
+from scantailor.core.models import Dpi, ImageId, OrthogonalRotation, PageId, SubPage
 from scantailor.core.page_geometry import build_transformation
 from scantailor.core.pipeline import PipelineOptions, fix_aggregate_page_size
 from scantailor.core.project import ImageInfo, ImageMetadata, Project
@@ -386,7 +386,8 @@ def propagate_content_boxes(project: Project, stages: StageSequence) -> None:
     Pages that Select Content has already measured have their geometry worked
     out from the stored parameters, without detection and without reading
     pixels. Pages it has not measured lose any geometry recorded earlier, so
-    the output size is known to be incomplete.
+    the output size is known to be incomplete. Pages that nothing changed for
+    since the last call are left as they are.
 
     Args:
         project (Project): The open project.
@@ -410,10 +411,35 @@ def _propagate_content_box(
         _forget_geometry(stages, page)
         return
     dpi = metadata.dpi if metadata.is_dpi_ok() else DEFAULT_DPI
+    source = _geometry_source(stages, page, metadata, dpi)
+    layout = stages.page_layout_filter.settings
+    if layout.has_geometry_from(page, source):
+        return
     stored_only = PipelineOptions(start_stage=FilterStage.OUTPUT, dpi=dpi)
     # Only the image size matters when nothing is detected.
     blank = np.zeros((metadata.height, metadata.width), dtype=np.uint8)
-    fix_aggregate_page_size([(blank, page)], stages, stored_only)
+    with layout.recording_geometry_source(page, source):
+        fix_aggregate_page_size([(blank, page)], stages, stored_only)
+
+
+def _geometry_source(
+    stages: StageSequence, page: PageId, metadata: ImageMetadata, dpi: Dpi | float
+) -> tuple[object, ...]:
+    """Everything the stages up to Margins work a page's geometry out from.
+
+    Each filter answers with its project-wide default for a page without
+    parameters, so a changed default counts as a change of the page.
+    """
+    orientation = stages.fix_orientation_filter
+    return (
+        (metadata.width, metadata.height),
+        dpi,
+        orientation.get_rotation(page.image_id),
+        orientation.get_trim(page.image_id),
+        stages.page_split_filter.get_params(page),
+        stages.deskew_filter.get_params(page),
+        stages.select_content_filter.get_params(page),
+    )
 
 
 def seed_new_pages(

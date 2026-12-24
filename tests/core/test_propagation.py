@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from scantailor.core import propagation
 from scantailor.core.models import (
     Dpi,
     ImageId,
@@ -343,6 +344,126 @@ class TestPropagateContentBoxes:
         page = project.get_pages()[0]
         assert not stages.deskew_filter.settings.is_params_set(page)
         assert not stages.page_split_filter.settings.is_params_set(page)
+
+
+def _image(project: Project, **update: object) -> None:
+    info = project.images[0]
+    info.metadata = info.metadata.model_copy(update=update)
+
+
+class TestSkippingUnchangedPages:
+    """A page is worked out again exactly when something it depends on changed."""
+
+    @staticmethod
+    def _propagated(*sizes: tuple[int, int]) -> tuple[Project, StageSequence]:
+        """Pages without a page box, so that the outline of the view counts."""
+        project = _project(*sizes)
+        stages = StageSequence()
+        params = SelectContentParams(
+            content_box=ContentBox(x=100, y=100, width=500, height=700)
+        )
+        for page in project.get_pages():
+            stages.select_content_filter.set_params(page, params)
+        propagate_content_boxes(project, stages)
+        return project, stages
+
+    def test_only_the_changed_page_is_worked_out_again(self, monkeypatch):
+        project, stages = self._propagated(*[(800, 1000)] * 3)
+        changed = project.get_pages()[1]
+        worked_out = []
+        run = propagation.fix_aggregate_page_size
+        monkeypatch.setattr(
+            propagation,
+            "fix_aggregate_page_size",
+            lambda images, *args: (worked_out.append(images[0][1]), run(images, *args)),
+        )
+
+        propagate_content_boxes(project, stages)
+        assert worked_out == []
+
+        stages.deskew_filter.set_manual_angle(changed, 3.0)
+        propagate_content_boxes(project, stages)
+        assert worked_out == [changed]
+
+    def test_old_geometry_stored_during_the_pass_is_replaced_by_the_next(
+        self, monkeypatch
+    ):
+        project, stages = self._propagated((800, 1000))
+        page = project.get_pages()[0]
+        settings = stages.page_layout_filter.settings
+        old = settings.get_params(page)
+        stages.deskew_filter.set_manual_angle(page, 3.0)
+        run = propagation.fix_aggregate_page_size
+
+        def run_then_store_old(*args) -> None:
+            run(*args)
+            settings.update_content_size_and_get_aggregate(
+                page, old.page_rect, old.content_rect, old.content_size_mm
+            )
+
+        with monkeypatch.context() as patched:
+            patched.setattr(propagation, "fix_aggregate_page_size", run_then_store_old)
+            propagate_content_boxes(project, stages)
+        assert settings.get_params(page) == old
+
+        propagate_content_boxes(project, stages)
+        assert settings.get_params(page) != old
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            lambda project, _stages, _page: _image(project, width=900),
+            lambda project, _stages, _page: _image(project, dpi=Dpi.uniform(200)),
+            lambda _project, stages, page: stages.fix_orientation_filter.set_rotation(
+                page.image_id, OrthogonalRotation(degrees=90)
+            ),
+            lambda _project, stages, page: stages.fix_orientation_filter.set_trim(
+                page.image_id, ImageTrim(enabled=True, right=60)
+            ),
+            lambda _project, stages, page: stages.page_split_filter.set_params(
+                page,
+                SplitParams(page_layout=PageLayout.single_page_cut(800, 1000, 40, 700)),
+            ),
+            lambda _project, stages, page: stages.deskew_filter.set_manual_angle(
+                page, 3.0
+            ),
+            lambda _project, stages, page: stages.select_content_filter.set_params(
+                page, _select_content_params()
+            ),
+            lambda _project, stages, page: stages.page_layout_filter.set_params(
+                page, stages.page_layout_filter.get_params(page).with_auto_margins()
+            ),
+            lambda _project, stages, page: (
+                stages.page_layout_filter.settings.invalidate_content_size(page)
+            ),
+        ],
+        ids=[
+            "image size",
+            "dpi",
+            "rotation",
+            "trim",
+            "split",
+            "deskew",
+            "content and page box",
+            "auto margins",
+            "geometry forgotten",
+        ],
+    )
+    def test_a_changed_input_gives_the_geometry_of_a_first_visit(self, change):
+        project, stages = self._propagated((800, 1000))
+        page = project.get_pages()[0]
+        settings = stages.page_layout_filter.settings
+        change(project, stages, page)
+        stale = settings.get_params(page)
+
+        propagate_content_boxes(project, stages)
+        revisited = settings.get_params(page)
+
+        settings._geometry_sources.clear()
+        settings.set_params(page, stale)
+        propagate_content_boxes(project, stages)
+        assert revisited == settings.get_params(page)
+        assert revisited != stale
 
 
 class TestCheckEverythingDefined:
