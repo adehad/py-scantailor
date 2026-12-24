@@ -35,6 +35,7 @@ from scantailor.core.settings import (
 )
 from scantailor.core.stage_sequence import StageSequence
 from scantailor.filters.output.color_mode import ColorMode
+from scantailor.filters.output.despeckle import DespeckleLevel
 from scantailor.filters.output.dewarping_options import DewarpingMode, DewarpingOptions
 from scantailor.filters.page_layout.alignment import Alignment
 from scantailor.filters.page_layout.params import ContentSize, Params
@@ -203,6 +204,31 @@ class TestOutputParamsHash:
             update={"dpi": 300, "measures_polarity": True, "content_based": True}
         )
         deskew.set_params(page, params.model_copy(update={"dependencies": found}))
+
+        assert _hash(stages, page) == before
+
+    def test_freezing_the_shared_size_at_its_value_leaves_the_hash_alone(
+        self, stages, page
+    ):
+        _grow_content(stages, page, width_mm=100.0)
+        before = _hash(stages, page)
+
+        stages.page_layout_filter.settings.set_aggregate_hard_size_frozen(True)
+
+        assert _hash(stages, page) == before
+
+    def test_defaults_of_new_pages_leave_a_page_with_its_own_parameters_alone(
+        self, stages, page
+    ):
+        stages.output_filter.set_color_mode(page, ColorMode.MIXED)
+        before = _hash(stages, page)
+
+        output = stages.output_filter.settings
+        output.set_default_dpi(Dpi.uniform(400))
+        output.set_default_color_mode(ColorMode.COLOR_GRAYSCALE)
+        output.set_default_despeckle_level(DespeckleLevel.AGGRESSIVE)
+        stages.page_split_filter.settings.set_default_layout_type(LayoutType.TWO_PAGES)
+        stages.deskew_filter.auto_oblique_default = True
 
         assert _hash(stages, page) == before
 
