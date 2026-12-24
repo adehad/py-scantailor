@@ -4,6 +4,7 @@ import contextlib
 import enum
 import pathlib
 from collections.abc import Callable, Collection, Hashable, Iterable
+from dataclasses import replace
 from typing import Any, cast
 
 from loguru import logger as _LOG
@@ -56,10 +57,12 @@ from scantailor.app.ui.dialogs.split_mode import SplitModeDialog
 from scantailor.app.ui.icons import icon
 from scantailor.app.ui.page_renderer import (
     PageRenderer,
+    WrittenOutput,
     release_thumbnail_memory,
     render_thumbnail,
     shrink_to_thumbnail,
     thumbnail_file_digest,
+    thumbnail_from_output_file,
 )
 from scantailor.app.ui.panels.new_open_project import NewOpenProjectPanel
 from scantailor.app.ui.pdf_worker import (
@@ -416,6 +419,7 @@ class MainWindowManager:
         self._thumbnail_versions: dict[PageId, int] = {}
         # Replaced, never changed in place, as thumbnail workers read it.
         self._removed_halves: dict[ImageId, tuple[bool, bool]] = {}
+        self._written_output = WrittenOutput()
         self.batch_runner = BatchRunner(self.ui)
         self.batch_runner.detected.connect(self._on_batch_detected)
         self.batch_runner.pages_listed.connect(self._on_batch_pages_listed)
@@ -690,7 +694,8 @@ class MainWindowManager:
 
         The render the user is waiting for goes first. When that render is of
         this page and stage with the same parameters, its image is shrunk
-        instead of running the pipeline again. A Page Split thumbnail stands
+        instead of running the pipeline again. An Output thumbnail is made from
+        the file a batch wrote while that is current. A Page Split thumbnail stands
         for the whole scan; ``render_thumbnail`` shows it as the Page Split view
         does.
         """
@@ -701,6 +706,16 @@ class MainWindowManager:
         )
         if shown is not None:
             return shrink_to_thumbnail(shown, QtCore.QSize(*size.box))
+        if end_stage == FilterStage.OUTPUT:
+            thumbnail = thumbnail_from_output_file(
+                page,
+                self.stages,
+                QtCore.QSize(*size.box),
+                self._written_output,
+                self._dpi_overrides,
+            )
+            if thumbnail is not None:
+                return thumbnail
         return render_thumbnail(
             page,
             self.stages,
@@ -722,6 +737,23 @@ class MainWindowManager:
             self._panels.set_dpi_overrides(self._dpi_overrides)
             self._show_source_image_info()
         self._show_source_dpi()
+
+    def _refresh_written_output(self) -> None:
+        """Snapshot the project's output files on the GUI thread for the workers."""
+        project = self.project
+        self._written_output = (
+            WrittenOutput()
+            if project is None
+            else WrittenOutput(
+                project.output_directory,
+                output_file_names(
+                    project.get_pages(),
+                    project.layout_direction,
+                    project.output_file_label_map(),
+                ),
+                project.output_record_map(),
+            )
+        )
 
     def _thumbnail_digest(self, page: PageId, stage: str) -> Hashable:
         """Return what identifies the parameters a page's thumbnail was made with.
@@ -780,6 +812,7 @@ class MainWindowManager:
                 if info.left_half_removed or info.right_half_removed
             }
         )
+        self._refresh_written_output()
         self.thumbnails.set_cache_directory(thumbnail_cache_directory(project))
         self.thumbnails.set_project(project)
 
@@ -2167,6 +2200,11 @@ class MainWindowManager:
                 self._on_source_decoded(event.page.image_id, *size)
         if self.batch_dialog is not None:
             self.batch_dialog.add_result(event)
+        if isinstance(event, PageDone) and event.record is not None:
+            written = self._written_output
+            self._written_output = replace(
+                written, records={**written.records, event.page: event.record}
+            )
         self._invalidate_thumbnails(event.page)
 
     def _on_batch_finished(self, result: BatchResult) -> None:
@@ -2175,6 +2213,7 @@ class MainWindowManager:
         if self.project is not None:
             self.project.forget_output_records(result.replaced)
             self.project.set_output_records(result.output_records)
+            self._refresh_written_output()
             for page, info in result.render_info.items():
                 self.project.set_text_geometry(
                     page,

@@ -5,15 +5,28 @@ import os
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 from PIL import Image
 
-from scantailor.core.batch import PageDone, run_batch, spawn_pool
+from scantailor.core.batch import (
+    PageDone,
+    erase_output_files,
+    rename_split_outputs,
+    run_batch,
+    spawn_pool,
+)
 from scantailor.core.image_io import load_image, write_image
-from scantailor.core.models import Dpi, ImageId, OrthogonalRotation, PageId
-from scantailor.core.output_reuse import build_record, is_reusable, output_params_hash
+from scantailor.core.models import Dpi, ImageId, OrthogonalRotation, PageId, SubPage
+from scantailor.core.output_reuse import (
+    OUTPUT_FILES_LOCK,
+    build_record,
+    is_reusable,
+    output_params_hash,
+    read_reusable,
+)
 from scantailor.core.project import FileStamp, ImageInfo, PageOutputRecord, Project
 from scantailor.core.settings import (
     BlackOnWhiteDetection,
@@ -281,6 +294,96 @@ class TestIsReusable:
         assert build_record(page, "digest", out, [out / "scan.tif"]) is None
 
 
+def test_a_file_replaced_while_it_is_read_is_not_used(tmp_path, page, monkeypatch):
+    path = _write_output(tmp_path)
+    record = build_record(page, "digest", tmp_path, [path])
+    assert record is not None
+    contents = path.read_bytes()
+    assert read_reusable(record, "digest", tmp_path, "scan.tif") == contents
+
+    def read_then_replace(self: Path) -> bytes:
+        _touch_later(self)
+        return contents
+
+    monkeypatch.setattr(Path, "read_bytes", read_then_replace)
+
+    assert read_reusable(record, "digest", tmp_path, "scan.tif") is None
+
+
+def test_a_file_deleted_just_before_it_is_read_is_not_used(tmp_path, page, monkeypatch):
+    record = build_record(page, "digest", tmp_path, [_write_output(tmp_path)])
+    assert record is not None
+
+    def deleted(self: Path) -> bytes:
+        raise FileNotFoundError(self)
+
+    monkeypatch.setattr(Path, "read_bytes", deleted)
+
+    assert read_reusable(record, "digest", tmp_path, "scan.tif") is None
+
+
+def test_an_output_file_in_use_elsewhere_does_not_stop_the_others(
+    tmp_path, page, monkeypatch
+):
+    left = page.model_copy(update={"sub_page": SubPage.LEFT_PAGE})
+    in_use = _write_output(tmp_path, "scan_1L.tif")
+    layer = _write_output(tmp_path, "foreground/scan_1L.tif")
+    replace, unlink = os.replace, Path.unlink
+
+    def refuse(path: Path) -> None:
+        if path == in_use:
+            raise PermissionError(path)
+
+    def replace_unless_in_use(source: Path, target: Path) -> None:
+        refuse(source)
+        replace(source, target)
+
+    def unlink_unless_in_use(self: Path, missing_ok: bool = False) -> None:
+        refuse(self)
+        unlink(self, missing_ok)
+
+    monkeypatch.setattr(os, "replace", replace_unless_in_use)
+    monkeypatch.setattr(Path, "unlink", unlink_unless_in_use)
+
+    renamed = rename_split_outputs(tmp_path, [left], "LTR", "RTL")
+    assert [source for source, _ in renamed] == [layer]
+
+    _write_output(tmp_path, "foreground/scan_1L.tif")
+    assert erase_output_files([left], tmp_path, [left]) == [layer]
+    assert in_use.exists()
+
+
+def test_an_output_file_is_never_renamed_or_deleted_while_it_is_read(
+    tmp_path, page, monkeypatch
+):
+    """Windows refuses both while another thread has the file open."""
+    left = page.model_copy(update={"sub_page": SubPage.LEFT_PAGE})
+    record = build_record(
+        page, "digest", tmp_path, [_write_output(tmp_path, "scan_1L.tif")]
+    )
+    assert record is not None
+    locked: dict[str, bool] = {}
+
+    def spy(owner: Any, name: str) -> None:
+        original = getattr(owner, name)
+
+        def noted(*args: Any, **kwargs: Any) -> Any:
+            locked[name] = OUTPUT_FILES_LOCK.locked()
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, noted)
+
+    spy(Path, "read_bytes")
+    spy(os, "replace")
+    spy(Path, "unlink")
+
+    assert read_reusable(record, "digest", tmp_path, "scan_1L.tif") is not None
+    assert rename_split_outputs(tmp_path, [left], "LTR", "RTL")
+    assert erase_output_files([left], tmp_path, [left], "RTL")
+
+    assert locked == {"read_bytes": True, "replace": True, "unlink": True}
+
+
 class TestProjectOutputRecords:
     def _project(self, page: PageId, tmp_path: Path) -> Project:
         project = Project(
@@ -403,6 +506,7 @@ class TestBatchKeepsUnchangedOutput:
         done = [e for e in events if isinstance(e, PageDone)]
         assert len(done) == len(pages)
         assert all(e.reused for e in done)
+        assert {e.page: e.record for e in done} == second.output_records
 
     def test_edited_page_is_rendered_and_the_other_kept(
         self, tmp_path, stages, pages, pool
