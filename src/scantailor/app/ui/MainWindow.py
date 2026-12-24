@@ -2584,8 +2584,9 @@ class MainWindowManager:
             project (Project): The project, updated in place.
             relinker (Relinker): The chosen mapping.
         """
-        project.remap_image_paths(relinker.substitute)
-        project.output_directory = relinker.substitute(project.output_directory)
+        if not relinker.is_empty():
+            project.remap_image_paths(relinker.substitute)
+            project.output_directory = relinker.substitute(project.output_directory)
         _create_directory(project.output_directory)
 
     def _relink_missing_images(self, project: Project) -> Relinker | None:
