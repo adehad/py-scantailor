@@ -15,6 +15,7 @@ from pydantic import BaseModel, ValidationError
 
 from scantailor.core import pipeline
 from scantailor.core.debug_images import DebugImages
+from scantailor.core.estimate_background import working_size
 from scantailor.core.models import ImageId, OrthogonalRotation, PageId, SubPage
 from scantailor.core.pipeline import (
     OutputMemo,
@@ -315,6 +316,36 @@ def test_a_render_after_changing_the_geometry_or_changing_it_back_is_a_fresh_one
 
     assert _different(original, changed)
     _assert_same_as_fresh(before, memo)
+
+
+def test_the_small_sheet_shows_what_the_whole_view_shows():
+    memo, views = OutputMemo(), []
+    for fill_margins in (True, False):
+        stages = _stages(
+            **{"dewarping.mode": "off", "color_common.fill_margins": fill_margins}
+        )
+        stages.page_layout_filter.set_uniform_margins(PAGE, 15.0)
+        _render(stages, memo)
+        views.append(memo.last)
+    cut, whole = views[0].cut, views[1].gray_view
+
+    small = cv2.resize(whole, working_size(whole.shape), interpolation=cv2.INTER_AREA)
+
+    assert cv2.absdiff(cut.small_sheet, small).mean() < 3
+
+
+def test_a_threshold_that_reads_farther_gets_a_larger_part_of_the_sheet():
+    stages = _stages(**{"dewarping.mode": "off", "color_common.fill_margins": True})
+    stages.page_layout_filter.set_uniform_margins(PAGE, 15.0)
+    memo = OutputMemo()
+    _render(stages, memo)
+    otsu = memo.last.cut.area
+    _change(stages, {"binarization.method": "sauvola", "binarization.window_size": 151})
+
+    _assert_same_as_fresh(stages, memo)
+
+    assert np.all(np.greater(memo.last.cut.area.shape, otsu.shape))
+    assert memo.last.gray_view.shape == memo.last.cut.area.shape
 
 
 def test_a_page_left_blank_reports_no_curves_of_an_earlier_render():

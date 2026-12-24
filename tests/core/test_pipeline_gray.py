@@ -14,6 +14,7 @@ from scantailor.core.content_mask import render_page_at_dpi
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.pipeline import PipelineOptions, process_page
 from scantailor.core.settings import BlackOnWhiteDetection
+from scantailor.core.sheet_area import SheetArea
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.core.transformation import ImageTransformation, render_transformed
 from scantailor.filters.deskew.filter import Filter as DeskewFilter
@@ -123,6 +124,14 @@ def test_the_detection_view_is_the_gray_source_resampled(
     view = state.detection_view(BlackOnWhiteDetection())
 
     np.testing.assert_array_equal(view, render_transformed(gray, state.xform))
+
+
+def test_a_gray_view_of_one_part_is_not_returned_for_another():
+    state = pipeline._PageState(np.zeros((60, 80), np.uint8), 300.0)
+    state.gray_view(SheetArea((60, 80), slice(10, 50), slice(20, 70)))
+
+    with pytest.raises(ValueError, match="gray view held"):
+        state.gray_view()
 
 
 def _render(

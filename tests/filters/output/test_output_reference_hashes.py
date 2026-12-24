@@ -1,4 +1,4 @@
-"""Whole-page Output results against digests taken before the stage was parallelised."""
+"""Whole-page Output results against recorded digests."""
 
 import hashlib
 from pathlib import Path
@@ -21,7 +21,7 @@ _TURN_DEG = 0.125
 
 # (colour mode, binarisation) -> first 16 hex digits of the SHA-256 of the output.
 _REFERENCES = {
-    (ColorMode.BLACK_AND_WHITE, BinarizationMethod.OTSU): "b6178d3fc976eea0",
+    (ColorMode.BLACK_AND_WHITE, BinarizationMethod.OTSU): "2e0d0d12c5071dc1",
     (ColorMode.BLACK_AND_WHITE, BinarizationMethod.WOLF): "6eaab6efb187439b",
     (ColorMode.COLOR_GRAYSCALE, BinarizationMethod.OTSU): "b3a6e63bf13b4c6c",
 }

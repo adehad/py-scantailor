@@ -16,6 +16,7 @@ from numpy.typing import NDArray
 from scantailor.core.debug_images import DebugImages
 from scantailor.core.estimate_background import normalize_illumination_gray
 from scantailor.core.models import Dpi
+from scantailor.core.sheet_area import SheetArea, SheetCut
 from scantailor.core.zones import (
     FillZoneProperties,
     PictureZoneProperties,
@@ -100,6 +101,8 @@ _WHITE = 255
 # smaller output DPI: (largest DPI of the band, window, degree).
 _SMOOTHING_BANDS = ((200, 5, 3), (400, 7, 4), (800, 11, 4))
 _SMOOTHING_ABOVE_BANDS = (11, 2)
+# Least paper kept around the content for black and white output, in pixels.
+_CONTENT_MARGIN = 40
 # Upstream morphologicalSmoothInPlace, in its order, each applied in all four
 # directions: X black, space white, ? either, - black made white, + white made
 # black. The first three remove bumps one pixel high and one to three long,
@@ -192,12 +195,14 @@ class OutputSteps:
         view: The page at output resolution in the scan's colours, before Output
             changes it. None when neither the output nor the view's tabs took it.
         gray_view: The same resampled from the scan's gray; None when the output
-            takes the colours.
+            takes the colours. It is all of the sheet, or the part ``cut`` names.
+        cut: The sheet ``gray_view`` was cut from; None when it is whole.
         detected: The page curves automatic or marginal dewarping found, None in
             place of the model when there are none, with the metrics of
             automatic dewarping. None when nothing was detected.
         post_deskew_angle: The skew measured after dewarping; None before that.
-        gray: Black and white output only: the gray page that is binarised.
+        gray: Black and white output only: the gray page that is binarised, of
+            the size of ``gray_view``.
         was_dewarped: True when ``gray`` and ``ink`` are dewarped.
         keep: The dewarped mask of the kept area that goes with ``gray``; None
             when it was not dewarped or all is kept.
@@ -211,6 +216,7 @@ class OutputSteps:
     black_on_white: bool | None = None
     view: NDArray[np.uint8] | None = None
     gray_view: NDArray[np.uint8] | None = None
+    cut: SheetCut | None = None
     detected: tuple[DistortionModel | None, DewarpMetrics | None] | None = None
     post_deskew_angle: float | None = None
     gray: NDArray[np.uint8] | None = None
@@ -220,11 +226,13 @@ class OutputSteps:
     ink: PackedMask | None = None
     despeckled: PackedMask | None = None
 
-    def start(self, params: Params) -> OutputSteps:
+    def start(self, params: Params, area: SheetArea | None = None) -> OutputSteps:
         """Return the steps a render of the same inputs with ``params`` can skip.
 
         Args:
             params (scantailor.filters.output.params.Params): Output parameters.
+            area (scantailor.core.sheet_area.SheetArea | None): The part of the sheet
+                the render works on; None for all of it.
 
         Returns:
             OutputSteps: A new record without the results that would differ, or
@@ -240,14 +248,16 @@ class OutputSteps:
 
         steps = replace(self, params=params)
         if self.params.output_dpi != params.output_dpi:
-            steps.view = steps.gray_view = None
-        if RenderParams.from_params(params).takes_color:
-            steps.gray_view = None
+            steps.view = None
+        kept_area = None if self.cut is None else self.cut.area
+        moved = self.params.output_dpi != params.output_dpi or kept_area != area
+        if moved or RenderParams.from_params(params).takes_color:
+            steps.gray_view = steps.cut = None
         if not same(_UNREAD_BY_DETECTION):
             steps.detected = None
         if not same(_UNREAD_BY_POST_DESKEW):
             steps.post_deskew_angle = None
-        if not same(_UNREAD_BEFORE_BINARISING):
+        if moved or not same(_UNREAD_BEFORE_BINARISING):
             steps.gray = steps.keep = steps.picture = None
         if self.params.picture_shape != params.picture_shape:
             steps.picture = None
@@ -307,12 +317,14 @@ class _PageLayout:
             None when nothing is to be filled.
         normalized: Illumination-normalised gray of the page, already computed
             (for instance before dewarping); None to compute it when needed.
+        cut: The sheet the image was cut from; None when it is a whole sheet.
     """
 
     page_outline: Polygon | None
     page: Area | None
     keep: Area | None
     normalized: NDArray[np.uint8] | None = None
+    cut: SheetCut | None = None
 
     def draw_page(self) -> NDArray[np.bool_] | None:
         """Return the mask of the page, or None when it covers the image."""
@@ -326,8 +338,11 @@ class _PageLayout:
         content_polygon: Polygon | None,
         page_outline: Polygon | None,
         source_outline: Polygon | None = None,
+        cut: SheetCut | None = None,
     ) -> _PageLayout:
         """Describe the page and the area to keep by their polygons.
+
+        The polygons are given in the sheet's pixels.
 
         Args:
             shape (tuple[int, int]): (height, width) of the image.
@@ -342,10 +357,17 @@ class _PageLayout:
                 Everything outside it is filled with the margin colour, and the
                 background colour is sampled inside it. None means the whole
                 image.
+            cut (SheetCut | None): The sheet the image was cut from; None when
+                the image is a whole sheet.
 
         Returns:
             _PageLayout: The layout.
         """
+        if cut is not None:
+            content_polygon, page_outline, source_outline = (
+                None if polygon is None else cut.area.localized(polygon)
+                for polygon in (content_polygon, page_outline, source_outline)
+            )
         if render.fill_outside_page_box:
             page_outline = None
         page: tuple[Polygon, ...] = () if page_outline is None else (page_outline,)
@@ -359,7 +381,58 @@ class _PageLayout:
             page_outline,
             PolygonArea(shape, page) if page else None,
             PolygonArea(shape, keep) if keep else None,
+            cut=cut,
         )
+
+
+def black_and_white_area(
+    params: Params, content_polygon: Polygon | None, sheet: tuple[int, int]
+) -> SheetArea | None:
+    """Return the part of the sheet whose pixels a page's output depends on.
+
+    That is the content and a margin, for plain black and white output that
+    fills its margins. The margin holds every pixel that the smoothing and the
+    threshold read for a pixel of the content. Any other output reads pixels
+    from the whole sheet: colours and pictures, dewarping, or margins it keeps.
+
+    Args:
+        params (scantailor.filters.output.params.Params): Output parameters.
+        content_polygon (Sequence[tuple[float, float]] | None): Content area in
+            the sheet's pixels; None when all of the sheet is content.
+        sheet (tuple[int, int]): (height, width) of the sheet.
+
+    Returns:
+        scantailor.core.sheet_area.SheetArea | None: The part, or None for the
+        whole sheet.
+    """
+    render = RenderParams.from_params(params)
+    if (
+        render.takes_color
+        or params.needs_dewarping()
+        or not render.fill_margins
+        or content_polygon is None
+    ):
+        return None
+    margin = max(_CONTENT_MARGIN, _binarization_reach(params, render))
+    area = SheetArea.around(content_polygon, margin, sheet)
+    return None if area.shape == sheet or 0 in area.shape else area
+
+
+def _binarization_reach(params: Params, render: RenderParams) -> int:
+    """Return how far from a pixel lie the gray levels that decide its ink.
+
+    Each filter reads up to half its window away, from the result of the one
+    before it. Levels a threshold takes from the whole image do not count.
+    """
+    options = params.color_common
+    reach = 0
+    if options.wiener_coef > 0.0:
+        reach += options.wiener_window_size // 2
+    if render.savitzky_golay_smoothing:
+        reach += _smoothing_window(params.output_dpi)[0] // 2
+    if params.binarization.method != BinarizationMethod.OTSU:
+        reach += params.binarization.window_size // 2
+    return reach
 
 
 def generate_output(
@@ -376,11 +449,13 @@ def generate_output(
     source_outline: Polygon | None = None,
     dbg: DebugImages | None = None,
     steps: OutputSteps | None = None,
+    cut: SheetCut | None = None,
 ) -> OutputResult:
     """Generate the output image according to parameters.
 
-    Polygons and zones are in the coordinates of ``image``. When the page is
-    dewarped, the masks they produce are dewarped with it.
+    Polygons and zones are in the coordinates of the sheet, which is ``image``
+    unless ``cut`` says otherwise. When the page is dewarped, the masks they
+    produce are dewarped with it.
 
     Args:
         image (numpy.ndarray of numpy.uint8):
@@ -420,6 +495,9 @@ def generate_output(
             generation, the illumination estimate and the despeckling.
         steps (OutputSteps | None): Results to take over where they are set, and
             the place to leave this render's. They stay in memory with it.
+        cut (scantailor.core.sheet_area.SheetCut | None): The sheet when ``image``
+            is only the part of it that ``black_and_white_area`` gives; None when
+            ``image`` is all of it.
 
     Returns:
         OutputResult with the processed image.
@@ -427,20 +505,21 @@ def generate_output(
     color_options = color_options or params.color_common
     params = params.with_color_common(color_options)
     render = RenderParams.from_params(params)
+    sheet = image.shape[:2] if cut is None else cut.area.sheet
     if (
         render.fill_margins
         and content_polygon is not None
         and encloses_no_pixel(content_polygon)
     ):
-        return _blank_output(image.shape[:2], render)
+        return _blank_output(sheet, render)
 
     layout = _PageLayout.build(
-        image.shape[:2], render, content_polygon, page_outline, source_outline
+        image.shape[:2], render, content_polygon, page_outline, source_outline, cut
     )
     drawn_zones, auto_zones, layout = _picture_zones_to_draw(
         image, params, render, layout, picture_zones, dbg
     )
-    page = _PageGeometry.build(image, params, layout, drawn_zones, fill_zones)
+    page = _PageGeometry.build(image, params, layout, drawn_zones, fill_zones, sheet)
     # Python frees an array only once no frame refers to it, and the names
     # here would keep the page as it was before dewarping to the end.
     del image, layout
@@ -469,7 +548,13 @@ def generate_output(
         # pixels and masks would only add to it.
         del page
         if ink is None:
-            binary = _binarized_and_cropped(gray, keep, params, dbg)
+            area = None if cut is None else cut.area
+            # Equalised paper is as white as what lies past the outlines, and in
+            # light text on dark that is black, which must not move the level.
+            white = params.black_on_white and not render.normalize_illumination
+            outlines = (page_outline, source_outline) if white else ()
+            around = _pixels_around(area, [o for o in outlines if o is not None])
+            binary = _binarized_and_cropped(gray, keep, params, dbg, area, around)
             del gray, keep
             if render.morphological_smoothing:
                 binary = _morphological_smooth(binary, dbg)
@@ -601,18 +686,18 @@ class _PageGeometry:
         layout: _PageLayout,
         picture_zones: Sequence[Zone],
         fill_zones: Sequence[Zone],
+        sheet: tuple[int, int],
     ) -> _PageGeometry:
-        """Place the zones on the input image's grid."""
-        shape = image.shape[:2]
+        """Place the zones on the sheet, which only black and white output cuts."""
         return cls(
             image=image,
             layout=layout,
             picture_layers=(
-                rasterize_picture_zones(picture_zones, shape)
+                rasterize_picture_zones(picture_zones, sheet)
                 if params.color_mode == ColorMode.MIXED
                 else None
             ),
-            fill_zones=_fill_areas(fill_zones, shape),
+            fill_zones=_fill_areas(fill_zones, sheet),
         )
 
 
@@ -924,6 +1009,9 @@ def _binarization_gray(
     """
     if not params.black_on_white:
         image = _invert_polarity(image)
+        if layout.cut is not None:
+            small_sheet = _invert_polarity(layout.cut.small_sheet)
+            layout = replace(layout, cut=replace(layout.cut, small_sheet=small_sheet))
     gray = bgr_to_gray(image)
     if render.normalize_illumination:
         gray = _normalized_gray(gray, layout, dbg)
@@ -935,11 +1023,25 @@ def _binarization_gray(
     return gray, None if color_page is None else _InkColors(color_page, layout)
 
 
+def _pixels_around(
+    area: SheetArea | None, outlines: Sequence[Polygon]
+) -> tuple[int, int]:
+    """Count a sheet's pixels around an area, inside all outlines and past them."""
+    if area is None or not outlines:
+        return (0 if area is None else area.pixels_around), 0
+    page = draw_area(PolygonArea(area.sheet, tuple(outlines)))
+    within = page[area.rows, area.columns]
+    paper = int(np.count_nonzero(page) - np.count_nonzero(within))
+    return paper, area.pixels_around - paper
+
+
 def _binarized_and_cropped(
     gray: NDArray[np.uint8],
     keep: Area | None,
     params: Params,
     dbg: DebugImages | None = None,
+    area: SheetArea | None = None,
+    around: tuple[int, int] = (0, 0),
 ) -> NDArray[np.uint8]:
     """Binarise a gray page and fill what lies outside the kept area.
 
@@ -949,14 +1051,19 @@ def _binarized_and_cropped(
             kept; None keeps them all.
         params (scantailor.filters.output.params.Params): Output parameters.
         dbg (DebugImages | None): Receives the binary page.
+        area (SheetArea | None): Where ``gray`` lies on the sheet; None when it
+            is all of it.
+        around (tuple[int, int]): As for ``_binarize``.
 
     Returns:
-        numpy.ndarray of numpy.uint8: Binary page, 0 is ink and 255 background.
+        numpy.ndarray of numpy.uint8: Binary sheet, 0 is ink and 255 background.
     """
-    binary = _binarize(gray, params.binarization)
+    binary = _binarize(gray, params.binarization, around)
+    margin = 0 if params.color_common.filling_color == FillingColor.BLACK else 255
     if keep is not None:
-        margin = 0 if params.color_common.filling_color == FillingColor.BLACK else 255
         binary = fill_masked(binary, draw_outside(keep), margin)
+    if area is not None:
+        binary = area.on_sheet(binary, margin)
     if dbg is not None:
         dbg.add(binary, "binarized_and_cropped")
     return binary
@@ -1394,7 +1501,7 @@ def _normalized_gray(
     """Illumination-normalise a gray page, unless that was already done."""
     if layout.normalized is not None:
         return layout.normalized
-    return normalize_illumination_gray(gray, layout.page_outline, dbg)
+    return normalize_illumination_gray(gray, layout.page_outline, dbg, layout.cut)
 
 
 def _apply_fill_zones(
@@ -1460,13 +1567,18 @@ def _wiener_gray(
     return wiener_filter(gray, options.wiener_window_size, 255.0 * options.wiener_coef)
 
 
-def _smooth_gray(gray: NDArray[np.uint8], dpi: Dpi) -> NDArray[np.uint8]:
-    """Savitzky-Golay smooth a gray page with a window suited to its resolution."""
+def _smoothing_window(dpi: Dpi) -> tuple[int, int]:
+    """Return the window side and degree of the smoothing at a resolution."""
     min_dpi = min(dpi.horizontal, dpi.vertical)
-    window, degree = next(
+    return next(
         ((w, d) for limit, w, d in _SMOOTHING_BANDS if min_dpi <= limit),
         _SMOOTHING_ABOVE_BANDS,
     )
+
+
+def _smooth_gray(gray: NDArray[np.uint8], dpi: Dpi) -> NDArray[np.uint8]:
+    """Savitzky-Golay smooth a gray page with a window suited to its resolution."""
+    window, degree = _smoothing_window(dpi)
     return savgol_filter_2d(gray, window, degree, degree)
 
 
@@ -1551,6 +1663,7 @@ _WOLF_FAMILY = {
 def _binarize(
     gray: NDArray[np.uint8],
     options: BinarizationOptions,
+    around: tuple[int, int] = (0, 0),
 ) -> NDArray[np.uint8]:
     """Apply binarization to a grayscale image.
 
@@ -1561,6 +1674,8 @@ def _binarize(
     Args:
         gray (numpy.ndarray of numpy.uint8): 2-D gray image. Not modified.
         options (BinarizationOptions): Binarization options.
+        around (tuple[int, int]): Pixels of paper and of plain white around
+            ``gray``, for the methods that take one level from a histogram.
 
     Returns:
         numpy.ndarray of numpy.uint8:
@@ -1568,7 +1683,7 @@ def _binarize(
     """
     adjustment = options.threshold_adjustment
     if options.method == BinarizationMethod.OTSU:
-        return binarize_otsu(gray, adjustment, _OTSU_BOUNDS)
+        return binarize_otsu(gray, adjustment, _OTSU_BOUNDS, around)
     if options.method == BinarizationMethod.SAUVOLA:
         return binarize_sauvola(
             gray,
@@ -1596,7 +1711,12 @@ def _binarize(
     kep = 0.0 if options.method == BinarizationMethod.BLURDIV else options.edge_div_kep
     kbd = 0.0 if options.method == BinarizationMethod.EDGEPLUS else options.edge_div_kbd
     return binarize_edge_div(
-        gray, window_size=options.window_size, kep=kep, kbd=kbd, delta=adjustment
+        gray,
+        window_size=options.window_size,
+        kep=kep,
+        kbd=kbd,
+        delta=adjustment,
+        around=around,
     )
 
 

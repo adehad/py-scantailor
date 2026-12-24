@@ -69,6 +69,11 @@ Dewarping options
 
 .. automodule:: scantailor.filters.output.dewarping_options
 
+Part of a sheet
+---------------
+
+.. automodule:: scantailor.core.sheet_area
+
 Output generator
 ----------------
 

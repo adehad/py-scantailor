@@ -5,7 +5,10 @@ adjustment as a delta that enters each threshold the way ScanTailor Advanced
 1.2.1 does it.
 """
 
+from functools import partial
+
 import numpy as np
+import pytest
 
 from scantailor.imageproc.binarize import (
     binarize_bradley,
@@ -172,3 +175,49 @@ class TestLocalMethodsTakeDelta:
         binarize_edge_div(image, delta=10.0)
 
         assert np.array_equal(image, before)
+
+
+@pytest.mark.parametrize(
+    "binarize",
+    [
+        pytest.param(binarize_otsu, id="otsu"),
+        pytest.param(partial(binarize_edge_div, kbd=0.0), id="edge-plus"),
+        pytest.param(partial(binarize_edge_div, kep=0.0), id="blur-div"),
+    ],
+)
+def test_paper_counted_around_a_cut_gives_the_ink_of_the_whole_page(binarize):
+    """The cut holds more of a black block than of paper."""
+    page = np.full((700, 700), 232, dtype=np.uint8)
+    page[270:400, 270:430] = 20
+    # Strokes of every gray level between the block's and the paper's.
+    page[410:430, 275:425] = np.linspace(21, 231, 150).astype(np.uint8)
+    cut = np.s_[250:450, 250:450]
+    outside = page.size - page[cut].size
+
+    ink = binarize(page[cut], around=(outside, 0))
+
+    np.testing.assert_array_equal(ink, binarize(page)[cut])
+    assert not np.array_equal(ink, binarize(page[cut]))
+
+
+@pytest.mark.parametrize(
+    "binarize",
+    [
+        pytest.param(binarize_otsu, id="otsu"),
+        # A window of one pixel keeps the seam between paper and white sharp.
+        pytest.param(
+            partial(binarize_edge_div, window_size=1, kep=1.0, kbd=1.0), id="edge-div"
+        ),
+    ],
+)
+def test_white_counted_around_a_cut_gives_the_ink_of_the_whole_page(binarize):
+    page = np.full((4, 460), 255, dtype=np.uint8)
+    page[:, :200] = np.linspace(20, 180, 200).astype(np.uint8)
+    page[:, 200:260] = 180
+    cut = np.s_[:, :260]
+    outside = page.size - page[cut].size
+
+    ink = binarize(page[cut], around=(0, outside))
+
+    np.testing.assert_array_equal(ink, binarize(page)[cut])
+    assert not np.array_equal(ink, binarize(page[cut], around=(outside, 0)))
