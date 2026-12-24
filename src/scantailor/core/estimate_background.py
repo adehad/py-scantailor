@@ -4,7 +4,8 @@ Models the paper background as a smooth polynomial surface fitted to a small
 version of the page after text and shadows have been suppressed morphologically.
 """
 
-from collections.abc import Sequence
+import math
+from collections.abc import Iterator, Sequence
 
 import cv2
 import numpy as np
@@ -12,12 +13,17 @@ from numpy.typing import NDArray
 
 from scantailor.core.debug_images import DebugImages
 from scantailor.imageproc.polynomial_line import fit_polynomial_lines
-from scantailor.imageproc.polynomial_surface import PolynomialSurface, _axis_basis
+from scantailor.imageproc.polynomial_surface import PolynomialSurface
 from scantailor.imageproc.reconstruction import reconstruction
 
-# Longest side of the working image. Fitting at this size is cheap; the surface
-# is then evaluated exactly at every pixel of the page.
+# Longest side of the working image. Fitting at this size is cheap.
 _WORKING_SIZE = 300
+# A large page is averaged down by this whole factor on its way to the working
+# size, which OpenCV does many times faster than by a fraction.
+_FIRST_SHRINK = 8
+# Shortest side that is shrunk this way. OpenCV rounds the size it shrinks to,
+# which can leave out half a block, too much of a narrower page.
+_FIRST_SHRINK_MIN_SIDE = 512
 # Height of the vertical opening that removes letter remnants. Chosen for the
 # working size above.
 _LETTER_REMNANT_OPENING = 20
@@ -34,9 +40,14 @@ _MIN_LINE_COVERAGE_DIVISOR = 4
 SURFACE_HOR_DEGREE = 8
 SURFACE_VERT_DEGREE = 5
 
-# Rows of the page whose background is evaluated and applied together; small
-# enough that the float64 intermediate stays in the CPU cache.
-_BAND_ROWS = 32
+# The background is evaluated at the centre of square blocks of at most this
+# many pixels a side, and interpolated between them.
+_LARGEST_BLOCK = 8
+# Least blocks along the shorter side. The surface is so smooth that
+# interpolating between this many leaves it within about a level.
+_MIN_BLOCKS = 64
+# Rows of blocks interpolated and applied together.
+_BAND_BLOCKS = 32
 
 
 def _fill_dark_holes(image: NDArray[np.uint8]) -> NDArray[np.uint8]:
@@ -133,6 +144,41 @@ def _drop_sparse_lines(mask: NDArray[np.bool_]) -> NDArray[np.bool_]:
     return result
 
 
+def _resized(gray: NDArray[np.uint8], size: tuple[int, int]) -> NDArray[np.uint8]:
+    """Resize a page, in two steps if it is large and shrinks a lot.
+
+    Args:
+        gray (NDArray[np.uint8]): The page. Not modified.
+        size (tuple[int, int]): (width, height) to give it.
+    """
+    height, width = gray.shape
+    interpolation = (
+        cv2.INTER_AREA if max(size) < max(height, width) else cv2.INTER_LINEAR
+    )
+    shrink = 1
+    if (
+        max(size) * _FIRST_SHRINK < max(height, width)
+        and min(height, width) >= _FIRST_SHRINK_MIN_SIDE
+    ):
+        shrink = _FIRST_SHRINK
+        gray = np.asarray(
+            cv2.resize(
+                gray, None, fx=1 / shrink, fy=1 / shrink, interpolation=interpolation
+            ),
+            dtype=np.uint8,
+        )
+    # Both steps are given scales, not sizes. A page is rarely a whole number of
+    # blocks, and fitting the blocks to ``size`` would stretch it.
+    resized = cv2.resize(
+        gray,
+        None,
+        fx=size[0] * shrink / width,
+        fy=size[1] * shrink / height,
+        interpolation=interpolation,
+    )
+    return np.asarray(resized[: size[1], : size[0]], dtype=np.uint8)
+
+
 def estimate_background(
     gray: NDArray[np.uint8],
     area_to_consider: Sequence[tuple[float, float]] | None = None,
@@ -140,7 +186,7 @@ def estimate_background(
 ) -> PolynomialSurface:
     """Estimate the paper background of a page as a polynomial surface.
 
-    The page is scaled to 300 px on its longer side, text and
+    The page is scaled to ``_WORKING_SIZE`` on its longer side, text and
     shadows are suppressed morphologically, outlying pixels are rejected, and a
     degree (8, 5) surface is fitted by least squares to what remains.
 
@@ -170,14 +216,7 @@ def estimate_background(
     # longer side of exactly _WORKING_SIZE.
     factor = _WORKING_SIZE / max(height, width)
     small_size = (max(1, round(width * factor)), max(1, round(height * factor)))
-    small = np.asarray(
-        cv2.resize(
-            gray,
-            small_size,
-            interpolation=cv2.INTER_AREA if factor < 1 else cv2.INTER_LINEAR,
-        ),
-        dtype=np.uint8,
-    )
+    small = _resized(gray, small_size)
     if dbg is not None:
         dbg.add(small, "downscaled")
     background = _suppress_text_and_shadow(small, dbg)
@@ -255,18 +294,36 @@ def raise_above_background(
     return out
 
 
-def _render_band(
-    left_factor: NDArray[np.float64],
-    hor_basis_t: NDArray[np.float64],
-    start: int,
-    stop: int,
-) -> NDArray[np.uint8]:
-    """Evaluate rows ``start:stop`` of a surface, rounded as ``render`` rounds."""
-    values = left_factor[start:stop] @ hor_basis_t
-    values *= 255.0
-    values += 0.5
-    np.clip(values, 0, 255, out=values)
-    return values.astype(np.uint8)
+def _background_bands(
+    surface: PolynomialSurface, shape: tuple[int, int]
+) -> Iterator[tuple[slice, NDArray[np.uint8]]]:
+    """Render a surface a band at a time, interpolating between block centres.
+
+    Args:
+        surface (PolynomialSurface): The background.
+        shape (tuple[int, int]): (height, width) of the page.
+
+    Yields:
+        tuple[slice, NDArray[np.uint8]]: Rows of the page and their background.
+    """
+    height, width = shape
+    block = min(_LARGEST_BLOCK, max(1, min(shape) // _MIN_BLOCKS))
+    # One block more on every side, for the half blocks along the page's edges.
+    rows, columns = (
+        (np.arange(-1.0, math.ceil(size / block) + 1) + 0.5) * block - 0.5
+        for size in shape
+    )
+    centres = surface.levels_at(shape, rows, columns).astype(np.float32)
+    for first in range(0, len(rows) - 2, _BAND_BLOCKS):
+        around = centres[first : first + _BAND_BLOCKS + 2]
+        size = (around.shape[1] * block, around.shape[0] * block)
+        levels = cv2.resize(around, size, interpolation=cv2.INTER_LINEAR)
+        top = first * block
+        stop = min(height, top + (around.shape[0] - 2) * block)
+        inside = levels[block : block + stop - top, block : block + width]
+        # convertScaleAbs would turn a level below 0 into a positive one.
+        clamped = cv2.convertScaleAbs(np.maximum(inside, 0.0))
+        yield slice(top, stop), np.asarray(clamped, dtype=np.uint8)
 
 
 def normalize_illumination_gray(
@@ -281,7 +338,7 @@ def normalize_illumination_gray(
         area_to_consider (Sequence[tuple[float, float]] | None): Polygon limiting
             where the background is sampled; see ``estimate_background``.
         dbg (DebugImages | None): Receives the page, the estimation's images,
-            the background rendered at full size and the normalised page.
+            the background it is divided by and the normalised page.
 
     Returns:
         NDArray[np.uint8]: New array of the same shape in which the estimated
@@ -291,21 +348,14 @@ def normalize_illumination_gray(
         dbg.add(gray, "toBeNormalized")
     surface = estimate_background(gray, area_to_consider, dbg)
     if dbg is not None:
-        dbg.add(surface.render(gray.shape), "background")
-    height, width = gray.shape
-    # Bands give the same values as ``surface.render`` without its full-page
-    # float64 temporaries.
-    left_factor = _axis_basis(height, surface.vert_degree) @ surface.coeffs
-    hor_basis_t = np.ascontiguousarray(_axis_basis(width, surface.hor_degree).T)
+        dbg.add(
+            np.vstack([band for _, band in _background_bands(surface, gray.shape)]),
+            "background",
+        )
     gray = np.ascontiguousarray(gray)
     out = np.empty(gray.shape, dtype=np.uint8)
-    for start in range(0, height, _BAND_ROWS):
-        stop = min(start + _BAND_ROWS, height)
-        _divide_by_background(
-            gray[start:stop],
-            _render_band(left_factor, hor_basis_t, start, stop),
-            out[start:stop],
-        )
+    for rows, background in _background_bands(surface, gray.shape):
+        _divide_by_background(gray[rows], background, out[rows])
     if dbg is not None:
         dbg.add(out, "normalized_illumination")
     return out

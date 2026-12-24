@@ -10,11 +10,21 @@ from numpy.typing import NDArray
 _RIDGE = 1e-5
 
 
-def _axis_basis(num_values: int, degree: int) -> NDArray[np.float64]:
-    """Return powers of positions in [0, 1], shape (num_values, degree + 1)."""
+def _axis_basis(
+    num_values: int, degree: int, pixels: NDArray[np.float64] | None = None
+) -> NDArray[np.float64]:
+    """Return powers of the positions of pixels along an axis, one row per pixel.
+
+    Args:
+        num_values (int): Pixels the axis has; the first is at 0, the last at 1.
+        degree (int): Highest power.
+        pixels (NDArray[np.float64] | None): Pixel coordinates, which may be
+            fractional; None means all of the axis.
+    """
+    if pixels is None:
+        pixels = np.arange(num_values, dtype=np.float64)
     scale = 1.0 / (num_values - 1) if num_values > 1 else 0.0
-    positions = np.arange(num_values, dtype=np.float64) * scale
-    return np.vander(positions, degree + 1, increasing=True)
+    return np.vander(pixels * scale, degree + 1, increasing=True)
 
 
 def _separable_normal_matrix(
@@ -150,7 +160,27 @@ class PolynomialSurface:
         height, width = shape
         if height <= 0 or width <= 0:
             return np.zeros((max(height, 0), max(width, 0)), dtype=np.uint8)
-        vert_basis = _axis_basis(height, self.vert_degree)
-        hor_basis = _axis_basis(width, self.hor_degree)
-        values = vert_basis @ self.coeffs @ hor_basis.T
-        return np.clip(np.floor(values * 255.0 + 0.5), 0, 255).astype(np.uint8)
+        levels = np.clip(self.levels_at(shape), 0.0, 255.0)
+        return np.floor(levels + 0.5).astype(np.uint8)
+
+    def levels_at(
+        self,
+        shape: tuple[int, int],
+        rows: NDArray[np.float64] | None = None,
+        columns: NDArray[np.float64] | None = None,
+    ) -> NDArray[np.float64]:
+        """Evaluate the surface where some rows and columns of a pixel grid cross.
+
+        Args:
+            shape (tuple[int, int]): (height, width) of the pixel grid.
+            rows (NDArray[np.float64] | None): Row coordinates, which may be
+                fractional; None means every row.
+            columns (NDArray[np.float64] | None): Column coordinates likewise.
+
+        Returns:
+            NDArray[np.float64]: Gray levels, one row per row coordinate. They are
+                not rounded and may lie outside 0..255.
+        """
+        vert_basis = _axis_basis(shape[0], self.vert_degree, rows)
+        hor_basis = _axis_basis(shape[1], self.hor_degree, columns)
+        return vert_basis @ self.coeffs @ hor_basis.T * 255.0
