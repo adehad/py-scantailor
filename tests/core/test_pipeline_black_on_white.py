@@ -51,15 +51,14 @@ def printed() -> PipelineResult:
 
 
 class TestDetectionOnDarkSheetOnLightBed:
-    """A dark sheet whose light bed defeats detection unless it is inverted."""
+    """A dark sheet whose light bed defeats Select Content unless it is inverted."""
 
-    def test_deskew_finds_the_text_angle_once_the_page_is_inverted(self, printed):
-        before = _detect(dark_sheet_on_light_bed(angle=_ANGLE), _OFF)
-        after = _detect(dark_sheet_on_light_bed(angle=_ANGLE), _ON)
+    @pytest.mark.parametrize("detection", [_OFF, _ON])
+    def test_deskew_finds_the_text_angle_inverted_or_not(self, printed, detection):
+        found = _detect(dark_sheet_on_light_bed(angle=_ANGLE), detection)
 
-        assert not before.metadata["DESKEW"]["confident"]
-        assert after.metadata["DESKEW"]["confident"]
-        assert after.metadata["DESKEW"]["skew_angle"] == pytest.approx(
+        assert found.metadata["DESKEW"]["confident"]
+        assert found.metadata["DESKEW"]["skew_angle"] == pytest.approx(
             printed.metadata["DESKEW"]["skew_angle"], abs=0.05
         )
 

@@ -57,6 +57,14 @@ class TestFindSkew:
         # Should detect near-zero angle
         assert abs(result.angle) < 1.0
 
+    def test_level_text_measures_exactly_zero(self):
+        """The half-size page scores higher than the quarter-size one at any angle."""
+        image = np.zeros((600, 800), dtype=np.uint8)
+        for top in range(40, 560, 24):
+            image[top : top + 8, 60:740] = 255
+
+        assert find_skew(image).angle == 0.0
+
     def test_uniform_image_low_confidence(self):
         """Uniform image should have low confidence."""
         image = np.full((100, 100), 128, dtype=np.uint8)

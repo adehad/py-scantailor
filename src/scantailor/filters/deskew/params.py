@@ -17,7 +17,7 @@ MAX_OBLIQUE_DEG = 5.0
 class AutoManualMode(StrEnum):
     """Mode for deskew angle determination.
 
-    AUTO: Automatically detect skew angle using the find_skew algorithm.
+    AUTO: Automatically detect skew angle from the lines of text.
     MANUAL: Use a user-specified angle.
     """
 

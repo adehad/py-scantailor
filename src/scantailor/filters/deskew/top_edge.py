@@ -44,9 +44,10 @@ def find_skew_from_top_edge(
         min_angle (float): Angles smaller than this are reported as 0.
 
     Returns:
-        SkewResult: Angle with the sign :func:`scantailor.imageproc.analysis.find_skew`
-            uses, so the correction is its negation. That is the slope of the
-            edge in degrees (y pointing down), which is the opposite of upstream's
+        SkewResult: Angle with the sign that
+            :func:`scantailor.imageproc.skew_finder.find_page_skew` uses, so
+            the correction is its negation. That is the slope of the edge in
+            degrees (y pointing down), which is the opposite of upstream's
             ``findSkewFromTopEdge``; upstream turns the page the wrong way.
     """
     height, width = binary.shape

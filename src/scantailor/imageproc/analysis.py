@@ -5,6 +5,7 @@ like skew angle, content boundaries, and other characteristics.
 """
 
 from dataclasses import dataclass
+from typing import ClassVar
 
 import cv2
 import numpy as np
@@ -31,7 +32,7 @@ class SkewResult:
     confidence: float
     method: str = "content"
 
-    GOOD_CONFIDENCE: float = 2.0
+    GOOD_CONFIDENCE: ClassVar[float] = 2.0
 
     def is_confident(self) -> bool:
         """Return True if confidence meets the threshold for reliability."""
@@ -131,6 +132,8 @@ def find_skew(
     # Note: Fine search can extend slightly beyond max_angle (by up to 0.5°)
     # to find the true optimum near boundaries. This matches C++ behavior.
     fine_reduced = _reduce_image(np.asarray(binary, dtype=np.uint8), factor=1)
+    # A score depends on the size of the image, so the coarse one cannot be compared.
+    best_score = _calc_score(fine_reduced, best_angle, resolution_ratio)
     half_range = coarse_step / 2.0
 
     while half_range >= accuracy:

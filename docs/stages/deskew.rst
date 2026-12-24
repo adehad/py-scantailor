@@ -49,9 +49,9 @@ never change.
    * - Top page edge
      - When to use it
    * - Ticked
-     - Book scans with a dark background around the page, where the text is too
-       sparse to measure, such as a page of a few short lines or a plate with a
-       caption.
+     - Book scans with a dark background around the page, where the page has no
+       lines of text to measure, such as a drawing, a photograph or a page with
+       one or two short words.
    * - Unticked
      - Ordinary text pages, where the lines of text give the angle.
 
