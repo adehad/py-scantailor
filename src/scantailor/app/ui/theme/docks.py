@@ -1,30 +1,26 @@
 """Keeps the options dock wide enough for the control sizes."""
 
+from collections.abc import Callable
+
 from PySide6 import QtCore, QtWidgets
 
 OPTIONS_DOCK_MIN_WIDTH = 340
 _SIZED = "_scantailor_dock_sized"
 
 
-class DockSizer(QtCore.QObject):
-    """Event filter that gives non-thumbnail docks a minimum width on first Show."""
+def widen_options_dock(watched: QtCore.QObject) -> None:
+    """Raise the minimum width of an options dock the first time it shows.
 
-    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
-        """Raise the minimum width of an options dock the first time it shows.
+    Args:
+        watched (QtCore.QObject): Object being shown; only docks other than the
+            thumbnail one are changed.
+    """
+    if isinstance(watched, QtWidgets.QDockWidget) and not watched.property(_SIZED):
+        watched.setProperty(_SIZED, True)
+        if watched.objectName() != "thumbnailsDockWidget":
+            watched.setMinimumWidth(OPTIONS_DOCK_MIN_WIDTH)
 
-        Args:
-            watched (QtCore.QObject): Object receiving the event.
-            event (QtCore.QEvent): The event.
 
-        Returns:
-            bool: Always False; the event is never consumed.
-        """
-        if (
-            event.type() == QtCore.QEvent.Type.Show
-            and isinstance(watched, QtWidgets.QDockWidget)
-            and not watched.property(_SIZED)
-        ):
-            watched.setProperty(_SIZED, True)
-            if watched.objectName() != "thumbnailsDockWidget":
-                watched.setMinimumWidth(OPTIONS_DOCK_MIN_WIDTH)
-        return False
+EVENT_HANDLERS: dict[QtCore.QEvent.Type, Callable[[QtCore.QObject], None]] = {
+    QtCore.QEvent.Type.Show: widen_options_dock,
+}

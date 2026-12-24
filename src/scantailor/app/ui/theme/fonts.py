@@ -5,6 +5,7 @@ system or on the application grows the whole interface together.
 """
 
 import pathlib
+from collections.abc import Callable
 
 from loguru import logger
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -134,25 +135,20 @@ def apply_fonts(app: QtWidgets.QApplication) -> None:
     app.setFont(font)
 
 
-class TabularFigures(QtCore.QObject):
-    """Event filter that gives spin boxes fixed-width digits so values do not shift."""
+def use_tabular_figures(watched: QtCore.QObject) -> None:
+    """Give a spin box fixed-width digits, so its value does not shift.
 
-    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
-        """Enable tabular figures on a spin box the first time it is polished.
+    Args:
+        watched (QtCore.QObject): Object being polished; only spin boxes change.
+    """
+    if isinstance(watched, QtWidgets.QAbstractSpinBox):
+        font = watched.font()
+        tag = QtGui.QFont.Tag(_TABULAR_FIGURES)
+        if not font.isFeatureSet(tag):
+            font.setFeature(tag, 1)
+            watched.setFont(font)
 
-        Args:
-            watched (QtCore.QObject): Object receiving the event.
-            event (QtCore.QEvent): The event.
 
-        Returns:
-            bool: Always False; the event is never consumed.
-        """
-        if event.type() == QtCore.QEvent.Type.Polish and isinstance(
-            watched, QtWidgets.QAbstractSpinBox
-        ):
-            font = watched.font()
-            tag = QtGui.QFont.Tag(_TABULAR_FIGURES)
-            if not font.isFeatureSet(tag):
-                font.setFeature(tag, 1)
-                watched.setFont(font)
-        return False
+EVENT_HANDLERS: dict[QtCore.QEvent.Type, Callable[[QtCore.QObject], None]] = {
+    QtCore.QEvent.Type.Polish: use_tabular_figures,
+}

@@ -12,6 +12,7 @@ the icon is disabled. A whole glyph can be tinted with a semantic colour.
 
 import dataclasses
 import functools
+from collections.abc import Callable
 from typing import Literal, cast
 
 from loguru import logger
@@ -345,40 +346,36 @@ class IconLabel(QtWidgets.QLabel):
         )
 
 
-class IconBinder(QtCore.QObject):
-    """Gives buttons their icon from the ``iconName`` dynamic property.
+def bind_icon(watched: QtCore.QObject) -> None:
+    """Give a button its icon from the ``iconName`` dynamic property.
 
     A ``.ui`` file or a widget sets ``iconName`` (``iconNameOn`` for a toggle and
     ``iconTint`` for a semantic colour) and the icon is created when the button is
     first polished, so no code has to reach into the form.
+
+    Args:
+        watched (QtCore.QObject): Object being polished; only buttons change.
     """
+    if not isinstance(watched, QtWidgets.QAbstractButton):
+        return
+    name = watched.property(ICON_NAME_PROPERTY)
+    if not name:
+        return
+    name_on = watched.property(ICON_NAME_ON_PROPERTY) or None
+    tint = watched.property(ICON_TINT_PROPERTY) or None
+    try:
+        watched.setIcon(
+            icon(
+                str(name),
+                name_on and str(name_on),
+                cast("Tint | None", tint and str(tint)),
+            )
+        )
+    except ValueError as error:
+        logger.warning("{}: {}", watched.objectName(), error)
+    watched.setProperty(ICON_NAME_PROPERTY, None)
 
-    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
-        """Set the icon of a button on its first Polish event.
 
-        Args:
-            watched (QtCore.QObject): Object receiving the event.
-            event (QtCore.QEvent): The event.
-
-        Returns:
-            bool: Always False; the event is never consumed.
-        """
-        if event.type() == QtCore.QEvent.Type.Polish and isinstance(
-            watched, QtWidgets.QAbstractButton
-        ):
-            name = watched.property(ICON_NAME_PROPERTY)
-            if name:
-                name_on = watched.property(ICON_NAME_ON_PROPERTY) or None
-                tint = watched.property(ICON_TINT_PROPERTY) or None
-                try:
-                    watched.setIcon(
-                        icon(
-                            str(name),
-                            name_on and str(name_on),
-                            cast("Tint | None", tint and str(tint)),
-                        )
-                    )
-                except ValueError as error:
-                    logger.warning("{}: {}", watched.objectName(), error)
-                watched.setProperty(ICON_NAME_PROPERTY, None)
-        return False
+EVENT_HANDLERS: dict[QtCore.QEvent.Type, Callable[[QtCore.QObject], None]] = {
+    QtCore.QEvent.Type.Polish: bind_icon,
+}
