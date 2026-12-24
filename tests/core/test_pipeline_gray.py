@@ -17,6 +17,7 @@ from scantailor.core.settings import BlackOnWhiteDetection
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.core.transformation import ImageTransformation, render_transformed
 from scantailor.filters.deskew.filter import Filter as DeskewFilter
+from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.select_content.content_finder import find_content_box
 from scantailor.filters.select_content.page_finder import find_page_box
 from scantailor.imageproc import binary_threshold, filters
@@ -122,3 +123,73 @@ def test_the_detection_view_is_the_gray_source_resampled(
     view = state.detection_view(BlackOnWhiteDetection())
 
     np.testing.assert_array_equal(view, render_transformed(gray, state.xform))
+
+
+def _render(
+    page: NDArray[np.uint8], mode: ColorMode, segment: bool = False, **options: bool
+) -> pipeline.PipelineResult:
+    """Render a page to the end with an output mode, at the scan's resolution."""
+    stages, page_id = StageSequence(), _page_id()
+    params = stages.output_filter.get_params(page_id)
+    segmenter = params.binarization.color_segmenter.model_copy(
+        update={"enabled": segment}
+    )
+    binarization = params.binarization.model_copy(update={"color_segmenter": segmenter})
+    stages.output_filter.set_params(
+        page_id,
+        params.model_copy(
+            update={
+                "color_mode": mode,
+                "binarization": binarization,
+                "output_dpi": Dpi.uniform(300),
+            }
+        ),
+    )
+    return process_page(page, page_id, stages, PipelineOptions(dpi=300.0, **options))
+
+
+def _is_colourful(image: NDArray[np.uint8]) -> bool:
+    """Return True if a channel of some pixel is over 100 levels from another."""
+    return image.ndim == 3 and bool(np.ptp(image, axis=2).max() > 100)
+
+
+@pytest.mark.parametrize(
+    ("mode", "segment"),
+    [
+        (ColorMode.COLOR_GRAYSCALE, False),
+        (ColorMode.MIXED, False),
+        (ColorMode.BLACK_AND_WHITE, True),
+    ],
+)
+def test_an_output_that_shows_colours_gets_them_from_the_scan(mode, segment):
+    page = _colour_page()
+    page[300:700, 200:600] = np.random.default_rng(1).integers(
+        0, 256, (400, 400, 3), dtype=np.uint8
+    )
+
+    assert _is_colourful(_render(page, mode, segment).image)
+
+
+def test_black_and_white_output_resamples_the_gray_alone(monkeypatch):
+    resampled: list[int] = []
+
+    def counting(image, *args, **kwargs):
+        resampled.append(image.ndim)
+        return render_transformed(image, *args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "render_transformed", counting)
+
+    _render(_colour_page(), ColorMode.BLACK_AND_WHITE)
+
+    assert set(resampled) == {2}
+
+
+def test_the_window_shows_a_colour_page_beside_the_ink_a_batch_writes():
+    page = _colour_page()
+
+    batch = _render(page, ColorMode.BLACK_AND_WHITE)
+    window = _render(page, ColorMode.BLACK_AND_WHITE, keep_output_extras=True)
+
+    assert window.output_extras is not None
+    assert _is_colourful(window.output_extras.page)
+    np.testing.assert_array_equal(window.image, batch.image)

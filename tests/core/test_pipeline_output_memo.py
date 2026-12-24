@@ -67,13 +67,15 @@ _NEEDS: dict[str, _Values] = {
     "binarization.bradley": {"binarization.method": "bradley"},
     "binarization.edge_div": {"binarization.method": "edgediv"},
     "binarization.color_segmenter": _SEGMENTED,
+    "binarization.normalize_illumination": {"black_on_white": False},
     "black_on_white_set_manually": {"black_on_white": False},
     "color_common.fill_outside_page_box": {"black_on_white": False},
     "color_common.normalize_illumination": _COLOR_FOREGROUND
     | {"picture_zones": (_ZONE | {"properties": {"layer": "background"}},)},
     "color_common.posterization": _SEGMENTED
     | {"color_common.posterization.enabled": True},
-    "dewarp_min_span_percent": {"dewarping.mode": "auto"},
+    # The lines found in the gray of this page's colours span less than all of it.
+    "dewarp_min_span_percent": _MIXED | {"dewarping.mode": "auto"},
     "picture_shape.sensitivity": _RECTANGULAR,
     "picture_shape": _MIXED,
     "picture_zones": _MIXED,
@@ -488,7 +490,7 @@ def test_a_render_that_cannot_use_kept_steps_neither_reads_nor_replaces_them(
 @pytest.mark.parametrize(
     ("mode", "names"),
     [
-        ("bw", ("view", "gray", "keep", "ink", "despeckled")),
+        ("bw", ("view", "gray_view", "gray", "keep", "ink", "despeckled")),
         ("mixed", ("view", "picture", "ink", "despeckled")),
     ],
 )
@@ -500,3 +502,14 @@ def test_kept_arrays_cannot_be_written_to(mode, names):
     for name in names:
         kept = getattr(memo.last, name)
         assert kept is not None and not getattr(kept, "bits", kept).flags.writeable
+
+
+def test_the_gray_view_is_not_kept_once_the_output_takes_colours():
+    stages, memo = _stages(color_mode="bw"), OutputMemo()
+    _render(stages, memo)
+    _change(stages, {"color_mode": "mixed"})
+
+    _render(stages, memo)
+
+    assert memo.last.view is not None
+    assert memo.last.gray_view is None
