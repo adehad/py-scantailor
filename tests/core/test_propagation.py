@@ -312,6 +312,28 @@ class TestPropagateContentBoxes:
             project.get_pages()
         )
 
+    def test_the_largest_size_is_worked_out_once_for_the_whole_pass(self, monkeypatch):
+        project = _project(*[(800, 1000)] * 3)
+        stages = StageSequence()
+        for page in project.get_pages():
+            stages.select_content_filter.set_params(page, _select_content_params())
+        settings = stages.page_layout_filter.settings
+        passes = []
+        compute = LayoutSettings._computed_aggregate_locked
+        monkeypatch.setattr(
+            LayoutSettings,
+            "_computed_aggregate_locked",
+            lambda self: (passes.append(1), compute(self))[1],
+        )
+
+        propagate_content_boxes(project, stages)
+
+        assert len(passes) == 1
+        assert settings.get_aggregate_hard_size_mm().width_mm == pytest.approx(
+            600 / 300 * 25.4 + 20
+        )
+        assert not settings.is_aggregate_hard_size_frozen()
+
     def test_detection_is_not_run(self):
         project = _project((800, 1000))
         stages = StageSequence()

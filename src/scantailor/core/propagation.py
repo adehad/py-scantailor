@@ -393,20 +393,27 @@ def propagate_content_boxes(project: Project, stages: StageSequence) -> None:
         stages (StageSequence): Source of the stored parameters; the Page
             Layout settings are updated.
     """
-    select_content = stages.select_content_filter
     metadata_of = {info.id: info.metadata for info in project.images}
-    for page in project.get_pages():
-        metadata = metadata_of[page.image_id]
-        if not select_content.is_params_set(page) or not (
-            metadata.width and metadata.height
-        ):
-            _forget_geometry(stages, page)
-            continue
-        dpi = metadata.dpi if metadata.is_dpi_ok() else DEFAULT_DPI
-        stored_only = PipelineOptions(start_stage=FilterStage.OUTPUT, dpi=dpi)
-        # Only the image size matters when nothing is detected.
-        blank = np.zeros((metadata.height, metadata.width), dtype=np.uint8)
-        fix_aggregate_page_size([(blank, page)], stages, stored_only)
+    # No size found here depends on the largest page.
+    with stages.page_layout_filter.settings.hold_aggregate_hard_size():
+        for page in project.get_pages():
+            _propagate_content_box(stages, page, metadata_of[page.image_id])
+
+
+def _propagate_content_box(
+    stages: StageSequence, page: PageId, metadata: ImageMetadata
+) -> None:
+    """Record one page's content geometry in the Page Layout settings."""
+    if not stages.select_content_filter.is_params_set(page) or not (
+        metadata.width and metadata.height
+    ):
+        _forget_geometry(stages, page)
+        return
+    dpi = metadata.dpi if metadata.is_dpi_ok() else DEFAULT_DPI
+    stored_only = PipelineOptions(start_stage=FilterStage.OUTPUT, dpi=dpi)
+    # Only the image size matters when nothing is detected.
+    blank = np.zeros((metadata.height, metadata.width), dtype=np.uint8)
+    fix_aggregate_page_size([(blank, page)], stages, stored_only)
 
 
 def seed_new_pages(
