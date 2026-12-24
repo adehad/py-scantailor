@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 from _pytest.faulthandler import fault_handler_stderr_fd_key
 from loguru import logger
-from PySide6 import QtCore
 
 from scantailor.__about__ import APP_NAME
 from scantailor.core import diagnostics, worker_log
@@ -321,7 +320,7 @@ class TestConfigureLogging:
         text = gui_session.log_file.read_text(encoding="utf-8")
         assert f"| {APP_NAME} " in text
         assert "Python " in text
-        assert f"/ Qt {QtCore.qVersion()};" in text
+        assert "OpenCV " in text
         assert f"log {gui_session.log_file}" in text
 
     def test_lines_carry_the_default_page_and_stage(
@@ -546,55 +545,6 @@ class TestHooks:
         assert sys.excepthook is excepthook
         assert sys.unraisablehook is unraisablehook
         assert logging.getLogger().handlers == handlers
-
-
-class TestQtMessages:
-    @pytest.mark.parametrize(
-        ("message_type", "level"),
-        [
-            (QtCore.QtMsgType.QtDebugMsg, "DEBUG"),
-            (QtCore.QtMsgType.QtInfoMsg, "INFO"),
-            (QtCore.QtMsgType.QtWarningMsg, "WARNING"),
-            (QtCore.QtMsgType.QtCriticalMsg, "ERROR"),
-            (QtCore.QtMsgType.QtFatalMsg, "CRITICAL"),
-        ],
-    )
-    def test_qt_types_map_to_loguru_levels(
-        self, message_type: QtCore.QtMsgType, level: str
-    ):
-        assert diagnostics.qt_message_level(message_type) == level
-
-    def test_qt_messages_are_logged_with_their_category_until_restored(self):
-        records: list[tuple[str, str]] = []
-        sink = logger.add(
-            lambda message: records.append(
-                (message.record["level"].name, message.record["message"])
-            ),
-            level="DEBUG",
-        )
-        restore = diagnostics.install_qt_message_handler()
-        try:
-            QtCore.qWarning("plugin missing")
-            QtCore.qCritical("connect failed")
-        finally:
-            restore()
-        QtCore.qWarning("after restore")
-        logger.remove(sink)
-
-        assert records == [
-            ("WARNING", "qt[default] plugin missing"),
-            ("ERROR", "qt[default] connect failed"),
-        ]
-
-    def test_the_handler_never_raises(self, monkeypatch: pytest.MonkeyPatch):
-        def broken_log(*_args: object) -> None:
-            raise RuntimeError("sink failed")
-
-        monkeypatch.setattr(diagnostics.logger, "log", broken_log)
-
-        diagnostics.forward_qt_message(
-            QtCore.QtMsgType.QtWarningMsg, QtCore.QMessageLogContext(), "text"
-        )
 
 
 def test_banner_names_the_settings_and_log_paths(tmp_path: Path):

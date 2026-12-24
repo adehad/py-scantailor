@@ -4,15 +4,17 @@ import pathlib
 import sys
 from collections.abc import Sequence
 
+import PySide6
 from loguru import logger
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .__about__ import APP_NAME, __version__
 from .app._ui import resources_rc
+from .app.qt_messages import install_qt_message_handler
 from .app.ui.MainWindow import MainWindowManager
 from .app.ui.theme import apply_theme
 from .core import diagnostics
-from .core.portable import use_portable_qsettings
+from .core.portable import portable_folder
 from .core.settings import ApplicationSettings
 from .translations import TRANSLATIONS_DIR, load_translation, locale_for_language
 
@@ -39,6 +41,30 @@ def set_application_identity() -> None:
     QtCore.QCoreApplication.setOrganizationName(ORGANIZATION_NAME)
     QtCore.QCoreApplication.setApplicationName(APP_NAME)
     QtCore.QCoreApplication.setApplicationVersion(__version__)
+
+
+def use_portable_qsettings(folder: pathlib.Path | None = None) -> bool:
+    """Make QSettings keep its values in an INI file in the portable folder.
+
+    Must run before the first QSettings object is made. The file is
+    ``<folder>/<organisation>/<application>.ini``.
+
+    Args:
+        folder (pathlib.Path | None): The portable folder; None looks it up.
+
+    Returns:
+        bool: True if the program is portable and QSettings now uses the folder.
+    """
+    folder = folder or portable_folder()
+    if folder is None:
+        return False
+    QtCore.QSettings.setDefaultFormat(QtCore.QSettings.Format.IniFormat)
+    QtCore.QSettings.setPath(
+        QtCore.QSettings.Format.IniFormat,
+        QtCore.QSettings.Scope.UserScope,
+        str(folder),
+    )
+    return True
 
 
 def set_window_icon(app: QtWidgets.QApplication) -> None:
@@ -185,7 +211,8 @@ def main() -> int:
         int: The exit code of the Qt event loop.
     """
     session = diagnostics.configure_logging("gui", stderr_level="INFO")
-    restore_qt_handler = diagnostics.install_qt_message_handler()
+    logger.info("PySide6 {} / Qt {}", PySide6.__version__, QtCore.qVersion())
+    restore_qt_handler = install_qt_message_handler()
     setup_qcore()
     set_application_identity()
     use_portable_qsettings()
