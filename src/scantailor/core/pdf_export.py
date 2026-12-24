@@ -26,6 +26,7 @@ from PIL import Image, TiffImagePlugin
 
 from scantailor.core.pdf_outline import carry_outline_and_labels
 from scantailor.core.pdf_pool import PdfCancelled, map_pool_progress
+from scantailor.core.project import LayoutDirection
 from scantailor.core.text_layer import TextLayer
 from scantailor.imageproc.posterizer import to_indexed
 
@@ -51,6 +52,7 @@ def export_pdf(
     cancel: Event | None = None,
     on_progress: ExportProgress | None = None,
     outline_source: str | Path | None = None,
+    layout_direction: LayoutDirection = "LTR",
 ) -> None:
     """Write pages to one PDF.
 
@@ -81,6 +83,9 @@ def export_pdf(
             ``done == total``, before the file is saved ("Saving PDF").
         outline_source (str | pathlib.Path | None): A PDF whose bookmarks and page
             labels are copied when it has as many pages as this export.
+        layout_direction (str): Reading direction of the book. ``"RTL"`` is stored
+            in the PDF, so that a reader showing two pages puts the first on the
+            right; ``pages`` stay in reading order either way.
 
     Raises:
         PdfCancelled: If ``cancel`` was set.
@@ -135,6 +140,8 @@ def export_pdf(
     check_cancel()
     if outline_source is not None:
         carry_outline_and_labels(Path(outline_source), pdf)
+    if layout_direction == "RTL":
+        pdf.Root.ViewerPreferences = pikepdf.Dictionary(Direction=pikepdf.Name.R2L)
 
     report(total, "Saving PDF")
     pdf.save(

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import numpy as np
 import pikepdf
 import pytest
 
@@ -12,6 +13,9 @@ from scantailor.cli.operations import (
     project_status,
     run_project,
 )
+from scantailor.core.batch import output_file_names
+from scantailor.core.image_io import write_image
+from scantailor.core.models import Dpi, SubPage
 from scantailor.core.project import Project
 
 
@@ -32,6 +36,28 @@ def test_tiff_export_before_run_has_nothing_to_copy(
         export_tiff_files(project_path, tmp_path / "tiffs")
 
     assert refused.value.code == ExitCode.NOTHING_TO_EXPORT
+
+
+def test_pdf_export_of_a_right_to_left_project_says_so_and_starts_with_the_right_half(
+    project_path, tmp_path
+):
+    project = Project.load(project_path)
+    project.layout_direction = "RTL"
+    project.images = [project.images[0].model_copy(update={"num_sub_pages": 2})]
+    project.save(project_path)
+    widths = {SubPage.LEFT_PAGE: 100, SubPage.RIGHT_PAGE: 200}
+    names = output_file_names(project.get_pages(), "RTL")
+    project.output_directory.mkdir(parents=True, exist_ok=True)
+    for page, name in names.items():
+        blank = np.zeros((50, widths[page.sub_page]), dtype=bool)
+        write_image(project.output_directory / name, blank, Dpi.uniform(72))
+    destination = tmp_path / "book.pdf"
+
+    export_pdf_file(project_path, destination, "g4")
+
+    with pikepdf.open(destination) as pdf:
+        assert pdf.Root.ViewerPreferences.Direction == pikepdf.Name.R2L
+        assert [round(float(page.mediabox[2])) for page in pdf.pages] == [200, 100]
 
 
 @pytest.mark.slow

@@ -2439,6 +2439,7 @@ class MainWindowManager:
             options.jpeg_quality,
             list(self.pdf_sources),
             carry_text=options.carry_text,
+            layout_direction="LTR" if project is None else project.layout_direction,
         )
 
     def _on_pdf_exported(self, result: PdfExportResult) -> None:
