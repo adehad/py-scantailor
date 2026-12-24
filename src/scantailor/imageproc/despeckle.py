@@ -24,6 +24,7 @@ a border farther from its two components than ``_WIDE_REACH`` allows, which take
 other marks lying in line between them.
 """
 
+from dataclasses import dataclass
 from functools import partial
 
 import cv2
@@ -31,7 +32,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from scantailor.core.debug_images import DebugImages
-from scantailor.imageproc.row_bands import RowBand, map_row_bands
+from scantailor.imageproc.ink_components import InkComponents, ink_components
+from scantailor.imageproc.row_bands import RowBand, map_row_bands, map_row_strips
 
 # Vertical offsets count double so that marks beside a word are preferred over
 # marks above or below it.
@@ -67,6 +69,8 @@ _BAND_BYTES_PER_PIXEL = 24
 # band's temporaries with its height: fewer halos repeat more of the work on
 # the rows two bands share and hold less at once.
 _BAND_HALOS = 4
+# Bytes of temporaries per pixel while removed ink is whitened, were all of it ink.
+_ERASING_BYTES_PER_PIXEL = 18
 # Pixels of a band whose borders are worked out at a time.
 _BORDER_STRIP_PIXELS = 1 << 16
 # Labels of a band whose source pixels are looked up at a time.
@@ -133,35 +137,24 @@ def despeckle(
         return binary.copy()
     thresholds = _Thresholds(level, dpi if dpi > 0 else _DEFAULT_DPI)
 
-    # The centroids, 16 bytes a component, are not held.
-    count, labels, stats = cv2.connectedComponentsWithStats(
-        (binary == 0).view(np.uint8), connectivity=8
-    )[:3]
-    if count == 1:
+    components = ink_components(binary)
+    if components.pixels.size == 0:
         return binary.copy()
-    labels = np.asarray(labels, dtype=np.int32)
 
     # Every big component becomes node 0; small ones get nodes 1..m.
-    component_width = stats[:, cv2.CC_STAT_WIDTH]
-    component_height = stats[:, cv2.CC_STAT_HEIGHT]
-    is_big = (component_width >= thresholds.big_object_size) | (
-        component_height >= thresholds.big_object_size
-    )
-    is_big[0] = False
-    small_labels = np.flatnonzero(~is_big)[1:]
-    node_of_label = np.zeros(count, dtype=np.int32)
-    node_of_label[small_labels] = np.arange(1, small_labels.size + 1, dtype=np.int32)
-    node_of_label[0] = -1
+    is_small = (components.boxes[:, 2:] < thresholds.big_object_size).all(axis=1)
+    node_of_component = np.cumsum(is_small, dtype=np.int32)
+    node_of_component[~is_small] = 0
+    page = _InkNodes(binary, components, node_of_component)
     if dbg is not None:
-        dbg.add(_visualized(node_of_label[labels]), "big_components_unified")
-    if not is_big.any():
-        return np.where(labels > 0, np.uint8(255), binary)
+        dbg.add(_visualized(page.whole_map()), "big_components_unified")
+    if is_small.all():
+        return np.where(binary == 0, np.uint8(255), binary)
 
-    node_pixels = np.empty(small_labels.size + 1, dtype=np.float64)
+    boxes = components.boxes[is_small]
+    node_pixels = np.empty(len(boxes) + 1, dtype=np.float64)
     node_pixels[0] = binary.size  # Never too small to be a target.
-    node_pixels[1:] = stats[small_labels, cv2.CC_STAT_AREA]
-
-    boxes = stats[small_labels, : cv2.CC_STAT_AREA]
+    node_pixels[1:] = components.pixels[is_small]
     attach_distance = thresholds.attach_distance(node_pixels[1:])
     everyone = np.ones(node_pixels.size, dtype=bool)
 
@@ -171,7 +164,7 @@ def despeckle(
     windows = _windows_around(boxes, near, binary.shape)
     if _area(windows) <= _MAX_NEAR_SHARE * binary.size:
         pairs = _nearest_neighbour_distances(
-            labels, node_of_label, windows, everyone, near.max(initial=0)
+            page, windows, everyone, near.max(initial=0)
         )
         # A mark reached here is kept and has a neighbour heavy enough to anchor
         # it, so nothing below depends on its other neighbours.
@@ -179,15 +172,11 @@ def despeckle(
 
     if unsettled.any():
         found = _wide_pairs(
-            labels,
-            node_of_label,
-            boxes[unsettled],
-            attach_distance[unsettled],
-            everyone,
+            page, boxes[unsettled], attach_distance[unsettled], everyone
         )
         pairs = _merged([pairs, found], node_pixels.size)
     if dbg is not None:
-        cells = _voronoi_cells(node_of_label[labels], everyone)
+        cells = _voronoi_cells(page.whole_map(), everyone)
         dbg.add(_visualized(cells), "voronoi")
     near_small, near_big = _anchor_tags(
         *pairs, node_pixels, thresholds, node_pixels.size
@@ -199,25 +188,65 @@ def despeckle(
         # components with only small neighbours look again with the others
         # fixed in place.
         marks = only_small[1:]
-        found = _wide_pairs(
-            labels, node_of_label, boxes[marks], attach_distance[marks], only_small
-        )
+        found = _wide_pairs(page, boxes[marks], attach_distance[marks], only_small)
         pairs = _merged([pairs, found], node_pixels.size)
         if dbg is not None:
-            cells = _voronoi_cells(node_of_label[labels], only_small)
+            cells = _voronoi_cells(page.whole_map(), only_small)
             dbg.add(_visualized(cells), "voronoi_special")
 
     keep = _reachable_from_big(*pairs, node_pixels, thresholds)
     result = binary.copy()
     if not keep.all():
-        # Background has node -1, which indexes the entry appended at the end.
-        result[np.append(~keep, False)[node_of_label][labels]] = 255
+        unwanted = ~keep[node_of_component]
+        map_row_strips(
+            result.shape,
+            _ERASING_BYTES_PER_PIXEL,
+            partial(_erase, components, unwanted, result),
+        )
     return result
 
 
+@dataclass(frozen=True, eq=False)
+class _InkNodes:
+    """The page with the node of every ink pixel.
+
+    Attributes:
+        binary (NDArray[np.uint8]): The page, 0 is ink.
+        components (InkComponents): The components of its ink.
+        node_of_component (NDArray[np.int32]): Node of each component.
+    """
+
+    binary: NDArray[np.uint8]
+    components: InkComponents
+    node_of_component: NDArray[np.int32]
+
+    def nodes(self, rows: slice, cols: slice) -> NDArray[np.int32]:
+        """Node of each ink pixel of a window, in row-major order."""
+        return self.components.spread(self.node_of_component, rows, cols)
+
+    def whole_map(self) -> NDArray[np.int32]:
+        """Node per pixel of the page, -1 for background."""
+        height, width = self.binary.shape
+        nodes = np.full(self.binary.shape, -1, dtype=np.int32)
+        nodes[self.binary == 0] = self.nodes(slice(0, height), slice(0, width))
+        return nodes
+
+
+def _erase(
+    components: InkComponents,
+    unwanted: NDArray[np.bool_],
+    result: NDArray[np.uint8],
+    strip: RowBand,
+) -> None:
+    """Whiten the ink of the unwanted components in a strip of ``result``."""
+    erased = components.spread(unwanted, strip.rows, slice(0, result.shape[1]))
+    if erased.any():
+        rows = result[strip.rows]
+        rows[np.unravel_index(np.flatnonzero(rows == 0)[erased], rows.shape)] = 255
+
+
 def _wide_pairs(
-    labels: NDArray[np.int32],
-    node_of_label: NDArray[np.int32],
+    page: _InkNodes,
     boxes: NDArray[np.int32],
     attach_distance: NDArray[np.float64],
     claims: NDArray[np.bool_],
@@ -225,9 +254,7 @@ def _wide_pairs(
     """Find the border pairs in wide windows around some marks.
 
     Args:
-        labels (NDArray[np.int32]): Component label per pixel of the page.
-        node_of_label (NDArray[np.int32]): Node id of each label, -1 for
-            background.
+        page (_InkNodes): The page and the nodes of its ink.
         boxes (NDArray[np.int32]): Left, top, width and height, one row per mark.
         attach_distance (NDArray[np.float64]): Attach distance of each mark.
         claims (NDArray[np.bool_]): Per node, whether its ink claims territory.
@@ -237,9 +264,8 @@ def _wide_pairs(
     """
     reaches = _WIDE_REACH * attach_distance
     return _nearest_neighbour_distances(
-        labels,
-        node_of_label,
-        _windows_around(boxes, reaches, labels.shape),
+        page,
+        _windows_around(boxes, reaches, page.binary.shape),
         claims,
         reaches.max(),
     )
@@ -270,7 +296,7 @@ def _voronoi_cells(
     _, label_image = cv2.distanceTransformWithLabels(
         stretched, cv2.DIST_L2, 3, labelType=cv2.DIST_LABEL_PIXEL
     )
-    _, source_node = _sources_by_label(nodes, sources, scale)
+    _, source_node = _sources_by_label(nodes[sources], sources, scale)
     cells = source_node[np.asarray(label_image, dtype=np.int32)[::scale]]
     np.copyto(cells, nodes, where=ink & ~sources)
     return cells
@@ -355,8 +381,7 @@ def _area(windows: list[_Window]) -> int:
 
 
 def _nearest_neighbour_distances(
-    labels: NDArray[np.int32],
-    node_of_label: NDArray[np.int32],
+    page: _InkNodes,
     windows: list[_Window],
     claims: NDArray[np.bool_],
     reach: float,
@@ -370,9 +395,7 @@ def _nearest_neighbour_distances(
     candidate for the distance between those components.
 
     Args:
-        labels (NDArray[np.int32]): Component label per pixel of the page.
-        node_of_label (NDArray[np.int32]): Node id of each label, -1 for
-            background.
+        page (_InkNodes): The page and the nodes of its ink.
         windows (list[_Window]): Parts of the page to look at.
         claims (NDArray[np.bool_]): Per node, whether its ink claims territory.
         reach (float): Longest reach the windows were made with. Each band that a
@@ -382,32 +405,36 @@ def _nearest_neighbour_distances(
         _Pairs: The minimum squared distance found for each pair of nodes.
     """
     halo = int(np.ceil(reach / 2 / _VERTICAL_SCALE))
+    claiming = None if claims.all() else claims[page.node_of_component]
     parts: list[_Pairs] = []
     for rows, cols in windows:
         parts += map_row_bands(
             rows.stop - rows.start,
             halo,
             (cols.stop - cols.start) * _BAND_BYTES_PER_PIXEL,
-            partial(_band_pairs, labels, node_of_label, claims, (rows, cols)),
+            partial(_band_pairs, page, claims, claiming, (rows, cols)),
             min_halos=_BAND_HALOS,
         )
     return _merged(parts, claims.size)
 
 
 def _band_pairs(
-    labels: NDArray[np.int32],
-    node_of_label: NDArray[np.int32],
+    page: _InkNodes,
     claims: NDArray[np.bool_],
+    claiming: NDArray[np.bool_] | None,
     window: _Window,
     band: RowBand,
 ) -> _Pairs:
-    """Return the border pairs of the pixel pairs that start in a band of a window."""
+    """Return the border pairs of the pixel pairs that start in a band of a window.
+
+    ``claiming`` is ``claims`` per component, or None when every node claims.
+    """
     rows = slice(window[0].start + band.top, window[0].start + band.bottom)
     cols = window[1]
-    band_labels = labels[rows, cols]
-    # Looked up by label, so that no node map is held during the transform.
-    is_source = (node_of_label >= 0) & claims[node_of_label]
-    sources = is_source[band_labels]
+    paper = page.binary[rows, cols]
+    sources = paper == 0
+    if claiming is not None:
+        sources[sources] = page.components.spread(claiming, rows, cols)
     if not sources.any():
         return _merged([], claims.size)
 
@@ -425,12 +452,15 @@ def _band_pairs(
     # lets the stretched labels go.
     cells = np.ascontiguousarray(label_image[::scale], dtype=np.int32)
     del label_image
-    source_flat, source_label = _sources_by_label(band_labels, sources, scale)
-    source_node = node_of_label[source_label]
-    del source_label
+    nodes = page.nodes(rows, cols)
     fixed = None
-    if not claims.all():
-        fixed = np.where(sources, np.int32(-1), node_of_label[band_labels])
+    if claiming is not None:
+        fixed = np.full(sources.shape, -1, dtype=np.int32)
+        fixed[paper == 0] = nodes
+        fixed[sources] = -1
+        nodes = nodes[claims[nodes]]
+    source_flat, source_node = _sources_by_label(nodes, sources, scale)
+    del nodes
     return _border_pairs(
         cells,
         source_flat,
@@ -438,8 +468,8 @@ def _band_pairs(
         fixed,
         band.inside,
         (
-            _steps_outside(rows, labels.shape[0], scale),
-            _steps_outside(cols, labels.shape[1], 1),
+            _steps_outside(rows, page.binary.shape[0], scale),
+            _steps_outside(cols, page.binary.shape[1], 1),
         ),
         claims.size,
     )
@@ -458,7 +488,7 @@ def _steps_outside(span: slice, size: int, scale: int) -> NDArray[np.float64]:
 
 
 def _sources_by_label(
-    nodes: NDArray[np.int32],
+    node: NDArray[np.int32],
     sources: NDArray[np.bool_],
     scale: int,
 ) -> tuple[NDArray[np.int32 | np.int64], NDArray[np.int32]]:
@@ -469,20 +499,19 @@ def _sources_by_label(
     so in label order the sources of each row come ``scale`` times in a row.
 
     Args:
-        nodes (NDArray[np.int32]): Node id per pixel of the unstretched image.
+        node (NDArray[np.int32]): Node of each source pixel, in row-major order.
         sources (NDArray[np.bool_]): Pixels that were zero before stretching.
         scale (int): Number of stretched rows per image row.
 
     Returns:
-        tuple: ``(flat, node)`` indexed by label: the flat index into ``nodes``
+        tuple: ``(flat, node)`` indexed by label: the flat index into ``sources``
             of the label's source pixel and that pixel's node. Entry 0 is unused.
-            ``flat`` is int32 unless ``nodes`` has more pixels than that counts.
+            ``flat`` is int32 unless ``sources`` has more pixels than that counts.
     """
     # These arrays have an entry or two per source pixel, so on a page dense with
     # ink they are as large as the page.
     index_type = np.int32 if sources.size <= np.iinfo(np.int32).max else np.int64
     flat = np.flatnonzero(sources).astype(index_type)
-    node = nodes[sources]
     counts = np.count_nonzero(sources, axis=1)
     counts = counts[counts > 0]
     first_copy = scale * (np.cumsum(counts) - counts)

@@ -8,6 +8,7 @@ import pytest
 
 from scantailor.imageproc import despeckle as module
 from scantailor.imageproc.despeckle import despeckle
+from scantailor.imageproc.ink_components import ink_components
 
 _SCALE = module._VERTICAL_SCALE
 
@@ -202,6 +203,17 @@ class TestMatchesWholeImageEvaluation:
         )
 
 
+def _ink_nodes(labels: np.ndarray) -> module._InkNodes:
+    """Page whose ink of label n belongs to node n - 1."""
+    binary = np.where(labels > 0, np.uint8(0), np.uint8(255))
+    components = ink_components(binary)
+    everywhere = slice(0, labels.shape[0]), slice(0, labels.shape[1])
+    numbers = np.arange(components.pixels.size)
+    node_of_component = np.empty(numbers.size, dtype=np.int32)
+    node_of_component[components.spread(numbers, *everywhere)] = labels[labels > 0] - 1
+    return module._InkNodes(binary, components, node_of_component)
+
+
 class TestWindows:
     """A window reports only borders that hold on the whole page."""
 
@@ -215,7 +227,7 @@ class TestWindows:
             labels, window = labels.T, window[::-1]
 
         lo, hi, _ = module._nearest_neighbour_distances(
-            labels, np.array([-1, 0, 1, 2]), [window], np.ones(3, dtype=bool), 300.0
+            _ink_nodes(labels), [window], np.ones(3, dtype=bool), 300.0
         )
 
         assert list(zip(lo, hi, strict=True)) == []
@@ -228,7 +240,7 @@ class TestWindows:
         window = (slice(4, 40), slice(0, 40))
 
         lo, hi, _ = module._nearest_neighbour_distances(
-            labels, np.arange(-1, 5), [window], np.ones(5, dtype=bool), 300.0
+            _ink_nodes(labels), [window], np.ones(5, dtype=bool), 300.0
         )
 
         assert (2, 3) not in list(zip(lo, hi, strict=True))
@@ -260,7 +272,7 @@ class TestSourcesByLabel:
             stretched, cv2.DIST_L2, 3, labelType=cv2.DIST_LABEL_PIXEL
         )
 
-        flat, node = module._sources_by_label(nodes, sources, _SCALE)
+        flat, node = module._sources_by_label(nodes[sources], sources, _SCALE)
 
         rows, cols = np.nonzero(stretched == 0)
         source_labels = labels[rows, cols]
