@@ -44,8 +44,8 @@ class Params(BaseModel):
         redetect_rotation: An automatic rotation that the next run has to
             detect again whatever its dependencies say.
         redetect_oblique: Same for the oblique angle.
-        dependencies: Upstream geometry the angles were detected under; null if
-            unknown, in which case the angles are trusted.
+        dependencies: What the angles were detected from; the angles are trusted
+            as far as it is unknown.
     """
 
     deskew_angle_deg: float = Field(default=0.0, ge=-45.0, le=45.0)

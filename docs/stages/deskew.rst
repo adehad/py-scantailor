@@ -37,7 +37,10 @@ needs a dark surround that reaches the top of the scan. A page without one has n
 visible edge, and its angle then comes from the lines of text.
 
 Changing the box detects the angle again for the current page while its angle is
-**Auto**. Other pages on **Auto** keep their angle until they are processed.
+**Auto**. Other pages on **Auto** keep their angle until they are next processed, on
+screen or in a batch, and are then detected again. Changing **Auto detect light content on dark background** in
+**Tools > Settings** has the same effect on every page on **Auto**. Angles on **Manual**
+never change.
 
 .. list-table::
    :header-rows: 1

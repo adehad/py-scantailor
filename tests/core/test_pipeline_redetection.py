@@ -1,6 +1,7 @@
 """Switching Page Split and Deskew to auto detects again, stale results too."""
 
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -11,6 +12,7 @@ from scantailor.app.ui.options_widgets import deskew as deskew_widget
 from scantailor.app.ui.options_widgets import page_split as page_split_widget
 from scantailor.core.models import ImageId, OrthogonalRotation, PageId, SubPage
 from scantailor.core.pipeline import PipelineOptions, process_page
+from scantailor.core.settings import BlackOnWhiteDetection
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.deskew.dependencies import Dependencies as DeskewDependencies
 from scantailor.filters.deskew.params import AutoManualMode
@@ -57,9 +59,14 @@ def _spread() -> np.ndarray:
 
 
 def _run_to(
-    image: np.ndarray, page: PageId, sequence: StageSequence, stage: FilterStage
+    image: np.ndarray,
+    page: PageId,
+    sequence: StageSequence,
+    stage: FilterStage,
+    **changed: Any,
 ) -> None:
-    process_page(image, page, sequence, PipelineOptions(end_stage=stage, dpi=300.0))
+    options = {"dpi": 300.0, **changed}
+    process_page(image, page, sequence, PipelineOptions(end_stage=stage, **options))
 
 
 def test_deskew_auto_after_manual_redetects_the_angle(qtbot: QtBot) -> None:
@@ -153,6 +160,92 @@ def test_deskew_angle_is_recomputed_when_the_orientation_changes() -> None:
     _run_to(image, page, sequence, FilterStage.DESKEW)
 
     assert sequence.deskew_filter.get_params(page).deskew_angle_deg != STALE_ANGLE
+
+
+@pytest.mark.parametrize(
+    ("content_based", "changed"),
+    [
+        pytest.param(False, {}, id="method"),
+        pytest.param(True, {"dpi": 200.0}, id="resolution"),
+        pytest.param(
+            True,
+            {"black_on_white_detection": BlackOnWhiteDetection(enabled=False)},
+            id="polarity",
+        ),
+    ],
+)
+def test_deskew_angle_is_recomputed_when_a_detection_setting_changes(
+    content_based, changed
+):
+    sequence = StageSequence()
+    deskew = sequence.deskew_filter
+    page = _page()
+    image = _skewed_text_page()
+    _run_to(image, page, sequence, FilterStage.DESKEW)
+    deskew.set_params(
+        page,
+        deskew.get_params(page).model_copy(update={"deskew_angle_deg": STALE_ANGLE}),
+    )
+
+    deskew.content_based = content_based
+    _run_to(image, page, sequence, FilterStage.DESKEW, **changed)
+
+    assert deskew.get_params(page).deskew_angle_deg != STALE_ANGLE
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        pytest.param({"dpi": 200.0}, id="resolution"),
+        pytest.param(
+            {"black_on_white_detection": BlackOnWhiteDetection(enabled=False)},
+            id="polarity",
+        ),
+    ],
+)
+def test_a_setting_unknown_for_a_kept_angle_is_noted_so_that_its_change_counts(changed):
+    sequence = StageSequence()
+    deskew = sequence.deskew_filter
+    page = _page()
+    image = _skewed_text_page()
+    _run_to(image, page, sequence, FilterStage.DESKEW)
+    params = deskew.get_params(page)
+    unknown = params.dependencies.model_copy(
+        update={"dpi": None, "measures_polarity": None}
+    )
+    deskew.set_params(
+        page,
+        params.model_copy(
+            update={"deskew_angle_deg": STALE_ANGLE, "dependencies": unknown}
+        ),
+    )
+
+    _run_to(image, page, sequence, FilterStage.DESKEW)
+    kept = deskew.get_params(page).deskew_angle_deg
+    _run_to(image, page, sequence, FilterStage.DESKEW, **changed)
+
+    assert kept == STALE_ANGLE
+    assert deskew.get_params(page).deskew_angle_deg != STALE_ANGLE
+
+
+def test_the_method_leaves_the_oblique_angle_of_a_manual_rotation_alone():
+    sequence = StageSequence()
+    deskew = sequence.deskew_filter
+    page = _page()
+    image = _skewed_text_page()
+    deskew.auto_oblique_default = True
+    _run_to(image, page, sequence, FilterStage.DESKEW)
+    stored = deskew.set_manual_angle(page, MANUAL_ANGLE).model_copy(
+        update={"oblique_angle_deg": STALE_ANGLE}
+    )
+    deskew.set_params(page, stored)
+
+    deskew.content_based = False
+    _run_to(image, page, sequence, FilterStage.DESKEW)
+
+    params = deskew.get_params(page)
+    assert params.deskew_angle_deg == MANUAL_ANGLE
+    assert params.oblique_angle_deg == STALE_ANGLE
 
 
 def test_page_split_auto_after_manual_detects_the_split_line_again(

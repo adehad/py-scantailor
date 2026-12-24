@@ -7,15 +7,11 @@ import numpy as np
 import pytest
 
 from scantailor.core import batch
-from scantailor.core.batch import (
-    PageDone,
-    apply_stage_defaults,
-    collect_stage_defaults,
-    run_batch,
-)
+from scantailor.core.batch import PageDone, run_batch
 from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.pipeline import PipelineResult
+from scantailor.core.stage_params import apply_stage_defaults, collect_stage_defaults
 from scantailor.core.stage_sequence import StageSequence
 from scantailor.core.transformation import ImageTransformation
 from scantailor.filters.output.dewarping_options import DewarpingMode, DewarpingOptions

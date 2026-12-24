@@ -1134,6 +1134,8 @@ def _process_deskew(
     dependencies = DeskewDependencies.of(
         state.xform.pre_crop_area,
         sequence.fix_orientation_filter.get_rotation(page_id.image_id).degrees,
+        dpi=state.dpi.horizontal,
+        measures_polarity=options.black_on_white_detection.enabled,
     )
 
     dbg = options.debug_images_for(FilterStage.DESKEW)
@@ -1156,8 +1158,13 @@ def _process_deskew(
         )
 
     params = filter_.get_params(page_id)
-    if detect and params.is_manual() and params.dependencies != dependencies:
-        recorded = params.model_copy(update={"dependencies": dependencies})
+    detected_from = (
+        dependencies
+        if params.is_manual()
+        else params.dependencies.filled_from(dependencies)
+    )
+    if detect and params.dependencies != detected_from:
+        recorded = params.model_copy(update={"dependencies": detected_from})
         if filter_.settings.replace_params(page_id, params, recorded):
             params = recorded
         else:

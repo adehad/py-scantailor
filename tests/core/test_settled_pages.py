@@ -13,7 +13,11 @@ from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi, ImageId, OrthogonalRotation, PageId, SubPage
 from scantailor.core.pipeline import PipelineOptions, detect_geometry
 from scantailor.core.project import FileStamp
-from scantailor.core.stage_params import collect_stage_params
+from scantailor.core.stage_params import (
+    collect_stage_defaults,
+    collect_stage_params,
+    restore_stages,
+)
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.page_split.layout_type import LayoutType
 
@@ -124,9 +128,9 @@ def test_an_edit_that_needs_detection_gives_what_a_batch_without_records_gives(
 ):
     first = _run(stages, pages)
     edit(stages, pages[0])
-    fresh = StageSequence()
-    batch.apply_stage_defaults(fresh, batch.collect_stage_defaults(stages))
-    batch.apply_stage_params(fresh, collect_stage_params(stages, pages))
+    fresh = restore_stages(
+        collect_stage_defaults(stages), collect_stage_params(stages, pages)
+    )
     detection_decodes.clear()
 
     _run(stages, pages, first, FilterStage.PAGE_LAYOUT)
@@ -138,9 +142,9 @@ def test_an_edit_that_needs_detection_gives_what_a_batch_without_records_gives(
 
 def test_a_new_resolution_gives_what_a_batch_without_records_gives(stages, pages):
     first = _run(stages, pages)
-    fresh = StageSequence()
-    batch.apply_stage_defaults(fresh, batch.collect_stage_defaults(stages))
-    batch.apply_stage_params(fresh, collect_stage_params(stages, pages))
+    fresh = restore_stages(
+        collect_stage_defaults(stages), collect_stage_params(stages, pages)
+    )
     dpi = Dpi(horizontal=600, vertical=400)
 
     _run(stages, pages, first, FilterStage.PAGE_LAYOUT, dpi)

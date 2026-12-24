@@ -77,11 +77,11 @@ from scantailor.core.settings import (
     TiffCompressions,
 )
 from scantailor.core.stage_params import (
-    apply_stage_defaults,
     apply_stage_params,
     collect_effective_stage_params,
     collect_stage_defaults,
     collect_stage_params,
+    restore_stages,
 )
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.core.system_memory import (
@@ -1083,10 +1083,10 @@ _worker_stages = StageSequence()
 def _worker_stages_for(config: _PhaseConfig) -> StageSequence:
     global _worker_token, _worker_stages
     if config.token != _worker_token:
-        stages = StageSequence()
-        apply_stage_defaults(stages, config.defaults)
-        apply_stage_params(stages, _load_entries(config.stage_params))
-        _worker_stages, _worker_token = stages, config.token
+        _worker_stages = restore_stages(
+            config.defaults, _load_entries(config.stage_params)
+        )
+        _worker_token = config.token
     return _worker_stages
 
 

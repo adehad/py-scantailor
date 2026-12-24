@@ -122,10 +122,9 @@ from scantailor.core.recent_projects import RecentProjects
 from scantailor.core.relinker import Relinker, image_directories
 from scantailor.core.settings import ApplicationSettings, Units
 from scantailor.core.stage_params import (
-    apply_stage_defaults,
-    apply_stage_params,
     collect_stage_defaults,
     collect_stage_params,
+    restore_stages,
 )
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.core.text_layer import TextGeometry
@@ -2536,9 +2535,7 @@ class MainWindowManager:
             return False
         try:
             self._apply_relinker(project, relinker)
-            stages = StageSequence()
-            apply_stage_params(stages, project.stage_params)
-            apply_stage_defaults(stages, project.stage_defaults)
+            stages = restore_stages(project.stage_defaults, project.stage_params)
         except ValueError as error:
             self._warn_cannot_open(path, error)
             return False
@@ -2842,9 +2839,7 @@ class MainWindowManager:
         project.stage_defaults = collect_stage_defaults(self.stages)
         project.selected_page = self.current_page
         self._apply_relinker(project, relinker)
-        stages = StageSequence()
-        apply_stage_params(stages, project.stage_params)
-        apply_stage_defaults(stages, project.stage_defaults)
+        stages = restore_stages(project.stage_defaults, project.stage_params)
         project_file = pathlib.Path(self.projectFile) if self.projectFile else None
         self._install_project(project, stages, project_file=project_file, modified=True)
 

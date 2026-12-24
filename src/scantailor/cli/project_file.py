@@ -10,10 +10,9 @@ from pathlib import Path
 from scantailor.cli.errors import CliError, ExitCode
 from scantailor.core.project import Project
 from scantailor.core.stage_params import (
-    apply_stage_defaults,
-    apply_stage_params,
     collect_stage_defaults,
     collect_stage_params,
+    restore_stages,
 )
 from scantailor.core.stage_sequence import StageSequence
 
@@ -40,10 +39,8 @@ def load_project(project_path: Path) -> tuple[Project, StageSequence]:
     except (OSError, ValueError) as error:
         msg = f"cannot read project {project_path}: {error}"
         raise CliError(ExitCode.PROJECT, msg) from error
-    stages = StageSequence()
     try:
-        apply_stage_params(stages, project.stage_params)
-        apply_stage_defaults(stages, project.stage_defaults)
+        stages = restore_stages(project.stage_defaults, project.stage_params)
     except ValueError as error:
         msg = f"project {project_path} holds invalid settings: {error}"
         raise CliError(ExitCode.PROJECT, msg) from error

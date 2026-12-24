@@ -180,8 +180,9 @@ class Filter:
             max_angle: Maximum angle to search (default 7.0 degrees).
             accuracy: Target accuracy (default 0.1 degrees).
             store_result: If True, store the detected angle in settings.
-            dependencies: Upstream geometry to record with the angle, so a
-                change of it invalidates the angle.
+            dependencies: Upstream geometry and settings to record with the
+                angle, so a change of them invalidates the angle. The method is
+                added here.
             dpi: Resolution of ``image``. When given, horizontal scanner
                 shadows are removed from the binarised page before the content
                 based skew and the oblique angle are measured; the top edge is
@@ -207,7 +208,8 @@ class Filter:
             dbg.add(binary, "bw_rotated")
 
         result = None
-        if not self.content_based:
+        content_based = self.content_based
+        if not content_based:
             # The dark surround along the top is the edge to find; the shadow
             # cleanup erases it.
             result = replace(
@@ -235,7 +237,10 @@ class Filter:
             )
 
         if store_result:
-            self._store_detection(binary, result, page_id, dependencies)
+            detected_from = (dependencies or Dependencies()).model_copy(
+                update={"content_based": content_based}
+            )
+            self._store_detection(binary, result, page_id, detected_from)
 
         return result
 
@@ -256,7 +261,7 @@ class Filter:
         binary: NDArray[np.uint8],
         skew: SkewResult,
         page_id: PageId,
-        dependencies: Dependencies | None,
+        dependencies: Dependencies,
     ) -> None:
         """Store the parts of a detection that the page's modes allow."""
         detect_rotation, detect_oblique = self._automatic_parts(page_id)
@@ -270,17 +275,17 @@ class Filter:
             oblique = 0.0 if found is None else 0.0 - found
         self._settings.store_detection(
             page_id,
-            dependencies or Dependencies(),
+            dependencies,
             rotation=rotation if detect_rotation else None,
             oblique=oblique,
         )
 
     def needs_detection(self, page_id: PageId, dependencies: Dependencies) -> bool:
-        """Tell whether an angle is missing or detected under other geometry.
+        """Tell whether an angle is missing or was detected from something else.
 
         Args:
             page_id: The page to check.
-            dependencies: The upstream geometry as it stands now.
+            dependencies: The upstream geometry and settings as they stand now.
 
         Returns:
             True if the rotation or the oblique angle must be detected. Manual
@@ -293,9 +298,13 @@ class Filter:
             return True
         if not (params.is_auto() or params.is_oblique_auto()):
             return False
-        return not (
-            params.dependencies.is_null() or params.dependencies.matches(dependencies)
-        )
+        recorded = params.dependencies
+        if params.is_auto() and recorded.content_based not in (
+            None,
+            self.content_based,
+        ):
+            return True
+        return not (recorded.is_null() or recorded.matches(dependencies))
 
     def is_rotation_known(self, page_id: PageId) -> bool:
         """Tell whether a page has a rotation to show, set by hand or detected.
