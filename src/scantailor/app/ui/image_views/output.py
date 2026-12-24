@@ -427,6 +427,8 @@ class OutputImageView(ImageViewBase):
         # What the despeckling tab's picture shows, or will once it is computed.
         self._previewed_source: DespeckleSource | None = None
         self._picture_mask = PictureMaskOverlay(self, self.update)
+        # A mask given while another tab was open, until the overlay is needed.
+        self._waiting_mask: PackedMask | None = None
         self._mask_zones_key: tuple[object, ...] = ()
         self.setMouseTracking(True)
 
@@ -663,6 +665,8 @@ class OutputImageView(ImageViewBase):
         self._show_tab_image(tab)
         self._update_message()
         self._update_dewarp_note()
+        if tab is ImageViewTab.PICTURE_ZONES and self._waiting_mask is not None:
+            self.set_picture_mask(self._waiting_mask)
         self._update_mask_pulse()
         self.update()
         self.tab_changed.emit(tab)
@@ -833,15 +837,21 @@ class OutputImageView(ImageViewBase):
 
     # Picture mask
 
-    def set_picture_mask(self, mask: NDArray[np.bool_] | None) -> None:
+    def set_picture_mask(self, mask: PackedMask | None) -> None:
         """Show what the output keeps as pictures in the Picture Zones tab.
 
+        The overlay is built once that tab is open.
+
         Args:
-            mask (NDArray[np.bool_] | None): True where a picture is kept, in the
+            mask (PackedMask | None): Set where a picture is kept, in the
                 pixels of the Picture Zones tab's image; None removes the mask.
         """
+        shown = self._tab is ImageViewTab.PICTURE_ZONES
+        self._waiting_mask = None if shown else mask
         self._mask_zones_key = ()
-        self._picture_mask.set_mask(mask)
+        self._picture_mask.set_mask(
+            mask.unpacked() if shown and mask is not None else None
+        )
         self._update_mask_pulse()
 
     def picture_mask_phase(self) -> int:

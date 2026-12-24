@@ -20,6 +20,7 @@ from scantailor.app.ui.theme.tokens import view_color
 from scantailor.core.models import Dpi
 from scantailor.core.transformation import ImageTransformation
 from scantailor.core.zones import PictureLayer, PictureZoneProperties
+from scantailor.imageproc.packed_mask import PackedMask
 
 IMAGE_WIDTH = 600
 IMAGE_HEIGHT = 800
@@ -129,14 +130,14 @@ class TestPulse:
 
 class TestShowing:
     def test_the_mask_tints_the_picture_area_of_the_tab(self, view):
-        view.set_picture_mask(_mask())
+        view.set_picture_mask(PackedMask.of(_mask()))
         _set_phase(view, FULLEST_PHASE)
 
         assert _tinted(view, 200, 200)
         assert not _tinted(view, 450, 600)
 
     def test_the_tint_pulses(self, view):
-        view.set_picture_mask(_mask())
+        view.set_picture_mask(PackedMask.of(_mask()))
 
         _set_phase(view, FAINTEST_PHASE)
         faint = _pixel(view, 200, 200)
@@ -149,7 +150,7 @@ class TestShowing:
         )
 
     def test_the_mask_is_not_shown_on_the_other_tabs(self, view):
-        view.set_picture_mask(_mask())
+        view.set_picture_mask(PackedMask.of(_mask()))
         _set_phase(view, FULLEST_PHASE)
 
         for tab in (
@@ -160,8 +161,29 @@ class TestShowing:
             view.set_current_tab(tab)
             assert not _tinted(view, 200, 200)
 
+    def test_a_mask_given_on_another_tab_is_built_when_picture_zones_opens(self, view):
+        view.set_current_tab(ImageViewTab.OUTPUT)
+        view.set_picture_mask(PackedMask.of(_mask()))
+        assert not view._picture_mask.has_mask()
+
+        view.set_current_tab(ImageViewTab.PICTURE_ZONES)
+        _set_phase(view, FULLEST_PHASE)
+
+        assert _tinted(view, 200, 200)
+        assert not _tinted(view, 450, 600)
+        assert view._picture_mask._timer.isActive()
+
+    def test_a_mask_taken_away_on_another_tab_does_not_come_back(self, view):
+        view.set_current_tab(ImageViewTab.OUTPUT)
+        view.set_picture_mask(PackedMask.of(_mask()))
+        view.set_picture_mask(None)
+
+        view.set_current_tab(ImageViewTab.PICTURE_ZONES)
+
+        assert not view._picture_mask.has_mask()
+
     def test_it_uses_the_picture_colour_of_the_theme(self, view):
-        view.set_picture_mask(_mask())
+        view.set_picture_mask(PackedMask.of(_mask()))
         _set_phase(view, FULLEST_PHASE)
 
         pixel = _pixel(view, 200, 200)
@@ -173,14 +195,14 @@ class TestShowing:
             assert low - 3 <= getattr(pixel, channel)() <= high + 3
 
     def test_a_mask_without_a_picture_shows_nothing(self, view):
-        view.set_picture_mask(np.zeros((IMAGE_HEIGHT, IMAGE_WIDTH), dtype=bool))
+        view.set_picture_mask(PackedMask.of(np.zeros_like(_mask())))
         _set_phase(view, FULLEST_PHASE)
 
         assert not _tinted(view, 200, 200)
         assert not view._picture_mask.has_mask()
 
     def test_taking_the_mask_away_removes_the_tint(self, view):
-        view.set_picture_mask(_mask())
+        view.set_picture_mask(PackedMask.of(_mask()))
         view.set_picture_mask(None)
         _set_phase(view, FULLEST_PHASE)
 
@@ -196,7 +218,7 @@ class TestShowing:
         widget.set_tabs(ALL_TABS, ImageViewTab.PICTURE_ZONES)
         mask = np.zeros((3200, 2400), dtype=bool)
         mask[400:1200, 400:1200] = True
-        widget.set_picture_mask(mask)
+        widget.set_picture_mask(PackedMask.of(mask))
         _set_phase(widget, FULLEST_PHASE)
 
         assert _tinted(widget, 800, 800)
@@ -205,7 +227,7 @@ class TestShowing:
 
 class TestFollowingTheZones:
     def test_a_layer_that_adds_to_the_mask_tints_its_zone(self, view):
-        view.set_picture_mask(_mask())
+        view.set_picture_mask(PackedMask.of(_mask()))
         view.set_zones([_zone(PictureLayer.NOOP, 400, 500, 100)])
         _set_phase(view, FULLEST_PHASE)
         without = _pixel(view, 450, 550)
@@ -270,7 +292,7 @@ class TestFollowingTheZones:
         assert shown.pixelColor(170, 170).alpha() == 255
 
     def test_zones_that_are_not_picture_zones_do_not_change_the_mask(self, view):
-        view.set_picture_mask(_mask())
+        view.set_picture_mask(PackedMask.of(_mask()))
         view.set_zones(
             [
                 ViewZone(
@@ -285,7 +307,7 @@ class TestFollowingTheZones:
         assert _tinted(view, 200, 200)
 
     def test_moving_a_zone_updates_the_mask(self, view):
-        view.set_picture_mask(_mask())
+        view.set_picture_mask(PackedMask.of(_mask()))
         view.set_zones([_zone(PictureLayer.ERASER3, 150, 150, 100)])
         _set_phase(view, FULLEST_PHASE)
         before = _pixel(view, 200, 200)
@@ -298,7 +320,7 @@ class TestFollowingTheZones:
 
 class TestRunning:
     def test_the_overlay_pulses_only_on_the_picture_zones_tab(self, view):
-        view.set_picture_mask(_mask())
+        view.set_picture_mask(PackedMask.of(_mask()))
         assert view._picture_mask._timer.isActive()
 
         view.set_current_tab(ImageViewTab.OUTPUT)
@@ -308,14 +330,14 @@ class TestRunning:
         assert view._picture_mask._timer.isActive()
 
     def test_a_hidden_view_does_not_pulse(self, view):
-        view.set_picture_mask(_mask())
+        view.set_picture_mask(PackedMask.of(_mask()))
 
         view.hide()
 
         assert not view._picture_mask._timer.isActive()
 
     def test_a_shown_view_pulses_again(self, view):
-        view.set_picture_mask(_mask())
+        view.set_picture_mask(PackedMask.of(_mask()))
         view.hide()
 
         view.show()
@@ -326,7 +348,7 @@ class TestRunning:
         assert not view._picture_mask._timer.isActive()
 
     def test_the_view_repaints_as_the_phase_advances(self, qtbot, view):
-        view.set_picture_mask(_mask())
+        view.set_picture_mask(PackedMask.of(_mask()))
         start = view.picture_mask_phase()
 
         qtbot.waitUntil(lambda: view.picture_mask_phase() != start, timeout=3000)
