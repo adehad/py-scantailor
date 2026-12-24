@@ -197,13 +197,22 @@ A page rendered again is sized against the shared page size of every aligned
 page in the project, not only the pages rendered with it, so it comes out the
 size of the pages that were kept.
 
-The interactive Output view always renders the page in memory and never reads or
-writes the output files.
+On the Output stage, ScanTailor shows a page and its thumbnail from the output file
+when a batch would keep that file. Otherwise it renders the page. Thumbnails also
+update while a batch runs. Grey and colour pages saved with JPEG compression are
+always rendered, because JPEG changes their pixels.
 
-On the Output stage, ScanTailor makes a page's thumbnail from its output file when
-a batch would keep that file, also while a batch runs. Otherwise it renders the
-page. It always renders grey and colour pages saved with JPEG compression, because
-JPEG changes their pixels.
+A page shown from its file renders in memory once you change one of its settings or
+open another tab of the Output view, since only a render makes the pictures of those
+tabs. Until that render is done, the Dewarping tab and the Picture Zones tab of a page
+in Mixed mode show a spinner over the faded page. These pages render as soon as you go
+to them:
+
+- Every page, while another tab than Output is open or debug mode is on.
+- An automatically dewarped page whose record, saved by an earlier version, does not
+  say what dewarping found.
+
+The Output view never writes the output files.
 
 See :mod:`scantailor.core.output_reuse`.
 

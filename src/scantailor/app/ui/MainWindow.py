@@ -130,6 +130,7 @@ from scantailor.core.stage_params import (
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.core.text_layer import TextGeometry
 from scantailor.core.xml_compat import import_xml_project_file
+from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.filters.output.params import ApplyGroup, DistortionModelSpec
 from scantailor.filters.page_layout.params import ContentSize
 from scantailor.filters.page_layout.settings import MARGIN_SIDES
@@ -406,6 +407,7 @@ class MainWindowManager:
         self.renderer.render_done.connect(self._on_render_done)
         self.renderer.distortion_model_found.connect(self._on_distortion_model_found)
         self.renderer.output_extras_found.connect(self._on_output_extras_found)
+        self.renderer.written_page_found.connect(self._on_written_page_found)
         self.renderer.debug_images_found.connect(self._on_debug_images_found)
         self.renderer.render_failed.connect(self._on_render_failed)
         self._source_sizes = _SourceSizeRelay(self.ui)
@@ -1219,6 +1221,7 @@ class MainWindowManager:
             self.status_panel.set_zone_creation_mode
         )
         self.status_panel.set_zone_creation_mode(panels.zone_creation_mode())
+        panels.tab_pictures_missing.connect(self._on_tab_pictures_missing)
         self._connect_apply_requests(panels)
         if panels.stage == FilterStage.PAGE_SPLIT:
             cast(Any, panels.options).page_count_requested.connect(
@@ -1489,7 +1492,7 @@ class MainWindowManager:
         self._hide_debug_images()
         panels.set_page(self._current_page)
         self._show_source_image_info()
-        self._request_render()
+        self._request_render(visit=True)
 
     def _update_status_bar(self) -> None:
         """Show the position, name and source DPI of the current page."""
@@ -1509,8 +1512,14 @@ class MainWindowManager:
             None if project is None else project.most_common_dpi(),
         )
 
-    def _request_render(self) -> None:
-        """Render the current page up to the current stage in the background."""
+    def _request_render(self, *, visit: bool = False) -> None:
+        """Render the current page up to the current stage in the background.
+
+        Args:
+            visit (bool): True when the page is only to be looked at. While the
+                Output view shows the output page, the file a batch wrote then
+                stands for the render if it is current.
+        """
         panels = self._panels
         if panels is None or self._current_page is None:
             self._cancel_render()
@@ -1524,6 +1533,7 @@ class MainWindowManager:
         self._show_not_ready(False)
         self._set_render_pending(True)
         at_output = panels.stage == FilterStage.OUTPUT
+        file_will_do = visit and not self.debug and panels.shows_output_page()
         self.renderer.request(
             self._current_page,
             self.stages,
@@ -1537,6 +1547,7 @@ class MainWindowManager:
                 if at_output
                 else None
             ),
+            written=self._written_output if file_will_do else None,
         )
 
     def _cancel_render(self) -> None:
@@ -1643,6 +1654,8 @@ class MainWindowManager:
                 return
         if self._panels is not None and page_id == self._current_page:
             self._panels.show_image(image)  # type: ignore[arg-type]
+            if self._panels.needs_tab_pictures():
+                self._on_tab_pictures_missing()
 
     def _stage_image_widget(self, panels: StagePanels) -> QWidget:
         """Return the stage view, or the debug tabs while they hold it.
@@ -1710,6 +1723,22 @@ class MainWindowManager:
         if self._panels is not None and page_id == self._current_page:
             self._panels.set_output_extras(extras)
 
+    def _on_written_page_found(
+        self, page_id: PageId, metrics: DewarpMetrics | None
+    ) -> None:
+        if self._panels is not None and page_id == self._current_page:
+            self._panels.set_written_page(metrics)
+
+    def _on_tab_pictures_missing(self) -> None:
+        """Render a page shown from its file, unless a render is under way."""
+        panels = self._panels
+        if panels is None or not panels.awaits_render:
+            return
+        # An edit waiting for its delay asks for the render itself.
+        panels.flush_pending_edits()
+        if not self.render_pending:
+            self._request_render()
+
     def _on_distortion_model_found(
         self, page_id: PageId, model: DistortionModelSpec
     ) -> None:
@@ -1718,6 +1747,8 @@ class MainWindowManager:
 
     def _on_render_failed(self, page_id: PageId, message: str) -> None:
         self._set_render_pending(False)
+        if self._panels is not None and page_id == self._current_page:
+            self._panels.stop_awaiting_render()
 
     def set_thumbnail_widget(self, widget: QWidget) -> None:
         """Show ``widget`` in the thumbnails dock instead of the placeholder view.
@@ -2237,7 +2268,7 @@ class MainWindowManager:
         self._adopt_stored_page_counts(result.reached_images())
         self._invalidate_thumbnails()
         self._remember_aggregate_size()
-        self._request_render()
+        self._request_render(visit=True)
         self._run_deferred_auto_save()
         if not result.cancelled:
             self._announce_batch_completed()
@@ -2247,6 +2278,7 @@ class MainWindowManager:
         self._set_batch_ui(False)
         self._run_deferred_auto_save()
         _LOG.warning(f"Batch processing failed: {message}")
+        self._request_render(visit=True)
         if self.batch_dialog is not None:
             self.batch_dialog.deleteLater()
             self.batch_dialog = None

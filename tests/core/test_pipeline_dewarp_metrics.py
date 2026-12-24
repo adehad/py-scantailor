@@ -16,7 +16,7 @@ from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.pipeline import PipelineOptions, process_page
 from scantailor.core.stage_sequence import StageSequence
 from scantailor.dewarping import DEFAULT_MIN_SPAN_PERCENT
-from scantailor.dewarping.auto_model import ModelOutcome
+from scantailor.dewarping.metrics import ModelOutcome
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.output.dewarping_options import DewarpingMode, DewarpingOptions
 from scantailor.filters.output.params import ApplyGroup, Params

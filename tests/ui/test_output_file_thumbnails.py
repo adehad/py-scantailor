@@ -16,6 +16,9 @@ from scantailor.app.ui import MainWindow as main_window_module
 from scantailor.app.ui.MainWindow import MainWindowManager
 from scantailor.app.ui.page_renderer import (
     WrittenOutput,
+    _read_written_page,
+    bgr_to_rgb,
+    render_page,
     render_thumbnail,
     thumbnail_from_output_file,
 )
@@ -159,7 +162,7 @@ _COLOUR = {"color_mode": ColorMode.COLOR_GRAYSCALE}
         ),
     ],
 )
-def test_the_thumbnail_from_the_file_equals_the_render(make_batch, options):
+def test_the_file_and_its_thumbnail_equal_the_render(make_batch, options):
     batch = make_batch(options)
 
     thumbnail = batch.from_file()
@@ -167,6 +170,12 @@ def test_the_thumbnail_from_the_file_equals_the_render(make_batch, options):
     assert thumbnail is not None
     rendered = render_thumbnail(batch.page, batch.stages, FilterStage.OUTPUT, BOX)
     assert np.array_equal(_pixels(thumbnail), _pixels(rendered))
+    in_full = _read_written_page(batch.page, batch.stages, batch.written, None)
+    assert in_full is not None
+    assert np.array_equal(
+        bgr_to_rgb(in_full),
+        render_page(batch.page, batch.stages, FilterStage.OUTPUT),
+    )
 
 
 def test_a_jpeg_compressed_file_is_not_used_but_a_bilevel_one_beside_it_is(

@@ -21,6 +21,7 @@ from scantailor.core.stage_params import (
     collect_stage_defaults,
 )
 from scantailor.core.stage_sequence import StageSequence
+from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.filters.page_layout.params import ContentSize
 
 # Bump when a change to rendering makes earlier output files stale.
@@ -94,6 +95,7 @@ def build_record(
     params_hash: str,
     output_dir: Path,
     written: Iterable[Path],
+    dewarp_metrics: DewarpMetrics | None = None,
 ) -> PageOutputRecord | None:
     """Record the files just written for a page.
 
@@ -103,6 +105,8 @@ def build_record(
             rendered with.
         output_dir (pathlib.Path): The output folder the files are in.
         written (Iterable[pathlib.Path]): Every file written for the page.
+        dewarp_metrics (DewarpMetrics | None): What automatic dewarping found on
+            the page; None when it did not run or had nothing to work on.
 
     Returns:
         PageOutputRecord | None: The record, or None when the source or a
@@ -118,7 +122,12 @@ def build_record(
             return None
         files[_relative_key(path, output_dir)] = stamp
     return PageOutputRecord(
-        page=page, params_hash=params_hash, source=source, files=files
+        page=page,
+        params_hash=params_hash,
+        source=source,
+        files=files,
+        dewarp_metrics=dewarp_metrics,
+        dewarp_metrics_noted=True,
     )
 
 

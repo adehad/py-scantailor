@@ -44,10 +44,11 @@ from scantailor.core.transformation import (
     warp_area_averaged,
 )
 from scantailor.core.zones import PictureZoneProperties, Zone, ZoneSpline
-from scantailor.dewarping.auto_model import DewarpMetrics, detect_distortion_model
+from scantailor.dewarping.auto_model import detect_distortion_model
 from scantailor.dewarping.dewarper import CylindricalSurfaceDewarper
 from scantailor.dewarping.distortion_model import Curve, DistortionModel
 from scantailor.dewarping.marginal_model import build_marginal_model
+from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.dewarping.page_dewarper import (
     dewarper_from_model,
     dewarper_from_polylines,

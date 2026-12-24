@@ -5714,6 +5714,12 @@ Unchecked: white text on black background</source>
         <translation>얼룩 제거는 컬러 / 회색조 모드에서 적용 불가능합니다.</translation>
     </message>
     <message>
+        <location filename="../app/ui/image_views/output.py" line="231"/>
+        <source>Rendering page…</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>페이지 렌더링 중…</translation>
+    </message>
+    <message>
         <location filename="../app/ui/image_views/output.py" line="93"/>
         <source>Output</source>
         <translation>출력</translation>

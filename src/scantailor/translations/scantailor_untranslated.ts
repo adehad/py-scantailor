@@ -2334,6 +2334,10 @@ You should remove them from the project.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Rendering page…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Output</source>
         <translation type="unfinished"></translation>
     </message>

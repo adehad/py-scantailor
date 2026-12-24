@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from scantailor.core.stage_sequence import FilterStage
-from scantailor.dewarping.auto_model import DewarpMetrics
+from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.filters.deskew.params import shown_deskew_angle
 
 Metadata = Mapping[str, Any]

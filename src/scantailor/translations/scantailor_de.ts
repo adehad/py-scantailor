@@ -4789,6 +4789,12 @@ Deaktiviert: weißer Text auf schwarzem Hintergrund</translation>
         <translation>Flecken können nicht im Farb / Graustufenmodus entfernt werden</translation>
     </message>
     <message>
+        <location filename="../app/ui/image_views/output.py" line="231"/>
+        <source>Rendering page…</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Seite wird gerendert…</translation>
+    </message>
+    <message>
         <location filename="../app/ui/image_views/output.py" line="93"/>
         <source>Output</source>
         <translation>Ausgabe</translation>

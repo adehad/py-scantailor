@@ -4743,6 +4743,12 @@ Desmarcado: texto blanco sobre fondo negro</translation>
         <translation>La eliminación de manchas no se puede hacer en el modo Color / Escala de grises.</translation>
     </message>
     <message>
+        <location filename="../app/ui/image_views/output.py" line="231"/>
+        <source>Rendering page…</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Generando la página…</translation>
+    </message>
+    <message>
         <location filename="../app/ui/image_views/output.py" line="93"/>
         <source>Output</source>
         <translation>Salida</translation>

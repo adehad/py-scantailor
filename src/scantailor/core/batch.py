@@ -88,6 +88,7 @@ from scantailor.core.worker_log import (
     start_worker_logging,
     worker_logging,
 )
+from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.dewarping.text_line_tracer import traced_pixels_per_pixel
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.output.dewarping_options import DewarpingMode
@@ -147,6 +148,8 @@ class RenderInfo:
             the page.
         source_size: Width and height of the source image the worker decoded,
             before Fix Orientation; None when not reported.
+        dewarp_metrics: What automatic dewarping found, to be noted in the
+            page's record; None when it did not run or had nothing to work on.
     """
 
     transformation: ImageTransformation
@@ -159,6 +162,7 @@ class RenderInfo:
     black_on_white: bool | None = None
     seconds: float = 0.0
     source_size: tuple[int, int] | None = None
+    dewarp_metrics: DewarpMetrics | None = None
 
 
 @dataclass(frozen=True)
@@ -1220,6 +1224,7 @@ def _render_page(job: _PageJob) -> tuple[Path, RenderInfo, tuple[Path, ...]]:
             black_on_white=rendered.metadata.get("OUTPUT", {}).get("black_on_white"),
             seconds=time.perf_counter() - started,
             source_size=source_size,
+            dewarp_metrics=rendered.dewarp_metrics,
         )
         return job.output_path, info, tuple(written)
 
@@ -1619,7 +1624,8 @@ def _record_output(
     Returns:
         PageDone: ``done`` with its record.
     """
-    record = build_record(done.page, params_hash, output_dir, done.files)
+    metrics = None if done.info is None else done.info.dewarp_metrics
+    record = build_record(done.page, params_hash, output_dir, done.files, metrics)
     if record is None:
         result.output_records.pop(done.page, None)
     else:
