@@ -1074,3 +1074,100 @@ def test_a_bgr_page_looks_the_same_as_an_rgb_one_while_the_view_changes(make_vie
         drawn.append(view.viewport().grab().toImage())
 
     assert drawn[0] == drawn[1]
+
+
+# The kept picture of the sharp page
+
+
+@pytest.fixture
+def sharp_view(make_view, monkeypatch) -> tuple[ImageViewBase, list[int]]:
+    """A corner of a turned page drawn sharp, and one entry per time it was resampled.
+
+    The corner shows ink, paper and the background around the page.
+    """
+    turned = _identity_transformation()
+    turned.set_post_rotation(10)
+    view = make_view(ImageViewBase, transformation=turned)
+    view.set_zoom(1.0, _image_pixel_to_widget(view, 60, 60))
+    QtWidgets.QApplication.processEvents()
+    draws: list[int] = []
+    draw = view._draw_image
+
+    def counted(painter: QtGui.QPainter) -> None:
+        draws.append(1)
+        draw(painter)
+
+    monkeypatch.setattr(view, "_draw_image", counted)
+    view._on_hq_timeout()
+    view.viewport().grab()
+    assert len(draws) == 1
+    return view, draws
+
+
+def test_repainting_an_overlay_does_not_resample_the_page(sharp_view, monkeypatch):
+    view, draws = sharp_view
+    bare = view.viewport().grab().toImage()
+
+    for left in (10, 60):
+        box = QtCore.QRect(left, 20, 30, 40)
+        monkeypatch.setattr(
+            view, "_paint_overlay", lambda p, box=box: p.fillRect(box, "red")
+        )
+        drawn = view.viewport().grab().toImage()
+        assert drawn.pixelColor(box.center()) == QtGui.QColor("red")
+        assert drawn.copy(100, 0, 180, 380) == bare.copy(100, 0, 180, 380)
+
+    assert len(draws) == 1
+
+
+def _change_palette(view: ImageViewBase) -> None:
+    palette = view.palette()
+    palette.setColor(QtGui.QPalette.ColorRole.Dark, QtGui.QColor("blue"))
+    view.setPalette(palette)
+
+
+def _crop_page(view: ImageViewBase) -> None:
+    cropped = _identity_transformation()
+    cropped.set_pre_crop_area(np.array([[0, 0], [150, 0], [150, 800], [0, 800]]))
+    cropped.set_post_rotation(10)
+    view.set_transformation(cropped)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda view: view.set_zoom(ZOOMED_IN),
+        lambda view: view.verticalScrollBar().setValue(200),
+        lambda view: view.resize(340, 380),
+        _change_palette,
+        _crop_page,
+        lambda view: view.set_image(255 - _gray_page(), keep_view=True),
+    ],
+    ids=["zoom", "scroll", "resize", "palette", "crop", "image"],
+)
+def test_the_sharp_page_is_resampled_when_its_pixels_change(sharp_view, change):
+    view, draws = sharp_view
+    before = view.viewport().grab().toImage()
+
+    change(view)
+    view._on_hq_timeout()
+    draws.clear()
+    after = view.viewport().grab().toImage()
+
+    assert len(draws) == 1
+    assert after != before
+    painted = QtGui.QPixmap(view.viewport().size())
+    painted.fill(view.viewport().palette().dark().color())
+    painter = QtGui.QPainter(painted)
+    view._draw_image(painter)
+    painter.end()
+    assert after == painted.toImage().convertToFormat(after.format())
+
+
+def test_a_hidden_view_keeps_no_picture_of_its_page(sharp_view):
+    view, _draws = sharp_view
+    assert view._kept_view is not None
+
+    view.hide()
+
+    assert view._kept_view is None
