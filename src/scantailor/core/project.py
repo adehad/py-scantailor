@@ -7,6 +7,7 @@ Handles loading, saving, and managing ScanTailor projects. Supports:
 
 import json
 import os
+import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from enum import IntEnum
@@ -14,7 +15,13 @@ from pathlib import Path
 from typing import Any, Literal
 
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.pdf_source import PdfSource
@@ -195,7 +202,7 @@ class PageTextGeometry(BaseModel):
 
     Args:
         page (PageId): The page.
-        geometry (dict[str, Any]): A ``text_layer.TextGeometry`` dumped as JSON
+        geometry (dict[str, Any]): A ``text_geometry.TextGeometry`` dumped as JSON
             data; kept as data so that loading a project needs no PDF library.
     """
 
@@ -304,6 +311,54 @@ def assign_output_file_labels(
     return labels
 
 
+class OcrBlock(BaseModel):
+    """A plugin that finds the words on the output pages.
+
+    Args:
+        kind (str): Tells this block from other kinds.
+        plugin (str): The plugin's id. Which folder and program that means is up to
+            each computer, so opening a project never starts something it names.
+        settings (dict[str, Any]): The settings that differ from the plugin's own,
+            without its paths. Those stay on each computer too.
+        replace_text (bool): Also recognise pages that have text in their source.
+    """
+
+    kind: Literal["ocr"] = "ocr"
+    plugin: str
+    settings: dict[str, Any] = Field(default_factory=dict)
+    replace_text: bool = False
+
+    @field_validator("plugin")
+    @classmethod
+    def _is_a_plugin_id(cls, value: str) -> str:
+        # Only a project with a plugin pays for loading the plugin interface.
+        from scantailor_plugin.manifest import PLUGIN_ID
+
+        if re.search(PLUGIN_ID, value) is None:
+            raise ValueError(f"{value!r} is not the id of a plugin")
+        return value
+
+
+class UnknownBlock(BaseModel):
+    """A block that a newer version added. It is kept as it is and does not run.
+
+    Args:
+        kind (str): The kind this version does not know.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    kind: str
+
+    @field_validator("kind")
+    @classmethod
+    def _is_unknown(cls, value: str) -> str:
+        """Leave an invalid block of a known kind to be reported as an error."""
+        if value == "ocr":
+            raise ValueError("this kind is known")
+        return value
+
+
 class Project(BaseModel):
     """A ScanTailor project.
 
@@ -326,6 +381,8 @@ class Project(BaseModel):
         output_records (list[PageOutputRecord]): What each page's output files
             were rendered from, so a later batch skips pages that would come
             out the same.
+        plugin_blocks (list[OcrBlock | UnknownBlock]): Plugins that run after
+            Output, in order.
     """
 
     version: int = 1
@@ -339,6 +396,23 @@ class Project(BaseModel):
     pdf_sources: list[PdfSource] = Field(default_factory=list)
     text_geometry: list[PageTextGeometry] = Field(default_factory=list)
     output_records: list[PageOutputRecord] = Field(default_factory=list)
+    plugin_blocks: list[OcrBlock | UnknownBlock] = Field(default_factory=list)
+
+    @property
+    def ocr_block(self) -> OcrBlock | None:
+        """The project's OCR, or None when it has none."""
+        return next((b for b in self.plugin_blocks if isinstance(b, OcrBlock)), None)
+
+    @ocr_block.setter
+    def ocr_block(self, block: OcrBlock | None) -> None:
+        blocks: list[OcrBlock | UnknownBlock] = []
+        for old in self.plugin_blocks:
+            if not isinstance(old, OcrBlock):
+                blocks.append(old)
+            elif block is not None:
+                blocks.append(block)
+                block = None
+        self.plugin_blocks = blocks if block is None else [*blocks, block]
 
     @model_validator(mode="before")
     @classmethod
@@ -790,7 +864,15 @@ class Project(BaseModel):
             data = json.loads(content)
             base = path.resolve().parent
             _map_paths(data, lambda stored: _from_stored_path(stored, base))
-            return cls.model_validate(data)
+            project = cls.model_validate(data)
+            for block in project.plugin_blocks:
+                if isinstance(block, UnknownBlock):
+                    logger.warning(
+                        "This version cannot run the {!r} plugin of {}",
+                        block.kind,
+                        path.name,
+                    )
+            return project
         if stripped.startswith("<?xml") or stripped.startswith("<project"):
             return cls._load_xml(path, content)
 

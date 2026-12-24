@@ -19,13 +19,8 @@ from scantailor.core.pdf_import import import_pdf
 from scantailor.core.pdf_pool import PdfCancelled
 from scantailor.core.pdf_source import SOURCE_FILE_NAME, PdfSource
 from scantailor.core.project import LayoutDirection
-from scantailor.core.text_layer import (
-    DewarpSpec,
-    TextGeometry,
-    TextLayer,
-    TextLayerJob,
-    build_text_layers,
-)
+from scantailor.core.text_geometry import TextGeometry, TextLayerJob
+from scantailor.core.text_layer import DewarpSpec, TextLayer, build_text_layers
 from scantailor.core.transformation import ImageTransformation
 from scantailor.core.worker_pool import pool_size, spawn_pool
 

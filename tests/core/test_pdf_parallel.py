@@ -15,8 +15,8 @@ from scantailor.core.models import Dpi, ImageId
 from scantailor.core.pdf_book import rebuild_pdf
 from scantailor.core.pdf_export import export_pdf
 from scantailor.core.pdf_import import import_pdf
+from scantailor.core.text_geometry import TextLayerJob
 from scantailor.core.text_layer import (
-    TextLayerJob,
     build_text_layer,
     build_text_layers,
 )

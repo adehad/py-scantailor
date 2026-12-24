@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from scantailor.core.batch import output_file_names
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
@@ -16,6 +17,7 @@ from scantailor.core.project import (
     DpiStatus,
     ImageInfo,
     ImageMetadata,
+    OcrBlock,
     OutputFileLabel,
     PageTextGeometry,
     Project,
@@ -934,3 +936,25 @@ class TestStoreSourceSize:
         project, _image_id = self._project()
 
         assert not project.store_source_size(ImageId(file_path=Path("x.tif")), 1, 1)
+
+
+def test_a_block_of_an_unknown_kind_survives_a_change_of_ocr_and_a_save(tmp_path):
+    path = tmp_path / "book.json"
+    newer = {"kind": "image", "plugin": "clean", "settings": {"strength": 2}}
+    ocr = {"kind": "ocr", "plugin": "reader"}
+    path.write_text(json.dumps({"plugin_blocks": [ocr, newer]}), encoding="utf-8")
+
+    project = Project.load(path)
+    project.ocr_block = OcrBlock(plugin="other")
+    project.save(path)
+
+    saved = json.loads(path.read_text("utf-8"))["plugin_blocks"]
+    assert [block["plugin"] for block in saved] == ["other", "clean"]
+    assert saved[1] == newer
+    project.ocr_block = None
+    assert [block.kind for block in project.plugin_blocks] == ["image"]
+
+
+def test_an_invalid_ocr_block_is_not_taken_for_an_unknown_kind():
+    with pytest.raises(ValidationError, match="plugin"):
+        Project(plugin_blocks=[{"kind": "ocr", "plugin": "../up"}])

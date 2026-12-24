@@ -14,6 +14,7 @@ class ExitCode(IntEnum):
         INPUT: The source folder or PDF is missing, unreadable or has no pages.
         OPTION: A stage option name or value was rejected.
         NOTHING_TO_EXPORT: No processed output exists to export.
+        PLUGIN: A plugin is missing, not enabled, not valid or did not start.
     """
 
     OK = 0
@@ -23,6 +24,7 @@ class ExitCode(IntEnum):
     INPUT = 4
     OPTION = 5
     NOTHING_TO_EXPORT = 6
+    PLUGIN = 7
 
 
 class CliError(Exception):

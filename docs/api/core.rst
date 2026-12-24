@@ -62,6 +62,8 @@ PDF source
 PDF text layer
 --------------
 
+.. automodule:: scantailor.core.text_geometry
+
 .. automodule:: scantailor.core.text_layer
 
 Worker pool
