@@ -5,9 +5,11 @@ import time
 import tracemalloc
 from collections.abc import Callable
 
+import cv2
 import numpy as np
 import pytest
 
+from scantailor.core import estimate_background as module
 from scantailor.core.estimate_background import (
     estimate_background,
     normalize_illumination_gray,
@@ -45,6 +47,21 @@ def _lit_page(
     page[ink] = INK
     lit = np.clip(page * illumination, 0, 255).astype(np.uint8)
     return lit, ink, illumination
+
+
+def _errors_across(height: int, width: int) -> np.ndarray:
+    """Estimate a background that darkens to the right.
+
+    Args:
+        height (int): Page height in pixels.
+        width (int): Page width in pixels.
+
+    Returns:
+        np.ndarray: How far the estimate is off at each pixel, in gray levels.
+    """
+    background = np.tile(240 - 60 * np.linspace(0, 1, width) ** 2, (height, 1))
+    found = estimate_background(np.round(background).astype(np.uint8))
+    return np.abs(found.levels_at(background.shape) - background)
 
 
 class TestEstimateBackground:
@@ -208,8 +225,6 @@ class TestWorkingSize:
         [((100, 150), (200, 300)), ((600, 900), (200, 300)), ((300, 200), (300, 200))],
     )
     def test_longer_side_becomes_300_px(self, monkeypatch, shape, expected):
-        from scantailor.core import estimate_background as module
-
         seen: list[tuple[int, ...]] = []
         original = module._suppress_text_and_shadow
 
@@ -246,7 +261,7 @@ def _noisy_page(height: int, width: int, seed: int) -> np.ndarray:
 
 
 class TestMatchesTheDirectEvaluation:
-    """Division and banded rendering change no pixel."""
+    """Division changes no pixel, and interpolating the background few."""
 
     def test_every_gray_and_background_pair_gives_the_same_level(self):
         gray = np.tile(np.arange(256, dtype=np.uint8), (256, 1))
@@ -278,24 +293,52 @@ class TestMatchesTheDirectEvaluation:
         assert raise_above_background(gray, background)[0, 0] == 43
 
     @pytest.mark.parametrize(
-        "shape", [(333, 257), (31, 1000), (1, 50), (70, 1), (65, 65), (500, 40)]
+        "shape",
+        [(333, 257), (31, 1000), (1, 50), (70, 1), (65, 65), (500, 40), (1100, 803)],
     )
-    def test_normalised_page_is_identical_for_any_page_shape(self, shape):
+    def test_a_page_of_any_shape_is_normalised_within_two_levels(self, shape):
         page = _noisy_page(*shape, seed=sum(shape))
 
-        assert np.array_equal(
+        gap = cv2.absdiff(
             normalize_illumination_gray(page), _normalized_through_a_full_render(page)
         )
 
-    def test_normalised_page_is_identical_when_a_polygon_limits_the_fit(self):
-        page = _noisy_page(400, 300, seed=5)
-        polygon = [(20.0, 30.0), (280.0, 40.0), (270.0, 380.0), (30.0, 360.0)]
+        assert gap.max() <= 2
+        assert np.count_nonzero(gap) < 0.05 * gap.size
 
-        expected = _raised_by_division(
-            page, estimate_background(page, polygon).render(page.shape)
+    def test_shrinking_a_large_page_in_two_steps_barely_moves_the_fit(
+        self, monkeypatch
+    ):
+        rows, columns = np.ogrid[:3003, :2005]
+        page = (230 - rows / 60 - 40 * np.exp(-columns / 300)).astype(np.uint8)
+        page[600:2400:40, 300:1700] = INK
+        estimated = estimate_background(page).levels_at(page.shape)
+        monkeypatch.setattr(module, "_FIRST_SHRINK", 1)
+
+        in_one_step = estimate_background(page).levels_at(page.shape)
+
+        assert 0 < np.abs(estimated - in_one_step).max() < 2
+
+    def test_the_background_beside_a_dark_border_is_within_two_levels(self):
+        # Compared before the division, which turns one level of a background
+        # near black into many levels of the page.
+        page = _noisy_page(333, 257, seed=1)
+        page[:21] = page[-21:] = page[:, :21] = page[:, -21:] = 20
+        surface = estimate_background(page)
+        assert surface.levels_at(page.shape).min() < -10
+
+        applied = np.vstack(
+            [band for _, band in module._background_bands(surface, page.shape)]
         )
 
-        assert np.array_equal(normalize_illumination_gray(page, polygon), expected)
+        assert cv2.absdiff(applied, surface.render(page.shape)).max() <= 2
+
+    def test_a_width_of_no_whole_number_of_blocks_does_not_shift_the_background(self):
+        # 516 columns are 64 and a half blocks.
+        assert _errors_across(4003, 516).mean() < 0.5
+
+    def test_the_background_reaches_the_edges_of_a_narrow_strip(self):
+        assert _errors_across(2600, 52).max() < 12
 
     def test_non_contiguous_input_is_normalised_like_a_copy(self):
         page = _noisy_page(200, 300, seed=2)
