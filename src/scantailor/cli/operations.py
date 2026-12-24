@@ -26,7 +26,11 @@ from scantailor.core.page_source import dpi_overrides_of
 from scantailor.core.pdf_export import BilevelCodec, export_pdf
 from scantailor.core.project import Project
 from scantailor.core.propagation import ProjectPageLister, adopt_stored_page_counts
-from scantailor.core.stage_params import apply_stage_defaults, collect_stage_defaults
+from scantailor.core.stage_params import (
+    STAGE_DEFAULT_CHOICES,
+    apply_stage_defaults,
+    collect_stage_defaults,
+)
 from scantailor.core.stage_sequence import StageSequence
 
 FALLBACK_DPI = 300.0
@@ -76,7 +80,7 @@ def set_option(project_path: Path, name: str, raw_value: str) -> OptionsReport:
     """Change one stage-wide default and save the project.
 
     The value is read as JSON when it parses, otherwise taken as text, so
-    "grayscale" and "[0.1, 0.2]" both work. The stage validates it.
+    "colorOrGray" and "[0.1, 0.2]" both work.
 
     Args:
         project_path (pathlib.Path): The project JSON file.
@@ -94,10 +98,16 @@ def set_option(project_path: Path, name: str, raw_value: str) -> OptionsReport:
         msg = f"unknown option {name!r}; known options: {', '.join(sorted(known))}"
         raise CliError(ExitCode.OPTION, msg)
     value = _parse_value(raw_value)
+    choices = STAGE_DEFAULT_CHOICES.get(name)
+    # Compared as JSON, because 1 == True in Python.
+    if choices is not None and json.dumps(value) not in map(json.dumps, choices):
+        accepted = ", ".join(_as_typed(choice) for choice in choices)
+        msg = f"{name} cannot be {raw_value!r}; accepted values: {accepted}"
+        raise CliError(ExitCode.OPTION, msg)
     project, stages = load_project(project_path)
     try:
         apply_stage_defaults(stages, {name: value})
-    except ValueError as error:
+    except (TypeError, ValueError) as error:
         msg = f"{name} cannot be {raw_value!r}: {error}"
         raise CliError(ExitCode.OPTION, msg) from error
     save_project(project, stages, project_path)
@@ -227,6 +237,11 @@ def _parse_value(raw_value: str) -> Any:
         return json.loads(raw_value)
     except json.JSONDecodeError:
         return raw_value
+
+
+def _as_typed(choice: str | bool) -> str:
+    """Spell a value the way ``_parse_value`` reads it back."""
+    return choice if isinstance(choice, str) else json.dumps(choice)
 
 
 def _output_names(project: Project) -> dict[PageId, str]:
