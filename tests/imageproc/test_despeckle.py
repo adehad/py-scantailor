@@ -307,10 +307,10 @@ def test_a_page_dense_with_dots_despeckles_within_its_bytes_a_pixel(
     assert peak - before <= bytes_per_pixel * page.size
 
 
-def test_a_dense_page_at_600_dpi_is_despeckled_in_bands_within_16_bytes_a_pixel(
+def test_a_dense_page_at_600_dpi_is_despeckled_in_bands_within_11_bytes_a_pixel(
     one_opencv_thread,
 ):
-    """The halo is 258 rows at 600 dpi; in one band the page takes 24 bytes a pixel."""
+    """The halo is 258 rows at 600 dpi; in one band the page takes 20 bytes a pixel."""
     rows, columns = np.mgrid[0:2400, 0:1800]
     page = np.where((rows % 12 < 8) & (columns % 12 < 8), np.uint8(0), np.uint8(255))
     _ink(page, 800, 450, 80, 900)
@@ -325,7 +325,7 @@ def test_a_dense_page_at_600_dpi_is_despeckled_in_bands_within_16_bytes_a_pixel(
     finally:
         tracemalloc.stop()
 
-    assert peak - before <= 16 * page.size
+    assert peak - before <= 11 * page.size
 
 
 def test_border_pairs_do_not_depend_on_how_tall_the_strips_are(
@@ -360,7 +360,7 @@ def test_sources_60000_columns_apart_keep_a_squared_distance_past_int32():
     width = 60_000
     nodes = np.full((2, width), -1, dtype=np.int32)
     nodes[0, 0], nodes[0, -1] = 1, 2
-    source_flat, source_node = _sources_by_label(nodes, nodes >= 0, 1)
+    source_flat, source_node = _sources_by_label(nodes[nodes >= 0], nodes >= 0, 1)
     cells = np.ones((2, width), dtype=np.int32)
     cells[:, width // 2 :] = 2
     far = np.full(width, np.inf)

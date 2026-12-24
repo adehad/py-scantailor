@@ -496,7 +496,8 @@ TRACING_BYTES_PER_TRACED_PIXEL = 20.5
 # Which of them takes more depends on the page, so one price covers both: per
 # pixel of the scan, the scan as the check holds it, with its gray and what
 # OpenCV takes to resample the gray; per pixel at ``SELECT_CONTENT_DPI``,
-# despeckle's labels, distances and masks.
+# the distances and masks of despeckle's bands and, on a page dense with dots,
+# its labels.
 #
 # What needs more than its price, by up to two fifths: a photograph with a
 # plain border or deskewed by hand, scanned at 200 dpi or less, and a page of

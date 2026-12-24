@@ -189,9 +189,10 @@ def _wiener() -> Callable[[], object]:
 # detect_pictures the gray maps that one step and its reconstruction hold at
 # once. generate_output inverts a white-on-black colour page into the copy
 # it returns, beside the three masks its margin colour is read through.
-# fill_zones takes what despeckling does, and dewarped_fill_zones the warp's
-# maps with the gray pages and one zone's masks.
-# mixed_output holds the binary page and the text region beside despeckling's six.
+# fill_zones holds the page, its copy and the masks of two zones, and
+# dewarped_fill_zones the warp's maps with the gray pages and one zone's masks.
+# mixed_output holds the page in colour, its ink, and the text region before and
+# after the picture layers.
 # posterize returns BGR, and a fourth byte covers the table of a
 # photograph's colours, which grows with their number.
 # scale_to_gray enlarges the page by half: its output is 2.25 bytes per pixel of
@@ -204,9 +205,9 @@ KERNELS: dict[str, tuple[int, Callable[[], Callable[[], object]]]] = {
     "compose_mixed_colored": (8, _compose_mixed_colored),
     "detect_pictures": (9, _detect_pictures),
     "dewarped_fill_zones": (15, partial(_ten_fill_zones, dewarped=True)),
-    "fill_zones": (6, partial(_ten_fill_zones, dewarped=False)),
+    "fill_zones": (4, partial(_ten_fill_zones, dewarped=False)),
     "generate_output": (5, _white_on_black_colour_output),
-    "mixed_output": (8, _mixed_output),
+    "mixed_output": (6, _mixed_output),
     "posterize": (4, _posterize),
     "savgol_filter_2d": (1, _savgol),
     "scale_to_gray": (5, _enlarge),
@@ -228,16 +229,15 @@ def test_kernel_peak_is_within_its_bytes_per_pixel(
 
 
 @pytest.mark.parametrize(("dpi", "level"), [(150, 1.0), (300, 3.0)])
-def test_despeckle_keeps_six_bytes_a_pixel_plus_one_band(
+def test_despeckle_keeps_its_output_plus_one_band(
     small_bands: None, dpi: int, level: float
 ) -> None:
-    # The int32 labels, the output and the mask of removed ink.
     height, width = 4800, 900
     page = _text_page(height, width)
 
     peak = _peak_bytes(lambda: despeckle(page, dpi, level))
 
-    assert peak <= 6 * height * width + _BAND_ALLOWANCE + _SLACK
+    assert peak <= height * width + 5 * _BAND_BYTES + _SLACK
 
 
 def test_surface_fit_keeps_eight_bytes_a_pixel_beside_its_axis_products() -> None:
