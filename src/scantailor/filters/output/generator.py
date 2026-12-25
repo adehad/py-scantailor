@@ -1061,7 +1061,7 @@ def _binarized_and_cropped(
     binary = _binarize(gray, params.binarization, around)
     margin = 0 if params.color_common.filling_color == FillingColor.BLACK else 255
     if keep is not None:
-        binary = fill_masked(binary, draw_outside(keep), margin)
+        paint_masked(binary, draw_outside(keep), margin)
     if area is not None:
         binary = area.on_sheet(binary, margin)
     if dbg is not None:
@@ -1342,7 +1342,7 @@ def _binary_and_pictures(
             binary = _binarize(smoothed, params.binarization)
             del smoothed
             if layout.keep is not None:
-                binary = fill_masked(binary, draw_outside(layout.keep), 255)
+                paint_masked(binary, draw_outside(layout.keep), 255)
             if dbg is not None:
                 dbg.add(binary, "binarized_and_cropped")
             if render.morphological_smoothing:

@@ -256,6 +256,15 @@ class TestMixedOutput:
 
         np.testing.assert_array_equal(by_columns.image, by_rows.image)
 
+    def test_ink_outside_the_content_is_left_out_of_the_text_layer(self):
+        page, _ = _synthetic_page()
+        content = [(0, 0), (480, 0), (480, 120), (0, 120)]
+
+        result = generate_output(page, _mixed_params(), content_polygon=content)
+
+        assert result.ink_mask[:120].any()
+        assert not result.ink_mask[125:].any()
+
     def test_margins_outside_content_are_white_by_default_and_black_on_request(self):
         page, _ = _synthetic_page()
         polygon = [(30.0, 30.0), (450.0, 30.0), (450.0, 500.0), (30.0, 500.0)]

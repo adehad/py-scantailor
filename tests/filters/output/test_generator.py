@@ -441,6 +441,11 @@ class TestDegeneratePolygons:
     def test_polygon_mask_of_degenerate_polygon_selects_everything(self):
         assert polygon_mask((5, 6), []).all()
 
+    def test_an_area_of_no_polygons_is_the_whole_page(self):
+        drawn = draw_area(PolygonArea((5, 6), ()))
+
+        np.testing.assert_array_equal(drawn, np.ones((5, 6), dtype=np.bool_))
+
     def test_an_area_of_two_polygons_draws_their_overlap_and_its_outside_the_rest(
         self,
     ):
