@@ -4242,6 +4242,18 @@ You should remove them from the project.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>다음 일괄 처리가 더 빨리 시작됩니다. 작업 프로세스는 5분 동안 일괄 처리가 없거나 메모리가 부족해지면 종료됩니다.</translation>
     </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="588"/>
+        <source>Keep decoded scans in temporary files during a batch</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>일괄 처리 중 디코딩한 스캔을 임시 파일로 보관</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="585"/>
+        <source>A batch to black and white output decodes each scan once instead of twice. It keeps a gray copy of about 9 MB for a 300 dpi page in the temporary folder until the batch ends.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>흑백 출력 일괄 처리에서 각 스캔을 두 번이 아니라 한 번만 디코딩합니다. 일괄 처리가 끝날 때까지 300 dpi 페이지당 약 9 MB의 회색 사본을 임시 폴더에 보관합니다.</translation>
+    </message>
 </context>
 <context>
     <name>StageListView</name>

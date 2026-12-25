@@ -55,14 +55,13 @@ def stages(pages: list[PageId]) -> StageSequence:
 def detection_decodes(monkeypatch: pytest.MonkeyPatch) -> list[ImageId]:
     """Every decode the geometry pass makes."""
     seen: list[ImageId] = []
-    real = batch.load_page
+    real = batch._load_for_detection
 
-    def counting(image_id, overrides=None, min_dpi=None, **kwargs):
-        if min_dpi is not None:
-            seen.append(image_id)
-        return real(image_id, overrides, min_dpi, **kwargs)
+    def counting(job):
+        seen.append(job.page.image_id)
+        return real(job)
 
-    monkeypatch.setattr(batch, "load_page", counting)
+    monkeypatch.setattr(batch, "_load_for_detection", counting)
     return seen
 
 

@@ -579,6 +579,16 @@
             </property>
            </widget>
           </item>
+          <item>
+           <widget class="QCheckBox" name="keepDecodedScansCB">
+            <property name="toolTip">
+             <string>A batch to black and white output decodes each scan once instead of twice. It keeps a gray copy of about 9 MB for a 300 dpi page in the temporary folder until the batch ends.</string>
+            </property>
+            <property name="text">
+             <string>Keep decoded scans in temporary files during a batch</string>
+            </property>
+           </widget>
+          </item>
          </layout>
         </widget>
        </item>

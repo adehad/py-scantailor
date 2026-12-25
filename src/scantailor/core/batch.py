@@ -31,10 +31,18 @@ from scantailor.core.dewarp_spec import DewarpSpec
 from scantailor.core.image_io import (
     ImageLoadError,
     PageSource,
+    decodes_shrunk,
     list_page_sources,
     read_image_metadata,
     tiff_compressions_in_use,
     write_image,
+)
+from scantailor.core.kept_scans import (
+    delete_abandoned_scans,
+    read_scan,
+    scan_folder,
+    scan_path,
+    write_scan,
 )
 from scantailor.core.models import (
     Dpi,
@@ -51,7 +59,13 @@ from scantailor.core.output_reuse import (
     output_params_hash,
 )
 from scantailor.core.page_geometry import build_transformation, transformation_dpi
-from scantailor.core.page_source import DpiOverrides, effective_dpi, load_page
+from scantailor.core.page_source import (
+    DpiOverrides,
+    LoadedPage,
+    effective_dpi,
+    load_page,
+    shrink_page,
+)
 from scantailor.core.pipeline import (
     DETECTION_DPI,
     SELECT_CONTENT_DPI,
@@ -91,6 +105,7 @@ from scantailor.filters.output.dewarping_options import DewarpingMode
 from scantailor.filters.output.generator import applied_post_deskew_angle
 from scantailor.filters.output.params import AutoPictureZones, DistortionModelSpec
 from scantailor.filters.output.params import Params as OutputParams
+from scantailor.filters.output.render_params import RenderParams
 from scantailor.filters.output.split_output import (
     BACKGROUND_DIR,
     FOREGROUND_DIR,
@@ -920,6 +935,8 @@ class _PageJob:
         rendered_source: Stamp of the source file the page's output was rendered
             from, which is known to decode. Detection decodes any other file even
             when it needs no pixels, so that a damaged one fails the page.
+        scan_folder: Where detection keeps the scan's gray, if it is to keep it,
+            and where the render finds it if the page needs no colour.
     """
 
     page: PageId
@@ -927,6 +944,7 @@ class _PageJob:
     output_path: Path | None = None
     dpi_override: Dpi | None = None
     rendered_source: FileStamp | None = None
+    scan_folder: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -962,6 +980,39 @@ def _worker_stages_for(config: _PhaseConfig) -> StageSequence:
     return _worker_stages
 
 
+def _scan_folder_for(
+    folder: Path | None, stages: StageSequence, pages: Iterable[PageId]
+) -> Path | None:
+    """Return ``folder`` if Output takes no colour for at least one of ``pages``."""
+    params = map(stages.output_filter.get_params, pages)
+    in_gray = any(not RenderParams.from_params(one).takes_color for one in params)
+    return folder if in_gray else None
+
+
+def _load_for_detection(job: _PageJob) -> LoadedPage:
+    """Decode a job's scan, shrunk for detection, and keep its gray if asked to.
+
+    A JPEG that the decoder shrinks is not kept, since its full size is never
+    decoded here.
+    """
+    image_id = job.page.image_id
+    overrides = {image_id: job.dpi_override} if job.dpi_override else None
+    default_dpi = job.config.default_dpi
+    if job.scan_folder is None:
+        return load_page(image_id, overrides, DETECTION_DPI, default_dpi)
+    path = scan_path(job.scan_folder, image_id)
+    if decodes_shrunk(image_id):
+        page = load_page(image_id, overrides, DETECTION_DPI, default_dpi)
+        if page.full_size is not None:
+            return page
+    else:
+        page = load_page(image_id, overrides)
+    gray = bgr_to_gray(page.pixels)
+    write_scan(path, gray)
+    shrunk = shrink_page(page, image_id, overrides, DETECTION_DPI, default_dpi)
+    return LoadedPage(gray, page.dpi) if shrunk is page else shrunk
+
+
 def _open_for_detection(
     job: _PageJob,
 ) -> tuple[Callable[[], NDArray[np.uint8]], tuple[int, int], PipelineOptions]:
@@ -974,24 +1025,16 @@ def _open_for_detection(
             A function to call once for the pixels, the width and height of
             the source, and the options to detect with.
     """
-    overrides = {job.page.image_id: job.dpi_override} if job.dpi_override else None
-    load = functools.partial(
-        load_page,
-        job.page.image_id,
-        overrides,
-        min_dpi=DETECTION_DPI,
-        default_dpi=job.config.default_dpi,
-    )
     path = job.page.image_id.file_path
     if job.rendered_source and FileStamp.of(path) == job.rendered_source:
         header = read_image_metadata(job.page.image_id, job.dpi_override)
         source_size, dpi = (header.width, header.height), header.dpi
 
         def scan() -> NDArray[np.uint8]:
-            return load().pixels
+            return _load_for_detection(job).pixels
 
     else:
-        loaded = load()
+        loaded = _load_for_detection(job)
         source_size, dpi = loaded.size, loaded.dpi
         scan = hand_over(loaded.pixels)
         # The scan is the pipeline's to free only once nothing here names it.
@@ -1093,6 +1136,7 @@ class _Detection:
     cancel: Event | None
     report: Callable[[BatchEvent], None]
     result: BatchResult
+    scan_folder: Path | None
 
     def run[Found](
         self,
@@ -1142,6 +1186,9 @@ class _Detection:
                     rendered_source=self.output_records[page].source
                     if page in self.output_records
                     else None,
+                    scan_folder=_scan_folder_for(
+                        self.scan_folder, self.stages, jobs[page]
+                    ),
                 )
                 for page in jobs
             ],
@@ -1189,6 +1236,20 @@ def _as_writable(image: NDArray[np.uint8], is_binary: bool) -> NDArray:
     return image
 
 
+def _load_to_render(job: _PageJob, stages: StageSequence) -> LoadedPage:
+    image_id = job.page.image_id
+    folder = _scan_folder_for(job.scan_folder, stages, [job.page])
+    if folder is not None:
+        header = read_image_metadata(image_id, job.dpi_override)
+        # Named after the header is read, so an image replaced meanwhile has no scan.
+        path = scan_path(folder, image_id)
+        gray = read_scan(path, (header.width, header.height))
+        if gray is not None:
+            return LoadedPage(gray, header.dpi)
+    overrides = {image_id: job.dpi_override} if job.dpi_override else None
+    return load_page(image_id, overrides)
+
+
 def _render_page(job: _PageJob) -> tuple[Path, RenderInfo, tuple[Path, ...]]:
     """Render one page in a worker and write it.
 
@@ -1201,8 +1262,7 @@ def _render_page(job: _PageJob) -> tuple[Path, RenderInfo, tuple[Path, ...]]:
         if job.output_path is None:
             raise ValueError("A render job needs an output path")
         stages = _worker_stages_for(job.config)
-        overrides = {job.page.image_id: job.dpi_override} if job.dpi_override else None
-        loaded = load_page(job.page.image_id, overrides)
+        loaded = _load_to_render(job, stages)
         options = PipelineOptions(
             dpi=loaded.resolution(job.config.default_dpi),
             black_on_white_detection=job.config.black_on_white_detection,
@@ -1288,6 +1348,7 @@ def run_batch(
     output_records: Mapping[PageId, PageOutputRecord] | None = None,
     black_on_white_detection: BlackOnWhiteDetection | None = None,
     page_lister: PageLister | None = None,
+    keep_scans: bool | None = None,
 ) -> BatchResult:
     """Process pages through the pipeline up to ``end_stage``.
 
@@ -1350,6 +1411,9 @@ def run_batch(
             Split pass and which pages follow it, as
             ``propagation.ProjectPageLister`` does. Called on the calling
             thread. The pages stay as given when None.
+        keep_scans (bool | None): Whether to keep decoded scans in temporary files
+            from the first pass to the second, while there is room; the
+            application setting when None.
 
     Returns:
         BatchResult: Written, failed and never-started pages.
@@ -1441,7 +1505,16 @@ def run_batch(
             workers,
             memory_worker_limit(workers, page_bytes),
         )
+    delete_abandoned_scans()
+    if keep_scans is None:
+        keep_scans = ApplicationSettings.get_instance().keep_decoded_scans
     with ExitStack() as stack:
+        # Entered before a private pool, so its workers end before the folder goes.
+        folder = (
+            stack.enter_context(scan_folder())
+            if keep_scans and end_stage == FilterStage.OUTPUT
+            else None
+        )
         pool = executor or stack.enter_context(spawn_pool(workers))
 
         # Labels follow the pages as given, so a same-named source that the
@@ -1462,6 +1535,7 @@ def run_batch(
             cancel=cancel,
             report=report,
             result=result,
+            scan_folder=folder,
         )
         detected: set[PageId] = set()
         if page_lister is not None and end_stage > FilterStage.PAGE_SPLIT:
@@ -1479,6 +1553,9 @@ def run_batch(
             )
         )
         ready = [page for page in pages if page in detected]
+        if folder is not None:
+            with logger.contextualize(stage="batch"):
+                logger.info("decoded scans kept: {}", len(list(folder.glob("*"))))
         if end_stage == FilterStage.OUTPUT:
             names = output_file_names(pages, layout_direction, labels)
             ready = _keep_unchanged_outputs(
@@ -1510,6 +1587,7 @@ def run_batch(
                 cancel,
                 report,
                 result,
+                folder,
             )
     with logger.contextualize(stage="batch"):
         logger.info(
@@ -1687,6 +1765,7 @@ def _render_ready_pages(
     cancel: Event | None,
     report: Callable[[BatchEvent], None],
     result: BatchResult,
+    scan_folder: Path | None,
 ) -> None:
     """Render the measured pages on the pool and write each one as a TIFF.
 
@@ -1704,10 +1783,15 @@ def _render_ready_pages(
         report (Callable[[BatchEvent], None]): Receives a ``PageDone`` or
             ``PageFailed`` per attempted page.
         result (BatchResult): Gets the pages never started.
+        scan_folder (pathlib.Path | None): Where detection kept scans.
     """
     jobs = [
         _PageJob(
-            page, config, output_dir / names[page], dpi_overrides.get(page.image_id)
+            page,
+            config,
+            output_dir / names[page],
+            dpi_overrides.get(page.image_id),
+            scan_folder=scan_folder,
         )
         for page in ready
     ]

@@ -130,6 +130,7 @@ WIRED = (
     ("hoverHighlightBox", QtWidgets.QComboBox),
     ("unitsBox", QtWidgets.QComboBox),
     ("autoSaveProjectCB", QtWidgets.QCheckBox),
+    ("keepDecodedScansCB", QtWidgets.QCheckBox),
     ("thumbnailQualitySB", QtWidgets.QSpinBox),
     ("thumbnailSizeSB", QtWidgets.QSpinBox),
     ("singleColumnThumbnailsCB", QtWidgets.QCheckBox),
@@ -170,6 +171,7 @@ class TestSettingsDialog:
             units = find(dlg, QtWidgets.QComboBox, "unitsBox")
             units.setCurrentIndex(units.findData(Units.INCHES))
             find(dlg, QtWidgets.QCheckBox, "autoSaveProjectCB").setChecked(True)
+            find(dlg, QtWidgets.QCheckBox, "keepDecodedScansCB").setChecked(False)
             find(dlg, QtWidgets.QSpinBox, "thumbnailSizeSB").setValue(300)
             tiff = find(dlg, QtWidgets.QComboBox, "tiffCompressionBWBox")
             tiff.setCurrentIndex(tiff.findData(TiffCompression.LZW))
@@ -183,6 +185,7 @@ class TestSettingsDialog:
         assert saved.units is Units.INCHES
         assert saved.auto_save_project is True
         assert saved.keep_batch_workers is False
+        assert saved.keep_decoded_scans is False
         assert saved.max_thumbnail_width == 300.0
         assert saved.max_thumbnail_height == 192.0
         assert saved.tiff_bw_compression is TiffCompression.LZW

@@ -83,7 +83,7 @@ def _dispatch(args: Namespace) -> BaseModel:
     if command == "run":
         from scantailor.cli.run import run_project
 
-        return run_project(args.project, args.workers)
+        return run_project(args.project, args.workers, args.keep_scans)
     if command == "create":
         from scantailor.cli.create import create_project
 

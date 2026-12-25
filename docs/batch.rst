@@ -125,6 +125,33 @@ after a batch and the next one uses them again. They end when:
 On macOS the program can't tell how much memory is free, so the worker processes
 always end with the batch.
 
+.. _temporary-scans:
+
+Temporary copies of the scans
+-----------------------------
+
+A batch from Output reads each scan twice, once to measure the page and once to
+render it. For pages whose output is only black and white it keeps the scan in
+gray in a temporary file in between, one byte per pixel, which is about 9 MB for
+an A4 page at 300 dpi. The files hold the whole scan, and other user accounts
+cannot read them. An administrator can.
+
+- The batch measures every page before it renders the first one, so the files of
+  a whole book can be on the disk at once.
+- It keeps a scan only while 10 GiB of the disk stay free, and the scans together
+  take a quarter of the computer's memory size at most. The other pages are
+  decoded twice, and the output is the same. The log says how many were kept.
+- It deletes the files when it ends or is stopped. If the program is killed, the
+  next start deletes what was left.
+- A JPEG that the first pass decodes at a fraction of its size is not kept. That
+  is a JPEG of 600 dpi or more, going by the resolution set in the project.
+- On Linux, nothing is kept in a temporary folder that is held in memory. Set
+  ``TMPDIR`` to a folder on a disk to keep scans there.
+
+To turn this off, clear **Keep decoded scans in temporary files during a batch**
+under **Tools > Settings ... > Processing**, or give the command line ``scantailor-cli run
+--no-temp-scans``.
+
 When a batch completes
 ----------------------
 

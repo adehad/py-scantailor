@@ -3311,6 +3311,18 @@ You should remove them from the project.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Следующая пакетная обработка начнётся быстрее. Рабочие процессы завершаются через пять минут без обработки или раньше, если не хватает памяти.</translation>
     </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="588"/>
+        <source>Keep decoded scans in temporary files during a batch</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Хранить декодированные сканы во временных файлах при пакетной обработке</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="585"/>
+        <source>A batch to black and white output decodes each scan once instead of twice. It keeps a gray copy of about 9 MB for a 300 dpi page in the temporary folder until the batch ends.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Пакетная обработка с чёрно-белым выводом декодирует каждый скан один раз вместо двух. Серая копия, около 9 МБ на страницу 300 dpi, хранится во временной папке до конца обработки.</translation>
+    </message>
 </context>
 <context>
     <name>StageListView</name>

@@ -3289,6 +3289,18 @@ Należy je usunąć z projektu.</translation>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Następne przetwarzanie wsadowe zacznie się szybciej. Procesy robocze kończą się po pięciu minutach bez przetwarzania lub wcześniej, gdy brakuje pamięci.</translation>
     </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="588"/>
+        <source>Keep decoded scans in temporary files during a batch</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Przechowuj zdekodowane skany w plikach tymczasowych podczas przetwarzania wsadowego</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="585"/>
+        <source>A batch to black and white output decodes each scan once instead of twice. It keeps a gray copy of about 9 MB for a 300 dpi page in the temporary folder until the batch ends.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Przetwarzanie wsadowe z czarno-białym wynikiem dekoduje każdy skan raz zamiast dwóch razy. Do końca przetwarzania trzyma w folderze tymczasowym szarą kopię o wielkości około 9 MB na stronę 300 dpi.</translation>
+    </message>
 </context>
 <context>
     <name>StageListView</name>

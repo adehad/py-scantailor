@@ -111,6 +111,7 @@ class SettingsDialog(QtWidgets.QDialog):
             ui, QtWidgets.QLabel, "openglDeviceLabel"
         )
         self._auto_save_cb = get_cwidget(ui, check, "autoSaveProjectCB")
+        self._keep_scans_cb = get_cwidget(ui, check, "keepDecodedScansCB")
         self._color_scheme_box = get_cwidget(ui, combo, "colorSchemeBox")
         self._hover_box = get_cwidget(ui, combo, "hoverHighlightBox")
         self._language_box = get_cwidget(ui, combo, "languageBox")
@@ -206,6 +207,7 @@ class SettingsDialog(QtWidgets.QDialog):
         self._opengl_device_label.setText(self.tr(_OPENGL_UNAVAILABLE))
 
         self._auto_save_cb.setChecked(settings.auto_save_project)
+        self._keep_scans_cb.setChecked(settings.keep_decoded_scans)
         self._select_data(self._color_scheme_box, AUTO)
         self._select_data(
             self._color_scheme_box,
@@ -317,6 +319,7 @@ class SettingsDialog(QtWidgets.QDialog):
         """Write the form to the settings object and to disk."""
         settings = self._settings
         settings.auto_save_project = self._auto_save_cb.isChecked()
+        settings.keep_decoded_scans = self._keep_scans_cb.isChecked()
         settings.units = Units(self._units_box.currentData())
         settings.language = self._language_box.currentData()
         settings.default_zone_creation_mode = ZoneCreationMode(

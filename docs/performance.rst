@@ -108,7 +108,8 @@ No detection step reads a page finer than 300 dpi. Deskew measures the page at
 300 dpi at most, Page Split works at 300 dpi and below, and Select Content at
 150 dpi. A batch run therefore decodes each page shrunk to at least 300 dpi for
 its first pass, which measures every page's geometry, and decodes it in full
-only to render it:
+only to render it, unless the first pass :ref:`kept the scan <temporary-scans>`.
+What the first pass decodes depends on the format:
 
 .. list-table::
    :header-rows: 1

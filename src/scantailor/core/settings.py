@@ -173,6 +173,7 @@ class ApplicationSettings(BaseModel):
 
     # Batch settings
     keep_batch_workers: bool = Field(default=True)
+    keep_decoded_scans: bool = Field(default=True)
 
     # Deviation highlighting
     highlight_deviation: bool = Field(default=True)

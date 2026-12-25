@@ -16,7 +16,9 @@ from scantailor.core.models import page_name
 from scantailor.core.worker_pool import pool_size, spawn_pool, start_workers
 
 
-def run_project(project_path: Path, max_workers: int | None) -> BatchReport:
+def run_project(
+    project_path: Path, max_workers: int | None, keep_scans: bool | None = None
+) -> BatchReport:
     """Process every page of a project through all stages and save the result.
 
     An image that Page Split finds to hold two pages is processed and saved
@@ -29,6 +31,7 @@ def run_project(project_path: Path, max_workers: int | None) -> BatchReport:
     Args:
         project_path (pathlib.Path): The project JSON file.
         max_workers (int | None): Worker processes; the CPU count when None.
+        keep_scans (bool | None): As for ``run_batch``.
 
     Returns:
         BatchReport: Counts of written, failed and cancelled pages.
@@ -59,6 +62,7 @@ def run_project(project_path: Path, max_workers: int | None) -> BatchReport:
             file_labels=project.output_file_label_map(),
             output_records=project.output_record_map(),
             page_lister=ProjectPageLister(project, stages),
+            keep_scans=keep_scans,
         )
     adopt_stored_page_counts(project, stages, result.reached_images())
     project.forget_output_records(result.replaced)
