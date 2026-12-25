@@ -5,6 +5,7 @@ import time
 import tracemalloc
 from collections.abc import Callable
 from functools import partial
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -332,7 +333,7 @@ class TestMatchesTheDirectEvaluation:
 
         applied = np.vstack(
             [
-                band
+                band.copy()
                 for _, band in module._background_bands(
                     partial(surface.levels_at, page.shape), page.shape
                 )
@@ -356,6 +357,17 @@ class TestMatchesTheDirectEvaluation:
             normalize_illumination_gray(view),
             normalize_illumination_gray(np.ascontiguousarray(view)),
         )
+
+    def test_the_debug_background_darkens_down_the_page_like_the_paper(self):
+        page = np.linspace(240, 160, 600).astype(np.uint8)[:, None].repeat(520, axis=1)
+        shown = {}
+
+        normalize_illumination_gray(
+            page,
+            dbg=SimpleNamespace(add=lambda image, label: shown.update({label: image})),
+        )
+
+        assert cv2.absdiff(shown["background"], page).max() <= 3
 
     def test_input_page_is_not_modified(self):
         page = _noisy_page(120, 90, seed=9)
