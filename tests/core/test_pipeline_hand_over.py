@@ -180,7 +180,7 @@ def test_a_batch_worker_frees_its_scan_in_the_geometry_pass_once_it_has_the_gray
     monkeypatch.setattr(batch, "load_page", loading)
     monkeypatch.setattr(PageSplitFilter, "settle", recording)
 
-    params, _ = batch._detect_page(_PageJob(page, config))
+    params, *_ = batch._detect_page(_PageJob(page, config))
 
     assert alive_in_page_split == [False]
     kept = _stages(page, DewarpingMode.OFF)

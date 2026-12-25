@@ -1,8 +1,7 @@
 """Batches that render from the gray scans their first pass kept."""
 
 import tempfile
-from collections.abc import Callable, Sequence
-from concurrent.futures import Executor, Future
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +17,7 @@ from scantailor.core.settings import ApplicationSettings
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.page_split.layout_type import LayoutType
+from tests.core.inline_pool import InlinePool
 
 
 @pytest.fixture(autouse=True)
@@ -29,18 +29,6 @@ def temporary_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(kept_scans, "FREE_DISK_BYTES", 0)
     monkeypatch.setattr(kept_scans, "_is_held_in_memory", lambda _path: False)
     return folder
-
-
-class _InlinePool(Executor):
-    """Runs each job as it is submitted, in this process."""
-
-    def submit(self, fn: Callable, /, *args: Any, **kwargs: Any) -> Future:
-        future = Future()
-        try:
-            future.set_result(fn(*args, **kwargs))
-        except Exception as error:
-            future.set_exception(error)
-        return future
 
 
 def _write_page(path: Path, dpi: int, first_line: int) -> PageId:
@@ -102,7 +90,7 @@ def _run(
         pages,
         out,
         max_workers=1,
-        executor=_InlinePool(),
+        executor=InlinePool(),
         on_progress=count,
         **options,
     )
