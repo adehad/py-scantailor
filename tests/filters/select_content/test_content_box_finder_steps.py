@@ -160,23 +160,6 @@ class TestTrimBlocksToContent:
         assert np.array_equal(finder._trim_blocks_to_content(content, blocks), expected)
 
 
-def test_ink_listed_a_row_at_a_time_gives_the_same_blocks_and_text(monkeypatch):
-    content = np.zeros((40, 260), dtype=bool)
-    for start in range(4, 250, 24):
-        content[8:22, start : start + 16] = True
-        content[11:19, start + 3 : start + 13] = False
-    blocks = _mask(content.shape, (2, 30, 0, 130), (4, 36, 140, 260))
-    trimmed = finder._trim_blocks_to_content(content, blocks)
-    text = finder._estimate_text_mask(content, blocks)
-    assert trimmed.any()
-    assert text.any()
-
-    monkeypatch.setattr(finder, "_INK_STRIP_PIXELS", 1)
-
-    assert np.array_equal(finder._trim_blocks_to_content(content, blocks), trimmed)
-    assert np.array_equal(finder._estimate_text_mask(content, blocks), text)
-
-
 class TestRemoveBlocksTouchingBorders:
     def test_block_on_the_border_is_removed(self) -> None:
         blocks = _mask((80, 80), (0, 10, 30, 50), (30, 40, 30, 50))
@@ -332,6 +315,28 @@ class TestTextLines:
         text = finder._estimate_text_mask(content, blocks)
 
         assert text[10:20].any()
+
+    def test_pixels_per_row_match_a_plain_count(self):
+        """The first row holds more pixels than a byte counts."""
+        mask = np.random.default_rng(4).random((3, 700)) < 0.6
+        mask[0] = True
+
+        assert finder._pixels_per_row(mask).tolist() == mask.sum(axis=1).tolist()
+
+    def test_words_inside_the_box_of_another_block_are_not_its_text(self):
+        content = np.zeros((60, 460), dtype=bool)
+        for start in range(214, 450, 24):
+            content[8:22, start : start + 16] = True
+            content[11:19, start + 3 : start + 13] = False
+        around = _mask(content.shape, (0, 60, 0, 200), (40, 60, 0, 460))
+        own = _mask(content.shape, (2, 30, 214, 460), (2, 14, 210, 214))
+
+        text = finder._estimate_text_mask(content, around | own)
+
+        whole_rows = np.flatnonzero(text[:, 214:].all(axis=1))
+        # The line reaches 6 rows beyond the words on both sides.
+        assert whole_rows.tolist() == list(range(8 - 6, 22 + 6))
+        assert not text[~own].any()
 
     def test_solid_block_is_not_text(self) -> None:
         content = np.ones((30, 260), dtype=bool)

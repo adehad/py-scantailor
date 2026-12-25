@@ -32,7 +32,7 @@ from scantailor.imageproc.row_bands import RowBand, map_row_bands
 
 from .flood import limited_flood
 from .max_whitespace import WhitespaceRect, WhitespaceSearch
-from .squeezed import Blocks
+from .squeezed import blocks_of, longest_block_side
 
 PROCESSING_DPI = 150
 
@@ -77,8 +77,6 @@ _INFINITE_DISTANCE = 65536.0
 # what one band may hold of them: a 3 x 3 maximum reads one row beyond a band.
 _PEAK_BYTES_PER_PIXEL = 10
 _PEAK_BAND_BYTES = 2 << 20
-# Pixels of a strip of rows whose ink is listed at a time.
-_INK_STRIP_PIXELS = 1 << 16
 _MIN_CONTENT_SIDE = 8
 # A box narrower than _MIN_CONTENT_SIDE may still hold a lone glyph, such as a
 # page number "1", which is about twice as tall as it is wide. Past this ratio it
@@ -421,49 +419,13 @@ def _trim_blocks_to_content(
     Blocks are the 4-connected parts of ``blocks``. A block keeps only its own
     pixels inside the box, even where another block reaches into it.
     """
-    found = Blocks(blocks)
     kept = np.zeros_like(blocks)
-    low = np.full((2, found.count), max(blocks.shape), dtype=np.intp)
-    high = np.full((2, found.count), -1, dtype=np.intp)
-    for row, column, block in _ink_in_strips(content, found):
-        # Ink comes row by row, so a block's ink on a row is a stretch of it,
-        # and the first and last pixel of each stretch are all a box needs.
-        starts = np.empty(block.size, dtype=bool)
-        starts[0] = True
-        np.not_equal(block[1:], block[:-1], out=starts[1:])
-        starts[1:] |= row[1:] != row[:-1]
-        first = np.flatnonzero(starts)
-        last = np.append(first[1:], block.size) - 1
-        block = block[first]
-        np.minimum.at(low[0], block, row[first])
-        np.maximum.at(high[0], block, row[first])
-        np.minimum.at(low[1], block, column[first])
-        np.maximum.at(high[1], block, column[last])
-    for label in (np.flatnonzero(high[0, 1:] >= 0) + 1).tolist():
-        box = (
-            slice(low[0, label], high[0, label] + 1),
-            slice(low[1, label], high[1, label] + 1),
-        )
-        kept[box] |= found.window(*box) == label
+    for box, block in blocks_of(blocks):
+        ink = content[box] & block
+        left, top, width, height = cv2.boundingRect(ink.view(np.uint8))
+        around_ink = slice(top, top + height), slice(left, left + width)
+        kept[box][around_ink] |= block[around_ink]
     return kept
-
-
-def _ink_in_strips(
-    content: NDArray[np.bool_], blocks: Blocks
-) -> Iterator[tuple[NDArray[np.intp], NDArray[np.intp], NDArray[np.int32]]]:
-    """Yield the row, column and block of the ink, a strip of rows at a time.
-
-    Listing them takes 28 bytes a pixel of ink, which on a page that is mostly
-    ink is more than the page, so only one strip's worth is held. Strips
-    without ink are left out.
-    """
-    rows, columns = content.shape
-    step = max(1, _INK_STRIP_PIXELS // columns)
-    for top in range(0, rows, step):
-        row, column = np.divmod(np.flatnonzero(content[top : top + step]), columns)
-        if row.size:
-            row += top
-            yield row, column, blocks.of(row, column)
 
 
 def _remove_blocks_touching_borders(blocks: NDArray[np.bool_]) -> NDArray[np.bool_]:
@@ -669,60 +631,50 @@ def _estimate_text_mask(
     Returns:
         numpy.ndarray of numpy.bool: Mask of the block rows that are text.
     """
-    text = np.zeros_like(blocks)
-    if dbg is None and not blocks.any():
-        return text
-    # Only a line that passes every other test asks for the peaks.
-    peaks: NDArray[np.bool_] | None = None
+    lines = list(_possible_text_lines(content, blocks))
+    if dbg is None and not lines:
+        return np.zeros_like(blocks)
+    peaks = _ultimate_eroded_points(content)
     if dbg is not None:
-        peaks = _ultimate_eroded_points(content)
         dbg.add(_peaks_visualized(content, blocks, peaks), "ueps")
-    found = Blocks(blocks)
-    pixels_per_row, first_row = found.pixels_per_row()
-    ink_per_row = _ink_per_row(content, found, first_row)
-    for label in range(1, found.count):
-        x, y, width, _ = found.boxes[label].tolist()
-        of_block = slice(first_row[label], first_row[label + 1])
-        ink_rows, block_rows = ink_per_row[of_block], pixels_per_row[of_block]
-        if not ink_rows.any():
-            continue
-        for first, last in _split_text_lines(ink_rows):
-            line = _text_line(ink_rows, block_rows, first, last)
-            if line is None:
-                continue
-            top, bottom = line
-            columns = slice(x, x + width)
-            rows = slice(y + top, y + bottom + 1)
-            if peaks is None:
-                peaks = _ultimate_eroded_points(content)
-            if not _has_enough_peaks(blocks[rows, columns], peaks[rows, columns]):
-                continue
-            text[rows, columns] |= found.window(rows, columns) == label
+    text = np.zeros_like(blocks)
+    for window, own in lines:
+        if _has_enough_peaks(blocks[window], peaks[window]):
+            text[window] |= own
     return text
 
 
-def _ink_per_row(
-    content: NDArray[np.bool_], blocks: Blocks, first_row: NDArray[np.int64]
-) -> NDArray[np.int64]:
-    """Count the ink of every block on each row of its box.
+def _possible_text_lines(
+    content: NDArray[np.bool_], blocks: NDArray[np.bool_]
+) -> Iterator[tuple[tuple[slice, slice], NDArray[np.bool_]]]:
+    """Yield the lines of blocks that are as full and as wide as text.
 
     Args:
         content (numpy.ndarray of numpy.bool): Ink.
-        blocks (Blocks): The blocks.
-        first_row (numpy.ndarray of numpy.int64): Where each block's rows
-            start in the counts, ending with the total.
+        blocks (numpy.ndarray of numpy.bool): Candidate blocks.
 
-    Returns:
-        numpy.ndarray of numpy.int64: The counts, laid out as
-            ``Blocks.pixels_per_row`` lays out its own.
+    Yields:
+        tuple[tuple[slice, slice], numpy.ndarray of numpy.bool]: The rows and
+            columns of a line, and which pixels there are its block's own.
     """
-    counts = np.zeros(first_row[-1], dtype=np.int64)
-    slot_of_row_0 = first_row[:-1] - blocks.boxes[:, 1]
-    for row, _, block in _ink_in_strips(content, blocks):
-        inside = block > 0
-        slots = slot_of_row_0[block[inside]] + row[inside]
-        counts += np.bincount(slots, minlength=counts.size)
-    return counts
+    for (rows, columns), block in blocks_of(blocks):
+        ink_rows = _pixels_per_row(content[rows, columns] & block)
+        if not ink_rows.any():
+            continue
+        block_rows = _pixels_per_row(block)
+        for first, last in _split_text_lines(ink_rows):
+            line = _text_line(ink_rows, block_rows, first, last)
+            if line is not None:
+                top, bottom = line[0], line[1] + 1
+                window = slice(rows.start + top, rows.start + bottom), columns
+                # A view would keep the whole block.
+                yield window, block[top:bottom].copy()
+
+
+def _pixels_per_row(mask: NDArray[np.bool_]) -> NDArray[np.int64]:
+    """Count the marked pixels on each row of a mask."""
+    counts = cv2.reduce(mask.view(np.uint8), 1, cv2.REDUCE_SUM, dtype=cv2.CV_32S)
+    return counts.ravel().astype(np.int64)
 
 
 def _text_line(
@@ -1180,8 +1132,7 @@ def _is_print_clear_of_garbage(
         hold solid ink, and none of their pixels comes near any garbage or page
         edge.
     """
-    sides = Blocks(in_blocks).boxes[1:, 2:]
-    if sides.max(initial=0) < _MIN_PRINT_LENGTH:
+    if longest_block_side(in_blocks) < _MIN_PRINT_LENGTH:
         return False
     if np.count_nonzero(ink) < _MIN_PRINT_FILL * np.count_nonzero(in_blocks):
         return False
