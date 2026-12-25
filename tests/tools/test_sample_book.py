@@ -10,7 +10,7 @@ import pypdfium2 as pdfium
 import pytest
 from PIL import Image
 
-from scantailor.filters.deskew.oblique import find_oblique_degrees
+from scantailor.filters.deskew.oblique import find_oblique
 from scantailor.filters.deskew.params import MAX_OBLIQUE_DEG
 from scantailor.imageproc.binarize import binarize_otsu
 
@@ -67,7 +67,7 @@ def test_sample_pdf_has_three_pages_with_extractable_text(
 def test_oblique_sample_page_is_detected_as_leaning_within_the_correction_limit(
     sample_book_tool: ModuleType,
 ) -> None:
-    """The detector finds most of the shear, short of the clamp at the limit.
+    """The detector finds the shear, short of the limit.
 
     The manual's oblique shot relies on automatic oblique correction picking up
     the shear of ``06_oblique``.
@@ -75,10 +75,8 @@ def test_oblique_sample_page_is_detected_as_leaning_within_the_correction_limit(
     sample = sample_book_tool
 
     page = sample.render_sample_page("06_oblique")
-    found = find_oblique_degrees(
-        binarize_otsu(cv2.cvtColor(page.image, cv2.COLOR_RGB2GRAY))
-    )
+    binary = binarize_otsu(cv2.cvtColor(page.image, cv2.COLOR_RGB2GRAY))
+    found = find_oblique(binary, 0.0, sample.SAMPLE_DPI)
 
-    assert found is not None
-    assert found == pytest.approx(-sample._OBLIQUE_DEGREES, abs=1.5)
+    assert found == pytest.approx(sample._OBLIQUE_DEGREES, abs=0.2)
     assert abs(found) < MAX_OBLIQUE_DEG

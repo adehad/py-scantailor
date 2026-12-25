@@ -24,11 +24,6 @@ Oblique (shear)
 
 .. automodule:: scantailor.filters.deskew.oblique
 
-Skew analysis
--------------
-
-.. automodule:: scantailor.imageproc.analysis
-
 Deskew settings
 ---------------
 

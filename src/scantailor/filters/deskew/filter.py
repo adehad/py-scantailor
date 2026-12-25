@@ -17,15 +17,17 @@ from scantailor.core.debug_images import DebugImages
 from scantailor.core.models import Dpi, PageId
 from scantailor.core.transformation import ImageTransformation
 from scantailor.filters.deskew.dependencies import Dependencies
-from scantailor.filters.deskew.oblique import find_oblique_degrees, rotate_mask
+from scantailor.filters.deskew.oblique import find_oblique
 from scantailor.filters.deskew.params import MAX_OBLIQUE_DEG, Params
 from scantailor.filters.deskew.settings import Detection, Settings
 from scantailor.filters.deskew.shadow_cleanup import remove_horizontal_shadows
 from scantailor.filters.deskew.top_edge import find_skew_from_top_edge
-from scantailor.imageproc.analysis import SkewResult
 from scantailor.imageproc.binarize import binarize_otsu
 from scantailor.imageproc.filters import bgr_to_gray
-from scantailor.imageproc.skew_finder import find_page_skew
+from scantailor.imageproc.skew_finder import SkewResult, find_page_skew
+
+# Taken for a page of unknown resolution when its oblique angle is measured.
+_USUAL_DPI = 300
 
 
 class Filter:
@@ -188,7 +190,7 @@ class Filter:
                 shadows are removed from the binarised page before the content
                 based skew and the oblique angle are measured; the top edge is
                 always found on the page as it is. None measures the page
-                uncleaned throughout.
+                uncleaned throughout, and the oblique angle as at 300 dpi.
             dbg (DebugImages | None): Receives the binarised page and, with
                 ``dpi``, the page after the shadow cleanup.
 
@@ -241,7 +243,7 @@ class Filter:
             detected_from = (dependencies or Dependencies()).model_copy(
                 update={"content_based": content_based}
             )
-            self._store_detection(binary, result, page_id, detected_from)
+            self._store_detection(binary, result, page_id, detected_from, dpi)
 
         return result
 
@@ -263,6 +265,7 @@ class Filter:
         skew: SkewResult,
         page_id: PageId,
         dependencies: Dependencies,
+        dpi: Dpi | None,
     ) -> None:
         """Store the parts of a detection that the page's modes allow."""
         detect_rotation, detect_oblique = self._automatic_parts(page_id)
@@ -271,9 +274,11 @@ class Filter:
         oblique: float | None = None
         if detect_oblique:
             kept = self._settings.get_params(page_id).deskew_angle_deg
-            level = rotate_mask(binary, rotation if detect_rotation else kept)
-            found = find_oblique_degrees(level)
-            oblique = 0.0 if found is None else 0.0 - found
+            oblique = find_oblique(
+                binary,
+                rotation if detect_rotation else kept,
+                dpi.horizontal if dpi else _USUAL_DPI,
+            )
         self._settings.store_detection(
             page_id,
             dependencies,

@@ -1,6 +1,7 @@
 """Content-based versus top-edge skew detection in the Deskew filter."""
 
 import math
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,11 @@ from tests.filters.deskew.synthetic_pages import sheared_page, text_page
 
 PAGE = PageId(
     image_id=ImageId(file_path=Path("/book.tiff")), sub_page=SubPage.SINGLE_PAGE
+)
+_find = partial(
+    find_skew_from_top_edge,
+    max_angle=Filter.DEFAULT_MAX_ANGLE,
+    min_angle=Filter.DEFAULT_MIN_ANGLE,
 )
 
 
@@ -55,31 +61,31 @@ class TestTopEdgeWithShadowCleanup:
 class TestTopEdgeDetection:
     @pytest.mark.parametrize("degrees", [-4.0, -1.5, 2.0, 5.0])
     def test_the_tilt_of_the_top_edge_is_found_with_good_confidence(self, degrees):
-        result = find_skew_from_top_edge(book_scan(degrees))
+        result = _find(book_scan(degrees))
 
         assert result.is_confident()
         assert result.angle == pytest.approx(degrees, abs=0.3)
 
     def test_a_tilt_beyond_the_maximum_is_clamped(self):
-        result = find_skew_from_top_edge(book_scan(20.0), max_angle=7.0)
+        result = _find(book_scan(20.0), max_angle=7.0)
 
         assert result.angle == pytest.approx(7.0)
 
     def test_a_straight_edge_gives_zero_with_good_confidence(self):
-        result = find_skew_from_top_edge(book_scan(0.0))
+        result = _find(book_scan(0.0))
 
         assert result.angle == 0.0
         assert result.is_confident()
 
     def test_a_tilt_below_the_minimum_is_reported_as_zero(self):
-        result = find_skew_from_top_edge(book_scan(0.3), min_angle=0.5)
+        result = _find(book_scan(0.3), min_angle=0.5)
 
         assert result.angle == 0.0
         assert result.is_confident()
 
     def test_a_page_without_a_dark_surround_has_no_confident_result(self):
         # Every column is light from its first row, so no surround ends anywhere.
-        result = find_skew_from_top_edge(sheared_page(0.0))
+        result = _find(sheared_page(0.0))
 
         assert result.angle == 0.0
         assert not result.is_confident()
@@ -89,13 +95,13 @@ class TestTopEdgeDetection:
         scan = book_scan(3.0)
         scan[:8, :] = 255
 
-        assert not find_skew_from_top_edge(scan).is_confident()
+        assert not _find(scan).is_confident()
 
     def test_one_light_row_at_the_very_top_is_tolerated(self):
         scan = book_scan(3.0)
         scan[0, :] = 255
 
-        result = find_skew_from_top_edge(scan)
+        result = _find(scan)
 
         assert result.is_confident()
         assert result.angle == pytest.approx(3.0, abs=0.3)
@@ -117,14 +123,14 @@ class TestTopEdgeDetection:
         assert _edge_row(column) is None
 
     def test_an_image_that_is_all_ink_in_the_search_band_has_no_edge(self):
-        result = find_skew_from_top_edge(np.zeros((600, 800), dtype=np.uint8))
+        result = _find(np.zeros((600, 800), dtype=np.uint8))
 
         assert result.angle == 0.0
         assert not result.is_confident()
 
     @pytest.mark.parametrize("shape", [(9, 100), (100, 9)])
     def test_a_tiny_image_has_no_confident_result(self, shape):
-        result = find_skew_from_top_edge(np.zeros(shape, dtype=np.uint8))
+        result = _find(np.zeros(shape, dtype=np.uint8))
 
         assert not result.is_confident()
 
@@ -132,7 +138,7 @@ class TestTopEdgeDetection:
         # An edge 250 rows down is beyond the 200-row band of a tall image.
         tall = book_scan(0.0, height=900, edge_row=250)
 
-        assert not find_skew_from_top_edge(tall).is_confident()
+        assert not _find(tall).is_confident()
 
 
 class TestFilterModes:
