@@ -108,8 +108,9 @@ def find_oblique(binary: NDArray[np.uint8], rotation: float, dpi: int) -> float:
     bars = _line_bars(_level(ink, rotation), work_dpi)
 
     steps = np.diff(bars.view(np.int8), axis=1, prepend=np.int8(0), append=np.int8(0))
-    rows, starts = np.nonzero(steps > 0)
-    _, stops = np.nonzero(steps < 0)
+    # np.nonzero is many times slower on a sparse 2-D mask than on a flat one.
+    rows, starts = np.divmod(np.flatnonzero(steps > 0), steps.shape[1])
+    stops = np.flatnonzero(steps < 0) % steps.shape[1]
     if 1 + np.count_nonzero(np.diff(rows) > 1) < _FEWEST_LINES:
         return 0.0
     heights = rows - 0.5 * bars.shape[0]

@@ -143,8 +143,10 @@ def find_lines(
         _TOTAL_ANGLE_STEPS,
     )
     margin = math.floor(0.5 + _MARGIN_MM * (1.0 / _MM_PER_INCH) * _WORKING_DPI)
-    ys, xs = np.nonzero(raster_lines[:, margin : width - margin] > _MIN_WEIGHTED_LEVEL)
-    xs = xs + margin
+    inner = raster_lines[:, margin : width - margin] > _MIN_WEIGHTED_LEVEL
+    # np.nonzero is many times slower on a sparse 2-D mask than on a flat one.
+    ys, xs = np.divmod(np.flatnonzero(inner), inner.shape[1])
+    xs += margin
     weights = _WEIGHT_TABLE[raster_lines[ys, xs]]
     detector.process(xs.astype(np.int64), ys.astype(np.int64), weights)
 
