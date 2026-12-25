@@ -240,3 +240,7 @@ def test_a_near_tie_at_the_bracket_ends_still_gives_the_centre_of_the_peak() -> 
 def test_an_empty_image_is_rejected(find_skew):
     with pytest.raises(ValueError, match="empty"):
         find_skew(np.zeros((0, 10), dtype=bool))
+
+
+def test_a_page_one_row_tall_has_no_skew():
+    assert find_page_skew(np.ones((1, 90), dtype=np.bool_)).angle == 0.0

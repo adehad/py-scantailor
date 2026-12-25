@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import ClassVar
 
+import cv2
 import numpy as np
 from numpy.typing import NDArray
 
@@ -40,6 +41,8 @@ _TALLEST_PIXEL = 8
 _MORE_ALIKE = 0.5
 # Edges repeat along a row, so a sample of the columns is enough and costs less.
 _EDGE_COLUMN_STEP = 8
+# Columns turned at a time, few enough to keep the turned copy in the cache.
+_TURNED_COLUMNS = 64
 
 
 @dataclass(frozen=True)
@@ -266,9 +269,7 @@ class _ShearScorer:
     """Scores how sharply a vertical shear of one image separates its rows."""
 
     def __init__(self, image: NDArray[np.bool_]) -> None:
-        height, width = image.shape
-        self._prefix = np.zeros((height, width + 1), dtype=np.int32)
-        np.cumsum(image, axis=1, dtype=np.int32, out=self._prefix[:, 1:])
+        self._running = _running_columns(image.view(np.int8), np.int32)
 
     def score(self, angle: float) -> float:
         """Sum of squared differences between neighbouring rows after the shear.
@@ -280,7 +281,9 @@ class _ShearScorer:
             float: The score; larger means better aligned rows.
         """
         shear = math.tan(angle * _DEG2RAD)
-        diffs = np.diff(_sheared_row_sums(self._prefix, shear, 1)[0]).astype(np.float64)
+        diffs = np.diff(_sheared_row_sums(self._running, shear, 1)[0]).astype(
+            np.float64
+        )
         return float(np.dot(diffs, diffs))
 
 
@@ -297,14 +300,11 @@ class _DivisionScorer:
     """
 
     def __init__(self, image: NDArray[np.bool_], rows_apart: int) -> None:
-        height, width = image.shape
         ink = image.view(np.int8)
         # A sum over a quarter of a page fits 16 bits up to a width of 131,068
         # pixels, and the difference of two running sums is right even where the
         # sums themselves wrap around.
-        self._prefix = np.zeros((height - rows_apart, width + 1), dtype=np.int16)
-        changes = ink[rows_apart:] - ink[:-rows_apart]
-        np.cumsum(changes, axis=1, dtype=np.int16, out=self._prefix[:, 1:])
+        self._running = _running_columns(ink[rows_apart:] - ink[:-rows_apart], np.int16)
 
     def scores(self, angle: float) -> NDArray[np.float64]:
         """Sum of squared changes between rows after the shear.
@@ -317,7 +317,7 @@ class _DivisionScorer:
                 halves and of its quarters; larger means better aligned rows.
         """
         shear = math.tan(angle * _DEG2RAD)
-        quarters = _sheared_row_sums(self._prefix, shear, _QUARTERS).astype(np.float64)
+        quarters = _sheared_row_sums(self._running, shear, _QUARTERS).astype(np.float64)
         halves = quarters[::2] + quarters[1::2]
         whole = halves[0] + halves[1]
         return np.array([np.vdot(part, part) for part in (whole, halves, quarters)])
@@ -350,25 +350,52 @@ def pixel_height(image: NDArray[np.bool_] | NDArray[np.uint8]) -> int:
     return next(n for n in heights if unlike[n - 1] < good_fit)
 
 
+def _running_columns(
+    image: NDArray[np.int8], dtype: type[np.signedinteger]
+) -> NDArray[np.signedinteger]:
+    """Sum the columns of an image from the left edge up to each column.
+
+    Args:
+        image (numpy.ndarray of numpy.int8): (H, W) values.
+        dtype (type[numpy.signedinteger]): Type of the sums; they may wrap around.
+
+    Returns:
+        numpy.ndarray of numpy.signedinteger: (W + 1, H) sums, zeros first. A
+            column of the image is a row here, so reading one is a single
+            stretch of memory.
+    """
+    height, width = image.shape
+    running = np.zeros((width + 1, height), dtype=dtype)
+    if height == 0:
+        # A page of one row has no changes, and OpenCV turns no empty image.
+        return running
+    for left in range(0, width, _TURNED_COLUMNS):
+        turned = cv2.transpose(image[:, left : left + _TURNED_COLUMNS])
+        for column, values in enumerate(turned, left):
+            np.add(running[column], values, out=running[column + 1], dtype=dtype)
+    return running
+
+
 def _sheared_row_sums(
-    prefix: NDArray[np.signedinteger], shear: float, strips: int
-) -> NDArray[np.int64]:
+    running: NDArray[np.signedinteger], shear: float, strips: int
+) -> NDArray[np.signedinteger]:
     """Row sums of vertical strips of a sheared image, without building it.
 
     Shearing moves whole column blocks along y, so the row sums of the result
-    follow from the running sums of each row.
+    follow from the running sums of the columns.
 
     Args:
-        prefix (numpy.ndarray of numpy.signedinteger): (H, W + 1) running sums
-            along each row, starting at 0.
+        running (numpy.ndarray of numpy.signedinteger): (W + 1, H) sums from
+            ``_running_columns``. The sum over a strip must fit their type.
         shear (float): Downward shift in pixels per column.
         strips (int): Number of strips of equal width.
 
     Returns:
-        numpy.ndarray of numpy.int64: (strips, H) sums.
+        numpy.ndarray of numpy.signedinteger: (strips, H) sums of the same type.
     """
-    height, width = prefix.shape[0], prefix.shape[1] - 1
-    sums = np.zeros((strips, height), dtype=np.int64)
+    height, width = running.shape[1], running.shape[0] - 1
+    sums = np.zeros((strips, height), dtype=running.dtype)
+    block = np.empty(height, dtype=running.dtype)
     blocks = shift_blocks(width, shear, 0.5 * width)
     for strip, row_sums in enumerate(sums):
         left, right = strip * width // strips, (strip + 1) * width // strips
@@ -376,7 +403,7 @@ def _sheared_row_sums(
             start, stop = max(block_start, left), min(block_stop, right)
             if start >= stop or abs(shift) >= height:
                 continue
-            block = prefix[:, stop] - prefix[:, start]
+            np.subtract(running[stop], running[start], out=block)
             if shift > 0:
                 row_sums[shift:] += block[: height - shift]
             elif shift < 0:
