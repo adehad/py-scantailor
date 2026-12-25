@@ -12,7 +12,10 @@ def main() -> int:
     Returns:
         int: The process exit code.
     """
-    from scantailor.main import main as run_application
+    from scantailor.core.blas_threads import one_blas_thread
+
+    with one_blas_thread():
+        from scantailor.main import main as run_application
 
     return run_application()
 

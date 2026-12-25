@@ -14,15 +14,14 @@ from scantailor.core.batch import (
     PageFailed,
     collect_effective_stage_params,
     collect_stage_defaults,
-    pool_size,
     run_batch,
-    spawn_pool,
 )
 from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.pipeline import PipelineOptions, fix_aggregate_page_size
 from scantailor.core.stage_params import apply_stage_defaults, collect_stage_params
 from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.core.worker_pool import pool_size, spawn_pool
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.output.despeckle import DespeckleLevel
 from scantailor.filters.page_split.layout_type import LayoutType

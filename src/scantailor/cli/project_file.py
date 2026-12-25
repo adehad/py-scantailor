@@ -31,20 +31,50 @@ def load_project(project_path: Path) -> tuple[Project, StageSequence]:
         CliError: With ExitCode.PROJECT when the file is missing, unreadable or
             holds values the stages reject.
     """
+    project = read_project(project_path)
+    return project, restore_project_stages(project, project_path)
+
+
+def read_project(project_path: Path) -> Project:
+    """Open a project without building its stages, which loads the image libraries.
+
+    Args:
+        project_path (pathlib.Path): The project JSON file.
+
+    Returns:
+        Project: The project as stored.
+
+    Raises:
+        CliError: With ExitCode.PROJECT when the file is missing or unreadable.
+    """
     if not project_path.is_file():
         msg = f"no project file at {project_path}"
         raise CliError(ExitCode.PROJECT, msg)
     try:
-        project = Project.load(project_path)
+        return Project.load(project_path)
     except (OSError, ValueError) as error:
         msg = f"cannot read project {project_path}: {error}"
         raise CliError(ExitCode.PROJECT, msg) from error
+
+
+def restore_project_stages(project: Project, project_path: Path) -> StageSequence:
+    """Build the stages of a project with its saved parameters applied.
+
+    Args:
+        project (Project): The project from ``read_project``.
+        project_path (pathlib.Path): Its file, named in the error message.
+
+    Returns:
+        StageSequence: The stages.
+
+    Raises:
+        CliError: With ExitCode.PROJECT when the stages reject a stored value.
+    """
     try:
-        stages = restore_stages(project.stage_defaults, project.stage_params)
+        return restore_stages(project.stage_defaults, project.stage_params)
     except ValueError as error:
         msg = f"project {project_path} holds invalid settings: {error}"
         raise CliError(ExitCode.PROJECT, msg) from error
-    return project, stages
 
 
 def save_project(project: Project, stages: StageSequence, project_path: Path) -> None:

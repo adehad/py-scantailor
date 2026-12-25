@@ -18,9 +18,7 @@ from scantailor.core.batch import (
     BatchResult,
     PageDetected,
     PageDone,
-    pool_size,
     run_batch,
-    spawn_pool,
 )
 from scantailor.core.models import Dpi, ImageId, PageId
 from scantailor.core.pdf_export import BilevelCodec, export_pdf
@@ -28,6 +26,7 @@ from scantailor.core.pdf_import import import_pdf
 from scantailor.core.project import LayoutDirection
 from scantailor.core.stage_sequence import StageSequence
 from scantailor.core.text_layer import TextLayer, TextLayerJob, build_text_layers
+from scantailor.core.worker_pool import pool_size, spawn_pool
 
 
 @dataclass

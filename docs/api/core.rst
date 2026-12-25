@@ -64,6 +64,11 @@ PDF text layer
 
 .. automodule:: scantailor.core.text_layer
 
+Worker pool
+-----------
+
+.. automodule:: scantailor.core.worker_pool
+
 PDF worker pool
 ---------------
 

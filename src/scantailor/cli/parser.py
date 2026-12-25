@@ -3,9 +3,8 @@
 import argparse
 from pathlib import Path
 
-from scantailor.cli.create import DEFAULT_PDF_DPI
-
 PROGRAM = "scantailor-cli"
+DEFAULT_PDF_DPI = 300
 
 
 def build_parser() -> argparse.ArgumentParser:

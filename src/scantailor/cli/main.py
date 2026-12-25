@@ -9,16 +9,7 @@ from typing import Final, TextIO
 from loguru import logger
 from pydantic import BaseModel
 
-from scantailor.cli.create import create_project
 from scantailor.cli.errors import CliError, ExitCode
-from scantailor.cli.operations import (
-    export_pdf_file,
-    export_tiff_files,
-    project_status,
-    run_project,
-    set_option,
-    show_options,
-)
 from scantailor.cli.parser import build_parser
 from scantailor.cli.reports import BatchReport
 from scantailor.core import diagnostics
@@ -79,6 +70,9 @@ def _run(args: Namespace, log_file: Path | None) -> int:
 def _dispatch(args: Namespace) -> BaseModel:
     """Call the operation named by the parsed arguments.
 
+    Each command imports what it needs, so ``run`` can start its workers before
+    the image and PDF libraries load.
+
     Args:
         args (argparse.Namespace): The parsed command line.
 
@@ -86,7 +80,13 @@ def _dispatch(args: Namespace) -> BaseModel:
         BaseModel: The report of the operation, written as JSON by the caller.
     """
     command = args.command
+    if command == "run":
+        from scantailor.cli.run import run_project
+
+        return run_project(args.project, args.workers)
     if command == "create":
+        from scantailor.cli.create import create_project
+
         return create_project(
             args.source,
             args.project,
@@ -96,23 +96,21 @@ def _dispatch(args: Namespace) -> BaseModel:
             pages_directory=args.pages_dir,
             force=args.force,
         )
+    from scantailor.cli import operations
+
     if command == "status":
-        return project_status(args.project)
+        return operations.project_status(args.project)
     if command == "options":
         if args.options_command == "show":
-            return show_options(args.project)
-        return set_option(args.project, args.name, args.value)
-    if command == "run":
-        return run_project(args.project, args.workers)
+            return operations.show_options(args.project)
+        return operations.set_option(args.project, args.name, args.value)
     if args.export_kind == "pdf":
-        return export_pdf_file(args.project, args.destination, args.bilevel_codec)
-    return export_tiff_files(args.project, args.destination)
+        return operations.export_pdf_file(
+            args.project, args.destination, args.bilevel_codec
+        )
+    return operations.export_tiff_files(args.project, args.destination)
 
 
 def _write_json(stream: TextIO, report: BaseModel) -> None:
     """Write a report as indented JSON followed by a newline."""
     stream.write(report.model_dump_json(indent=2) + "\n")
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -12,7 +12,7 @@ import pytest
 from numpy.typing import NDArray
 from PIL import Image
 
-from scantailor.core import batch, pipeline
+from scantailor.core import batch, pipeline, worker_pool
 from scantailor.core.batch import (
     COLOR_SEGMENTATION_BYTES_PER_SHEET_PIXEL,
     DETECTION_BYTES_PER_SCAN_PIXEL,
@@ -24,10 +24,8 @@ from scantailor.core.batch import (
     RESAMPLING_BYTES_PER_SHEET_PIXEL,
     TRACED_SHEET_BYTES_PER_SHEET_PIXEL,
     TRACING_BYTES_PER_TRACED_PIXEL,
-    WORKER_BASE_BYTES,
     PageLister,
     largest_page_bytes,
-    memory_worker_limit,
 )
 from scantailor.core.image_io import list_page_sources, write_image
 from scantailor.core.models import Dpi, ImageId, Margins, PageId, SubPage
@@ -41,6 +39,7 @@ from scantailor.core.pipeline import (
 )
 from scantailor.core.settings import BlackOnWhiteDetection
 from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.core.worker_pool import WORKER_BASE_BYTES, memory_worker_limit
 from scantailor.filters.fix_orientation.image_trim import ImageTrim
 from scantailor.filters.output.binarization import BinarizationMethod
 from scantailor.filters.output.color_mode import ColorMode
@@ -396,11 +395,13 @@ class TestMemoryWorkerLimit:
             "worker": 0,
         }
         worker = SimpleNamespace(pid=77)
-        monkeypatch.setattr(batch.multiprocessing, "active_children", lambda: [worker])
-        monkeypatch.setattr(batch, "total_ram_bytes", lambda: memory["ram"])
-        monkeypatch.setattr(batch, "available_ram_bytes", lambda: memory["free"])
         monkeypatch.setattr(
-            batch,
+            worker_pool.multiprocessing, "active_children", lambda: [worker]
+        )
+        monkeypatch.setattr(worker_pool, "total_ram_bytes", lambda: memory["ram"])
+        monkeypatch.setattr(worker_pool, "available_ram_bytes", lambda: memory["free"])
+        monkeypatch.setattr(
+            worker_pool,
             "process_rss_bytes",
             lambda pid=None: memory["rss" if pid is None else "worker"],
         )
@@ -442,8 +443,12 @@ class TestMemoryWorkerLimit:
         idle, busy = [WORKER_BASE_BYTES] * 6, [WORKER_BASE_BYTES + _GIB] * 2
         held = dict(enumerate([*idle, *busy], start=1))
         children = [SimpleNamespace(pid=pid) for pid in held]
-        monkeypatch.setattr(batch.multiprocessing, "active_children", lambda: children)
-        monkeypatch.setattr(batch, "process_rss_bytes", lambda pid=None: held.get(pid))
+        monkeypatch.setattr(
+            worker_pool.multiprocessing, "active_children", lambda: children
+        )
+        monkeypatch.setattr(
+            worker_pool, "process_rss_bytes", lambda pid=None: held.get(pid)
+        )
         room_for_one_more = int(1.5 * _GIB)
         machine["free"] = int(1.6 * _GIB) + room_for_one_more
 

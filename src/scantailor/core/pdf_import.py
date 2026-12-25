@@ -23,10 +23,10 @@ import pypdfium2 as pdfium
 from loguru import logger
 from numpy.typing import NDArray
 
-from scantailor.core.batch import pool_size
 from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi
 from scantailor.core.pdf_pool import PdfCancelled, map_pool_progress
+from scantailor.core.worker_pool import pool_size
 from scantailor.imageproc.filters import qgray
 
 _POINTS_PER_INCH: Final = 72.0

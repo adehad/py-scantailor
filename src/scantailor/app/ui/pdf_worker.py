@@ -13,7 +13,6 @@ import shiboken6
 from loguru import logger
 from PySide6 import QtCore
 
-from scantailor.core.batch import pool_size, spawn_pool
 from scantailor.core.models import Dpi
 from scantailor.core.pdf_export import BilevelCodec, export_pdf
 from scantailor.core.pdf_import import import_pdf
@@ -28,6 +27,7 @@ from scantailor.core.text_layer import (
     build_text_layers,
 )
 from scantailor.core.transformation import ImageTransformation
+from scantailor.core.worker_pool import pool_size, spawn_pool
 
 __all__ = ["SOURCE_FILE_NAME", "PdfSource"]
 

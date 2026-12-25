@@ -1,8 +1,10 @@
 """What a process loads before it does any work."""
 
+import runpy
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,7 +19,11 @@ _FROZEN_SCRIPTS = Path(__file__).parents[2] / "tools" / "pyinstaller"
             {"PySide6", "pikepdf", "pypdfium2"},
             id="batch worker",
         ),
-        pytest.param("scantailor.cli.main", {"PySide6"}, id="command line"),
+        pytest.param(
+            "scantailor.cli.main, scantailor.cli.run",
+            {"PySide6", "numpy", "cv2", "pikepdf"},
+            id="command line until its workers start",
+        ),
     ],
 )
 def test_a_fresh_process_loads_no_library_it_never_uses(modules, unwanted):
@@ -53,3 +59,19 @@ runpy.run_path(sys.argv[1], run_name="__main__")
 
     assert "multiprocessing" in loaded
     assert "scantailor" not in loaded
+
+
+@pytest.mark.parametrize(
+    ("script", "package"),
+    [("scantailor_cli.py", "scantailor.cli"), ("scantailor_gui.py", "scantailor")],
+)
+def test_a_frozen_program_starts_like_the_installed_one(script, package, monkeypatch):
+    monkeypatch.setitem(
+        sys.modules, f"{package}.__main__", SimpleNamespace(main=lambda: 7)
+    )
+    monkeypatch.setitem(sys.modules, f"{package}.main", None)
+
+    with pytest.raises(SystemExit) as ended:
+        runpy.run_path(str(_FROZEN_SCRIPTS / script), run_name="__main__")
+
+    assert ended.value.code == 7

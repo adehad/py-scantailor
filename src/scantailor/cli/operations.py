@@ -1,4 +1,4 @@
-"""The project commands: status, stage options, batch run and exports."""
+"""The project commands apart from the batch run: status, stage options and exports."""
 
 import json
 import shutil
@@ -12,20 +12,17 @@ from scantailor.cli.project_file import (
     save_project,
 )
 from scantailor.cli.reports import (
-    BatchReport,
     ExportReport,
     OptionsReport,
     PageStatus,
     ProjectStatus,
     absolute,
 )
-from scantailor.core.batch import output_file_names, run_batch
+from scantailor.core.batch import output_file_names
 from scantailor.core.image_io import list_image_pages
 from scantailor.core.models import PageId, page_name
-from scantailor.core.page_source import dpi_overrides_of
 from scantailor.core.pdf_export import BilevelCodec, export_pdf
 from scantailor.core.project import Project
-from scantailor.core.propagation import ProjectPageLister, adopt_stored_page_counts
 from scantailor.core.stage_params import (
     STAGE_DEFAULT_CHOICES,
     apply_stage_defaults,
@@ -112,52 +109,6 @@ def set_option(project_path: Path, name: str, raw_value: str) -> OptionsReport:
         raise CliError(ExitCode.OPTION, msg) from error
     save_project(project, stages, project_path)
     return OptionsReport(defaults=collect_stage_defaults(stages))
-
-
-def run_project(project_path: Path, max_workers: int | None) -> BatchReport:
-    """Process every page of a project through all stages and save the result.
-
-    An image that Page Split finds to hold two pages is processed and saved
-    as its two halves. Pages that fail are reported and left out of the
-    output. A page whose settings, source file and output files are unchanged
-    since the last run keeps its output file. The project is saved either
-    way, so detected parameters and the record of what was written are kept
-    for the next run.
-
-    Args:
-        project_path (pathlib.Path): The project JSON file.
-        max_workers (int | None): Worker processes; the CPU count when None.
-
-    Returns:
-        BatchReport: Counts of written, failed and cancelled pages.
-    """
-    project, stages = load_project(project_path)
-    out_dir = output_directory_of(project, project_path)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    result = run_batch(
-        stages,
-        project.get_pages(),
-        out_dir,
-        layout_direction=project.layout_direction,
-        max_workers=max_workers,
-        dpi_overrides=dpi_overrides_of(project),
-        file_labels=project.output_file_label_map(),
-        output_records=project.output_record_map(),
-        page_lister=ProjectPageLister(project, stages),
-    )
-    adopt_stored_page_counts(project, stages, result.reached_images())
-    project.forget_output_records(result.replaced)
-    project.set_output_records(result.output_records)
-    for image_id, (width, height) in result.source_sizes.items():
-        project.store_source_size(image_id, width, height)
-    save_project(project, stages, project_path)
-    return BatchReport(
-        output_directory=absolute(out_dir),
-        written=len(result.written),
-        kept=len(result.reused),
-        failed={page_name(page): error for page, error in result.failed.items()},
-        cancelled=len(result.cancelled),
-    )
 
 
 def export_pdf_file(

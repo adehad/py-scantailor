@@ -5,6 +5,7 @@ from pathlib import Path
 from loguru import logger
 
 from scantailor.cli.errors import CliError, ExitCode
+from scantailor.cli.parser import DEFAULT_PDF_DPI
 from scantailor.cli.project_file import save_project
 from scantailor.cli.reports import CreateReport, absolute
 from scantailor.core.default_params import apply_default_params
@@ -19,7 +20,6 @@ from scantailor.core.stage_sequence import StageSequence
 
 IMAGE_SUFFIXES = frozenset({".tif", ".tiff", ".png", ".jpg", ".jpeg"})
 PDF_SUFFIX = ".pdf"
-DEFAULT_PDF_DPI = 300
 OUTPUT_FOLDER_NAME = "out"
 
 

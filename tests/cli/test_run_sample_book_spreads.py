@@ -17,8 +17,9 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from scantailor.cli.create import create_project
-from scantailor.cli.operations import project_status, run_project
+from scantailor.cli.operations import project_status
 from scantailor.cli.project_file import load_project
+from scantailor.cli.run import run_project
 from scantailor.core.models import SubPage
 from scantailor.core.project import Project
 

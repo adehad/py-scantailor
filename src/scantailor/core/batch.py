@@ -9,10 +9,8 @@ their own settings, so no lock-holding object is pickled.
 
 import functools
 import math
-import multiprocessing
 import os
 import statistics
-import sys
 import time
 import uuid
 from collections import deque
@@ -25,7 +23,6 @@ from pathlib import Path
 from threading import Event
 from typing import Any, Protocol
 
-import cv2
 import numpy as np
 from loguru import logger
 from numpy.typing import NDArray
@@ -84,17 +81,9 @@ from scantailor.core.stage_params import (
     restore_stages,
 )
 from scantailor.core.stage_sequence import FilterStage, StageSequence
-from scantailor.core.system_memory import (
-    available_ram_bytes,
-    process_rss_bytes,
-    total_ram_bytes,
-)
 from scantailor.core.transformation import ImageTransformation
-from scantailor.core.worker_log import (
-    WorkerLogging,
-    start_worker_logging,
-    worker_logging,
-)
+from scantailor.core.worker_log import worker_logging
+from scantailor.core.worker_pool import memory_worker_limit, pool_size, spawn_pool
 from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.dewarping.text_line_tracer import traced_pixels_per_pixel
 from scantailor.filters.output.color_mode import ColorMode
@@ -480,18 +469,6 @@ def rename_split_outputs(
     return renamed
 
 
-# ProcessPoolExecutor refuses more workers than WaitForMultipleObjects can wait on.
-_MAX_WINDOWS_WORKERS = 61
-
-
-def pool_size(max_workers: int | None) -> int:
-    """Worker count to use: the request or the CPU count, within platform limits."""
-    workers = max_workers or os.cpu_count() or 1
-    if sys.platform == "win32":
-        workers = min(workers, _MAX_WINDOWS_WORKERS)
-    return workers
-
-
 # What a worker may take while Output works on one page at one OpenCV thread,
 # once the scan is resampled and freed, per pixel of the output sheet, with
 # any threshold method and over every despeckle level of each mode. Smaller
@@ -550,63 +527,6 @@ DETECTION_BYTES_PER_WORKING_PIXEL = 37.0
 RESAMPLING_BYTES_PER_SCAN_PIXEL = 6.5
 RESAMPLING_BYTES_PER_SHEET_PIXEL = 8.5
 _MM_PER_INCH = 25.4
-# Resident memory of a spawned worker besides its page. With the pipeline
-# imported a worker holds 74 MiB on Windows and 94 MiB on Linux; after it has
-# rendered a 2400 x 1800 page it holds 108 MiB and 146 MiB, part of which the
-# allocator keeps for the next page. The rest is room for OpenCV's own buffers.
-WORKER_BASE_BYTES = 150 << 20
-# Share of physical memory the batch may fill, leaving the rest to the system
-# and the user's other programs.
-_RAM_SHARE = 0.75
-# Share of physical memory the batch leaves free where other programs already
-# fill more than the rest.
-_FREE_RAM_SHARE = 0.1
-
-
-def _workers_rss_bytes() -> list[int]:
-    """Resident memory of each of this process's worker processes, largest first."""
-    return sorted(
-        (
-            process_rss_bytes(child.pid) or 0
-            for child in multiprocessing.active_children()
-        ),
-        reverse=True,
-    )
-
-
-def memory_worker_limit(workers: int, page_bytes: int) -> int:
-    """Pages that fit in memory at once, at most ``workers``.
-
-    The batch may fill ``_RAM_SHARE`` of the machine's memory less what this
-    process holds, or the memory that is free now less ``_FREE_RAM_SHARE``,
-    whichever is smaller. A page may use what the worker it runs in already
-    holds, up to the page's price; more than that is no room for another page.
-    The workers with the most memory are taken to be the ones running
-    pages; the others keep theirs. Without a reading of the machine's memory
-    the limit is ``workers``.
-
-    Args:
-        workers (int): Pool size.
-        page_bytes (int): Peak memory of the costliest page, beyond a worker's
-            base; see ``largest_page_bytes``.
-
-    Returns:
-        int: Pages to run at once, between 1 and ``workers``.
-    """
-    ram = total_ram_bytes()
-    if ram is None:
-        return workers
-    page_cost = WORKER_BASE_BYTES + page_bytes
-    budget = _RAM_SHARE * ram - (process_rss_bytes() or 0)
-    limit = max(1, min(workers, math.floor(budget / page_cost)))
-    free = available_ram_bytes()
-    if free is None:
-        return limit
-    budget = free - _FREE_RAM_SHARE * ram
-    held = [min(rss, page_cost) for rss in _workers_rss_bytes()]
-    while limit > 1 and limit * page_cost > budget + sum(held[:limit]):
-        limit -= 1
-    return limit
 
 
 @dataclass(frozen=True)
@@ -808,26 +728,6 @@ def _output_bytes_per_sheet_pixel(params: OutputParams) -> float:
     return price
 
 
-def configure_worker_threads() -> None:
-    """Limit OpenCV to one thread in this process.
-
-    The pool already runs one page per core, so per-process threading only
-    oversubscribes the CPU.
-    """
-    cv2.setNumThreads(1)
-
-
-def _init_pool_worker(
-    worker_log: WorkerLogging | None,
-    extra: Callable[..., None] | None,
-    extra_args: tuple[Any, ...],
-) -> None:
-    start_worker_logging(worker_log)
-    configure_worker_threads()
-    if extra is not None:
-        extra(*extra_args)
-
-
 def run_pool[Job, Result](
     function: Callable[[Job], Result],
     jobs: Sequence[Job],
@@ -835,8 +735,6 @@ def run_pool[Job, Result](
     *,
     max_workers: int | None = None,
     cancel: Event | None = None,
-    initializer: Callable[..., None] | None = None,
-    initargs: tuple[Any, ...] = (),
     executor: ProcessPoolExecutor | None = None,
     name_job: Callable[[Job], str] | None = None,
     worker_limit: Callable[[], int | None] | None = None,
@@ -855,9 +753,6 @@ def run_pool[Job, Result](
             ``(job, None, error)`` on failure.
         max_workers (int | None): Pool size; defaults to the CPU count.
         cancel (threading.Event | None): When set, no further jobs are scheduled.
-        initializer (Callable[..., None] | None): Picklable callable run once in
-            each worker after the thread limits are applied.
-        initargs (tuple[Any, ...]): Arguments for ``initializer``.
         executor (concurrent.futures.ProcessPoolExecutor | None):
             A pool from ``spawn_pool`` to
             reuse, so consecutive phases pay the worker start-up cost once;
@@ -880,40 +775,11 @@ def run_pool[Job, Result](
         return workers if limit is None else min(workers, max(1, limit))
 
     if executor is None:
-        with spawn_pool(workers, initializer, initargs) as own_pool:
+        with spawn_pool(workers) as own_pool:
             return _drain(
                 own_pool, running_limit, function, jobs, on_outcome, cancel, name_job
             )
     return _drain(executor, running_limit, function, jobs, on_outcome, cancel, name_job)
-
-
-def spawn_pool(
-    workers: int,
-    initializer: Callable[..., None] | None = None,
-    initargs: tuple[Any, ...] = (),
-) -> ProcessPoolExecutor:
-    """Create a pool of spawned workers with the thread limits applied.
-
-    The workers log into the current diagnostics session, if there is one.
-
-    Args:
-        workers (int): Pool size.
-        initializer (Callable[..., None] | None): Picklable callable run once in
-            each worker after the thread limits are applied.
-        initargs (tuple[Any, ...]): Arguments for ``initializer``.
-
-    Returns:
-        concurrent.futures.ProcessPoolExecutor: A pool to use as a context manager.
-    """
-    # Idle OpenBLAS threads spin, taking the CPU from other pages. It reads the
-    # count when NumPy loads, before an initializer could set it.
-    os.environ["OPENBLAS_NUM_THREADS"] = "1"
-    return ProcessPoolExecutor(
-        max_workers=workers,
-        mp_context=multiprocessing.get_context("spawn"),
-        initializer=_init_pool_worker,
-        initargs=(worker_logging(), initializer, initargs),
-    )
 
 
 def _drain[Job, Result](
@@ -934,6 +800,9 @@ def _drain[Job, Result](
             try:
                 in_flight[executor.submit(function, job)] = job
             except BrokenProcessPool as error:
+                if name_job is not None and not in_flight and not broken_pool_logged:
+                    _log_broken_pool([], len(queue) + 1)
+                    broken_pool_logged = True
                 on_outcome(job, None, error)
         if not in_flight:
             break
@@ -970,10 +839,13 @@ def _log_broken_pool(running: Sequence[str], not_started: int) -> None:
     Every running job fails with the same error, so only the crash file and the
     last line a worker forwarded tell which job caused it.
     """
-    text = (
-        f"worker process died; running: {', '.join(running)}; "
-        f"{not_started} more not started"
-    )
+    if running:
+        text = (
+            f"worker process died; running: {', '.join(running)}; "
+            f"{not_started} more not started"
+        )
+    else:
+        text = f"worker process died before any of {not_started} jobs started"
     forwarded = worker_logging()
     if forwarded is not None and forwarded.folder is not None:
         text += "; see crash-worker-*.log"

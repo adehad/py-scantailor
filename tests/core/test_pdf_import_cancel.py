@@ -8,9 +8,9 @@ from pathlib import Path
 import pikepdf
 import pytest
 
-from scantailor.core.batch import spawn_pool
 from scantailor.core.pdf_import import import_pdf
 from scantailor.core.pdf_pool import PdfCancelled
+from scantailor.core.worker_pool import spawn_pool
 
 PAGE_COUNT = 4
 

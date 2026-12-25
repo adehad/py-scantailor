@@ -16,7 +16,6 @@ from scantailor.core.batch import (
     erase_output_files,
     rename_split_outputs,
     run_batch,
-    spawn_pool,
 )
 from scantailor.core.image_io import load_image, write_image
 from scantailor.core.models import Dpi, ImageId, OrthogonalRotation, PageId, SubPage
@@ -34,6 +33,7 @@ from scantailor.core.settings import (
     TiffCompressions,
 )
 from scantailor.core.stage_sequence import StageSequence
+from scantailor.core.worker_pool import spawn_pool
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.output.despeckle import DespeckleLevel
 from scantailor.filters.output.dewarping_options import DewarpingMode, DewarpingOptions

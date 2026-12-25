@@ -10,9 +10,9 @@ import pikepdf
 import pytest
 from pikepdf import Dictionary, Name, OutlineItem
 
-from scantailor.core.batch import spawn_pool
 from scantailor.core.pdf_export import export_pdf
 from scantailor.core.pdf_pool import PdfCancelled
+from scantailor.core.worker_pool import spawn_pool
 
 PAGES = 4
 
