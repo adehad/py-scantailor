@@ -22,6 +22,7 @@ from numpy.typing import NDArray
 from scantailor.core.models import Dpi, OrthogonalRotation
 from scantailor.core.sheet_area import SheetArea
 from scantailor.imageproc.filters import shift_levels
+from scantailor.imageproc.row_bands import RowBand, map_row_bands
 
 
 @dataclass(frozen=True)
@@ -715,6 +716,9 @@ class ImageTransformation:
 _WHITE = 255
 _INTEGER_SHIFT_TOLERANCE = 1e-6
 _FILL_SHIFT_BITS = 4
+# Temporaries of _mean_of_fours: the bordered rows and two 16-bit sums.
+_SUM_BYTES_PER_SAMPLE = 5
+_SUM_BAND_BYTES = 2 << 20
 # cv2.addWeighted rounds exact halves to even; added to its sum, this rounds them
 # up as cv2.warpAffine does. It is far less than a blend's least step, 1/32.
 _HALVES_UP = 1e-3
@@ -820,7 +824,7 @@ def warp_area_averaged(
 ) -> NDArray[np.uint8]:
     """Warp an image bilinearly, averaging every source pixel an output pixel covers.
 
-    This is upstream's transformGeneric in two OpenCV calls. A separable filter
+    This is upstream's transformGeneric in two steps. A separable filter
     sized to the source area of one output pixel runs over the part of the
     source the warp reads, then one bilinear ``cv2.warpAffine`` samples the
     filtered image. ``_box_taps`` sizes the filter so the two steps together
@@ -857,20 +861,7 @@ def warp_area_averaged(
         # Every output pixel lies outside the source, so it is white either way.
         return _warp_bilinear(image, dst_to_src, size)
     left, top, right, bottom = window
-    # ddepth -1 makes OpenCV round and saturate to uint8 itself, so the
-    # conversion only states the dtype and copies nothing.
-    filtered = np.asarray(
-        cv2.sepFilter2D(
-            image[top:bottom, left:right],
-            -1,
-            taps_x.weights,
-            -taps_y.weights if invert else taps_y.weights,
-            anchor=(taps_x.anchor, taps_y.anchor),
-            delta=_WHITE if invert else 0,
-            borderType=cv2.BORDER_REPLICATE,
-        ),
-        dtype=np.uint8,
-    )
+    filtered = _box_filtered(image[top:bottom, left:right], taps_x, taps_y, invert)
     in_filtered = _then(
         dst_to_src,
         _translation_matrix(-left - taps_x.centre, -top - taps_y.centre),
@@ -889,6 +880,68 @@ class _BoxTaps:
     weights: NDArray[np.float32]
     anchor: int
     centre: float
+
+
+def _box_filtered(
+    image: NDArray[np.uint8], taps_x: _BoxTaps, taps_y: _BoxTaps, invert: bool
+) -> NDArray[np.uint8]:
+    """Apply a box's taps to an image, or to ``255 - image``.
+
+    The edge pixels stand in for those past the edge, and an exact half rounds
+    to the even level.
+    """
+    if len(taps_x.weights) == len(taps_y.weights) == 2:
+        return _mean_of_fours(image, invert)
+    # ddepth -1 makes OpenCV round and saturate to uint8 itself, so the
+    # conversion only states the dtype and copies nothing.
+    return np.asarray(
+        cv2.sepFilter2D(
+            image,
+            -1,
+            taps_x.weights,
+            -taps_y.weights if invert else taps_y.weights,
+            anchor=(taps_x.anchor, taps_y.anchor),
+            delta=_WHITE if invert else 0,
+            borderType=cv2.BORDER_REPLICATE,
+        ),
+        dtype=np.uint8,
+    )
+
+
+def _mean_of_fours(image: NDArray[np.uint8], invert: bool) -> NDArray[np.uint8]:
+    """Average each pixel with its right, lower and lower right neighbours.
+
+    These are two taps of one half along each axis. Two taps are always equal,
+    and whole-number sums take half the instructions of ``cv2.sepFilter2D``.
+    """
+    means = np.empty(image.shape, dtype=np.uint8)
+
+    def average(band: RowBand) -> None:
+        past_the_edge = band.stop + 1 - band.bottom
+        rows = cv2.copyMakeBorder(
+            image[band.first : band.bottom],
+            0,
+            past_the_edge,
+            0,
+            1,
+            cv2.BORDER_REPLICATE,
+        )
+        pairs = cv2.add(rows[:, :-1], rows[:, 1:], dtype=cv2.CV_16U)
+        cv2.convertScaleAbs(
+            cv2.add(pairs[:-1], pairs[1:]),
+            dst=means[band.rows],
+            alpha=-0.25 if invert else 0.25,
+            beta=_WHITE if invert else 0,
+        )
+
+    map_row_bands(
+        image.shape[0],
+        1,
+        math.prod(image.shape[1:]) * _SUM_BYTES_PER_SAMPLE,
+        average,
+        band_bytes=_SUM_BAND_BYTES,
+    )
+    return means
 
 
 _SINGLE_TAP = _BoxTaps(np.ones(1, dtype=np.float32), 0, 0.0)

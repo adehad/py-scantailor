@@ -5,10 +5,12 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from scantailor.core import transformation
 from scantailor.core.models import Dpi
 from scantailor.core.sheet_area import SheetArea
 from scantailor.core.transformation import (
     ImageTransformation,
+    _box_filtered,
     _box_taps,
     _then,
     _translation_matrix,
@@ -153,6 +155,46 @@ class TestBoxTaps:
 
         assert taps is not None
         np.testing.assert_allclose(taps.weights, [0.5, 0.5])
+
+
+@pytest.mark.parametrize("invert", [False, True])
+@pytest.mark.parametrize(
+    ("shape", "box"),
+    [
+        ((2042, 3), (2.0, 2.0)),
+        ((1, 1), (2.0, 2.0)),
+        ((1, 7), (2.0, 2.0)),
+        ((9, 1), (2.0, 2.0)),
+        ((33, 21, 3), (2.0, 2.0)),
+        ((33, 21), (2.0, 3.0)),
+        ((33, 21), (3.0, 2.0)),
+    ],
+)
+def test_a_box_gives_the_levels_of_opencvs_filter_for_every_sum_of_four(
+    monkeypatch, shape, box, invert
+):
+    monkeypatch.setattr(transformation, "_SUM_BAND_BYTES", 1)
+    image = np.random.default_rng(7).integers(0, 256, shape, dtype=np.uint8)
+    if shape[0] == 2042:
+        # The four pixels at the left of row 2 * total add up to total.
+        fours = (np.arange(1021)[:, None] + np.arange(4)) // 4
+        image[:, :2] = fours.reshape(-1, 2)
+    taps_x, taps_y = (_box_taps(width) for width in box)
+    assert taps_x is not None
+    assert taps_y is not None
+
+    filtered = _box_filtered(image, taps_x, taps_y, invert)
+
+    expected = cv2.sepFilter2D(
+        image,
+        -1,
+        taps_x.weights,
+        -taps_y.weights if invert else taps_y.weights,
+        anchor=(taps_x.anchor, taps_y.anchor),
+        delta=255 if invert else 0,
+        borderType=cv2.BORDER_REPLICATE,
+    )
+    np.testing.assert_array_equal(filtered, expected)
 
 
 class TestReduction:
