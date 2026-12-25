@@ -126,6 +126,20 @@ class OutputExtras:
     dewarp_metrics: DewarpMetrics | None = None
 
 
+@dataclass(frozen=True)
+class MeasuredPolarity:
+    """A page's polarity and what it was measured on.
+
+    Attributes:
+        black_on_white: True for dark content on a light background.
+        measured_on: Everything the measurement reads, by value. A run with
+            equal inputs would measure the same.
+    """
+
+    black_on_white: bool
+    measured_on: Hashable
+
+
 @dataclass
 class PipelineResult:
     """Result of processing an image through the pipeline.
@@ -150,6 +164,9 @@ class PipelineResult:
         auto_picture_zones: The auto picture zones the output stage settled
             for the page, already stored in its parameters; None when they
             stayed as they were.
+        polarity: The polarity a stage measured, for ``PipelineOptions.polarity``
+            of a later run; None when no stage did or the options have no
+            ``source_key``.
     """
 
     image: NDArray[np.uint8]
@@ -163,6 +180,7 @@ class PipelineResult:
     output_extras: OutputExtras | None = None
     dewarp_metrics: DewarpMetrics | None = None
     auto_picture_zones: AutoPictureZones | None = None
+    polarity: MeasuredPolarity | None = None
 
 
 @dataclass
@@ -213,6 +231,9 @@ class PipelineOptions:
             which then stay in memory; None does neither.
         source_key: Names the pixels of the image by value. ``output_memo`` is
             ignored without it, and with ``dewarper`` or ``debug_images``.
+        polarity: What an earlier run measured, which Output takes in place of
+            measuring when this run would measure on the same inputs, among them
+            ``source_key``.
     """
 
     start_stage: FilterStage = FilterStage.FIX_ORIENTATION
@@ -232,6 +253,7 @@ class PipelineOptions:
     ) = None
     output_memo: OutputMemo | None = None
     source_key: Hashable = None
+    polarity: MeasuredPolarity | None = None
 
     def debug_images_for(self, stage: FilterStage) -> DebugImages | None:
         """Return where ``stage`` records its intermediate images, or None."""
@@ -511,6 +533,26 @@ class _PageState:
     def adopt_polarity(self, black_on_white: bool | None) -> None:
         """Take over a polarity measured on the same pixels and geometry."""
         self._black_on_white = black_on_white
+
+    def measured_polarity(self, source_key: Hashable) -> MeasuredPolarity | None:
+        """Return the polarity measured so far with its inputs, or None."""
+        if self._black_on_white is None or source_key is None:
+            return None
+        return MeasuredPolarity(self._black_on_white, self.polarity_inputs(source_key))
+
+    def polarity_inputs(self, source_key: Hashable) -> Hashable:
+        """Return by value what ``is_black_on_white`` reads.
+
+        Args:
+            source_key (Hashable): Names the pixels of the decoded image.
+        """
+        return (
+            source_key,
+            self.source_scale,
+            self._rotation_degrees,
+            self._source_dpi,
+            self.xform.pre_crop_area.tobytes(),
+        )
 
     def adopt_views(self, steps: OutputSteps) -> None:
         """Take over the views ``steps`` holds, which show the same geometry."""
@@ -986,6 +1028,7 @@ def _run_stages(
         output_extras=extras,
         dewarp_metrics=dewarp_metrics,
         auto_picture_zones=auto_zones,
+        polarity=state.measured_polarity(options.source_key),
     )
 
 
@@ -1459,6 +1502,10 @@ def _process_output(
             kept = last
     if kept is not None:
         state.adopt_polarity(kept.black_on_white)
+    elif options.polarity is not None and (
+        options.polarity.measured_on == state.polarity_inputs(options.source_key)
+    ):
+        state.adopt_polarity(options.polarity.black_on_white)
     params = _settled_polarity(state, page_id, sequence, options)
 
     metadata: dict = {
@@ -1868,7 +1915,7 @@ def detect_geometry(
     sequence: StageSequence,
     options: PipelineOptions,
     full_size: tuple[int, int] | None = None,
-) -> None:
+) -> MeasuredPolarity | None:
     """Run one page's stages up to Margins, storing what detection settles.
 
     Nothing is rendered, so ``image`` may be the decoded image shrunk to
@@ -1892,9 +1939,12 @@ def detect_geometry(
         full_size (tuple[int, int] | None): Width and height of the decoded
             image ``image`` was shrunk from, or has when it was not shrunk;
             None takes it from ``image``, which is then read at once.
+
+    Returns:
+        MeasuredPolarity | None: As in ``PipelineResult.polarity``.
     """
     end_stage = min(options.end_stage, FilterStage.PAGE_LAYOUT)
-    _run_stages(
+    return _run_stages(
         image,
         page_id,
         sequence,
@@ -1902,4 +1952,4 @@ def detect_geometry(
         detect_from=options.start_stage,
         render=False,
         full_size=full_size,
-    )
+    ).polarity

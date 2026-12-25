@@ -71,6 +71,7 @@ from scantailor.core.page_source import (
 from scantailor.core.pipeline import (
     DETECTION_DPI,
     SELECT_CONTENT_DPI,
+    MeasuredPolarity,
     PipelineOptions,
     PipelineResult,
     detect_geometry,
@@ -950,6 +951,7 @@ class _PageJob:
             when it needs no pixels, so that a damaged one fails the page.
         scan_folder: Where detection keeps the scan's gray, if it is to keep it,
             and where the render finds it if the page needs no colour.
+        polarity: What detection measured on the page, for the render.
     """
 
     page: PageId
@@ -958,6 +960,7 @@ class _PageJob:
     dpi_override: Dpi | None = None
     rendered_source: FileStamp | None = None
     scan_folder: Path | None = None
+    polarity: MeasuredPolarity | None = None
 
 
 @dataclass(frozen=True)
@@ -967,12 +970,13 @@ class _SplitOutcome:
     Attributes:
         split: Parameters of the job's page after Page Split.
         source_size: Width and height of the source image.
-        detected: Parameters of each page of the layout that could be measured.
+        detected: Parameters and polarity of each page of the layout that could
+            be measured.
     """
 
     split: StageParamsData
     source_size: tuple[int, int]
-    detected: dict[PageId, StageParamsData]
+    detected: dict[PageId, tuple[StageParamsData, MeasuredPolarity | None]]
 
 
 def _job_page_name(job: _PageJob) -> str:
@@ -1037,8 +1041,9 @@ def _open_for_detection(
             A function to call once for the pixels, the width and height of
             the source, and the options to detect with.
     """
-    path = job.page.image_id.file_path
-    if job.rendered_source and FileStamp.of(path) == job.rendered_source:
+    # Taken before the decode, so a file replaced meanwhile has another stamp.
+    stamp = FileStamp.of(job.page.image_id.file_path)
+    if job.rendered_source and stamp == job.rendered_source:
         header = read_image_metadata(job.page.image_id, job.dpi_override)
         source_size, dpi = (header.width, header.height), header.dpi
 
@@ -1055,25 +1060,31 @@ def _open_for_detection(
         dpi=effective_dpi(dpi, job.config.default_dpi),
         end_stage=job.config.end_stage,
         black_on_white_detection=job.config.black_on_white_detection,
+        source_key=stamp,
     )
     return scan, source_size, options
 
 
-def _detect_page(job: _PageJob) -> tuple[StageParamsData, tuple[int, int]]:
+def _detect_page(
+    job: _PageJob,
+) -> tuple[StageParamsData, tuple[int, int], MeasuredPolarity | None]:
     """Detect one page's geometry in a worker, from a decode shrunk for detection.
 
     A page whose geometry is settled is not decoded when its source is known
     to decode.
 
     Returns:
-        tuple[StageParamsData, tuple[int, int]]: The page's parameters as data,
-            and the width and height of its source.
+        tuple[StageParamsData, tuple[int, int], MeasuredPolarity | None]: The
+            page's parameters as data, the width and height of its source, and
+            the polarity if it was measured.
     """
     with logger.contextualize(page=page_name(job.page)):
         stages = _worker_stages_for(job.config)
         scan, source_size, options = _open_for_detection(job)
-        detect_geometry(scan, job.page, stages, options, full_size=source_size)
-        return _stored_params(stages, job.page), source_size
+        polarity = detect_geometry(
+            scan, job.page, stages, options, full_size=source_size
+        )
+        return _stored_params(stages, job.page), source_size, polarity
 
 
 def _stored_params(stages: StageSequence, page: PageId) -> StageParamsData:
@@ -1110,11 +1121,13 @@ def _split_and_detect_image(job: _PageJob) -> _SplitOutcome:
         )
         split = _stored_params(stages, job.page)
         layout = stages.page_split_filter.get_page_layout(job.page)
-        detected: dict[PageId, StageParamsData] = {}
+        detected: dict[PageId, tuple[StageParamsData, MeasuredPolarity | None]] = {}
         for sub_page in () if layout is None else _sub_pages(layout):
             page = PageId(image_id=job.page.image_id, sub_page=sub_page)
             try:
-                detect_geometry(gray, page, stages, options, full_size=source_size)
+                polarity = detect_geometry(
+                    gray, page, stages, options, full_size=source_size
+                )
             except Exception as error:
                 logger.warning(
                     "{} could not be measured along with its scan: {}",
@@ -1122,7 +1135,7 @@ def _split_and_detect_image(job: _PageJob) -> _SplitOutcome:
                     _describe(error),
                 )
                 continue
-            detected[page] = _stored_params(stages, page)
+            detected[page] = _stored_params(stages, page), polarity
         return _SplitOutcome(split, source_size, detected)
 
 
@@ -1134,7 +1147,10 @@ def _sub_pages(layout: PageLayout) -> tuple[SubPage, ...]:
 
 @dataclass(frozen=True, kw_only=True)
 class _Detection:
-    """What the passes that detect a batch's geometry share."""
+    """What the passes that detect a batch's geometry share.
+
+    They leave in ``polarities`` what they measured, for the render.
+    """
 
     stages: StageSequence
     default_dpi: float
@@ -1149,6 +1165,7 @@ class _Detection:
     report: Callable[[BatchEvent], None]
     result: BatchResult
     scan_folder: Path | None
+    polarities: dict[PageId, MeasuredPolarity | None] = field(default_factory=dict)
 
     def run[Found](
         self,
@@ -1228,8 +1245,11 @@ def _detect_geometry(detection: _Detection, pages: Sequence[PageId]) -> set[Page
     """
     detected: set[PageId] = set()
 
-    def on_found(page: PageId, found: tuple[StageParamsData, tuple[int, int]]) -> None:
-        params, source_size = found
+    def on_found(
+        page: PageId,
+        found: tuple[StageParamsData, tuple[int, int], MeasuredPolarity | None],
+    ) -> None:
+        params, source_size, detection.polarities[page] = found
         apply_stage_params(detection.stages, _load_entries(params))
         detected.add(page)
         detection.report(PageDetected(page, source_size))
@@ -1280,6 +1300,9 @@ def _render_page(job: _PageJob) -> tuple[Path, RenderInfo, tuple[Path, ...]]:
         options = PipelineOptions(
             dpi=loaded.resolution(job.config.default_dpi),
             black_on_white_detection=job.config.black_on_white_detection,
+            # Taken after the decode, so a file replaced before it has another stamp.
+            source_key=FileStamp.of(job.page.image_id.file_path),
+            polarity=job.polarity,
         )
         source_dpi, source_size = loaded.dpi, loaded.size
         scan = hand_over(loaded.pixels)
@@ -1603,6 +1626,7 @@ def run_batch(
                 report,
                 result,
                 folder,
+                detection.polarities,
             )
     with logger.contextualize(stage="batch"):
         logger.info(
@@ -1658,9 +1682,10 @@ def _split_images(
             report_list()
         for listed_page in listed:
             if listed_page in found.detected:
-                params = _load_entries(found.detected[listed_page])
-                apply_stage_params(stages, params)
+                params, polarity = found.detected[listed_page]
+                apply_stage_params(stages, _load_entries(params))
                 detected.add(listed_page)
+                detection.polarities[listed_page] = polarity
                 detection.report(PageDetected(listed_page, found.source_size))
 
     detection.run(
@@ -1781,6 +1806,7 @@ def _render_ready_pages(
     report: Callable[[BatchEvent], None],
     result: BatchResult,
     scan_folder: Path | None,
+    polarities: Mapping[PageId, MeasuredPolarity | None],
 ) -> None:
     """Render the measured pages on the pool and write each one as a TIFF.
 
@@ -1799,6 +1825,8 @@ def _render_ready_pages(
             ``PageFailed`` per attempted page.
         result (BatchResult): Gets the pages never started.
         scan_folder (pathlib.Path | None): Where detection kept scans.
+        polarities (Mapping[PageId, MeasuredPolarity | None]): What detection
+            measured on the pages.
     """
     jobs = [
         _PageJob(
@@ -1807,6 +1835,7 @@ def _render_ready_pages(
             output_dir / names[page],
             dpi_overrides.get(page.image_id),
             scan_folder=scan_folder,
+            polarity=polarities.get(page),
         )
         for page in ready
     ]

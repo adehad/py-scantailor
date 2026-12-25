@@ -1,13 +1,20 @@
 """Detection and Output on pages of light content on a dark background."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from scantailor.core import pipeline
 from scantailor.core.content_mask import compute_content_mask
-from scantailor.core.models import Dpi, ImageId, PageId, SubPage
-from scantailor.core.pipeline import PipelineOptions, PipelineResult, process_page
+from scantailor.core.models import Dpi, ImageId, OrthogonalRotation, PageId, SubPage
+from scantailor.core.pipeline import (
+    PipelineOptions,
+    PipelineResult,
+    detect_geometry,
+    process_page,
+)
 from scantailor.core.settings import BlackOnWhiteDetection
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.core.transformation import ImageTransformation
@@ -162,3 +169,38 @@ class TestOutputPolarity:
         self._render(sequence, detect_only=True)
 
         assert not sequence.output_filter.is_params_set(_page_id())
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [None, "pixels", "detection size", "outline", "orientation", "resolution"],
+)
+def test_output_measures_again_when_anything_the_measurement_reads_changed(
+    monkeypatch, changed
+):
+    page, stages = _page_id(), StageSequence()
+    image = dark_page(400, 500)
+    options = PipelineOptions(dpi=300, source_key="scan")
+    seen = image[::2, ::2] if changed == "detection size" else image
+    polarity = detect_geometry(seen, page, stages, options, full_size=(400, 500))
+    options = replace(options, polarity=polarity)
+    if changed == "pixels":
+        options.source_key = "another scan"
+    elif changed == "outline":
+        stages.page_split_filter.set_manual_cutters(page, 20, 380, 400, 500)
+    elif changed == "orientation":
+        stages.fix_orientation_filter.set_rotation(
+            page.image_id, OrthogonalRotation(degrees=180)
+        )
+    elif changed == "resolution":
+        options.dpi = 200
+    calls = []
+    monkeypatch.setattr(
+        pipeline, "is_black_on_white", lambda *args: bool(calls.append(args))
+    )
+    # Stages before Output that detect would measure for themselves.
+    options.start_stage = FilterStage.OUTPUT
+
+    process_page(image, page, stages, options)
+
+    assert len(calls) == (changed is not None)
