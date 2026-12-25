@@ -45,11 +45,11 @@ def _rectangle_edges(squeezed: Squeezed) -> NDArray[np.signedinteger]:
     That rectangle is as high as the free run above the pixel and as wide as
     every row of the run allows, so its left edge is the largest "first free
     column" over the rows of the run, and likewise for the right edge. Each
-    row follows from the one above with one maximum and one minimum over all
+    row follows from the one above with one maximum and one mask over all
     three edges at once: the maximum carries the run down and narrows it to
-    the free span of the row, and the minimum, which only bites on obstacles,
-    starts a new run below them. Edges are stored so that both steps act the
-    same way on every edge.
+    the free span of the row, and the mask clears the edges on obstacles, so
+    that a new run starts below them. Edges are stored so that both steps act
+    the same way on every edge.
 
     A row that repeats the one above bounds the same rectangles, and so does a
     column that repeats its neighbour, so only the squeezed mask is walked.
@@ -59,42 +59,38 @@ def _rectangle_edges(squeezed: Squeezed) -> NDArray[np.signedinteger]:
 
     Returns:
         NDArray[np.signedinteger]: Array of shape (rows, 3, cols) of the
-            squeezed mask holding, per pixel, minus the top row, the left
-            column, and the number of columns between the right edge and the
-            right of the image, all counted on the full mask. Obstacles hold
-            a negative value in every channel.
+            squeezed mask holding, per pixel, the number of rows from the top
+            edge to the bottom of the image, the left column, and the number of
+            columns from the right edge to the right of the image, all counted
+            on the full mask. Obstacles hold 0 in every channel.
     """
     obstacles = squeezed.mask
     rows, cols = obstacles.shape
     full_rows, full_cols = squeezed.row_edges[-1], squeezed.column_edges[-1]
     longest = max(full_rows, full_cols)
     dtype = np.int16 if longest < np.iinfo(np.int16).max else np.int32
+    from_top = (full_rows - squeezed.row_edges[:-1]).astype(dtype)
     # Column after each column of the squeezed mask, and the columns from it on.
     after = squeezed.column_edges[1:].astype(dtype)
     from_on = (full_cols - squeezed.column_edges[:-1]).astype(dtype)
-    # (rows, 1): minus the top row of a run that starts on the next row.
-    below = -squeezed.row_edges[1:].astype(dtype)[:, None]
     edges = np.empty((rows, 3, cols), dtype=dtype)
-    # A run carries its top row down unchanged.
-    edges[:, 0] = np.iinfo(dtype).min
+    # A run that starts on a row has its top there.
+    edges[:, 0] = from_top[:, None]
     # First free column of the row segment of every pixel.
     np.multiply(obstacles, after, out=edges[:, 1])
     np.maximum.accumulate(edges[:, 1], axis=1, out=edges[:, 1])
-    # Columns right of the row segment, counted on the mirrored image.
-    mirrored = np.multiply(obstacles[:, ::-1], from_on[::-1])
-    np.maximum.accumulate(mirrored, axis=1, out=mirrored)
-    edges[:, 2] = mirrored[:, ::-1]
-    del mirrored
-    # (rows, 1, cols): forces all three edges of an obstacle down to below.
-    ceiling = np.full(obstacles.shape, np.iinfo(dtype).max, dtype=dtype)
-    np.copyto(ceiling, below, where=obstacles)
-    ceiling = ceiling[:, None, :]
-    # Above the image is a run of height 0 that starts at row 0.
-    np.maximum(edges[0], 0, out=edges[0])
-    np.minimum(edges[0], ceiling[0], out=edges[0])
-    for y in range(1, rows):
-        np.maximum(edges[y - 1], edges[y], out=edges[y])
-        np.minimum(edges[y], ceiling[y], out=edges[y])
+    # Columns right of the row segment, counted from the right.
+    np.multiply(obstacles, from_on, out=edges[:, 2])
+    from_right = edges[:, 2, ::-1]
+    np.maximum.accumulate(from_right, axis=1, out=from_right)
+    # (rows, 1, cols): every bit set where a pixel is free, none on obstacles.
+    free = obstacles[:, None].astype(dtype)
+    free -= dtype(1)
+    above = np.zeros((3, cols), dtype=dtype)
+    for row, free_in_row in zip(edges, free, strict=True):
+        np.maximum(above, row, out=row)
+        np.bitwise_and(row, free_in_row, out=row)
+        above = row
     return edges
 
 
@@ -157,18 +153,24 @@ def _named_rectangles(obstacles: NDArray[np.bool_]) -> NDArray[np.int32]:
     obstacles = squeezed.mask
     cols = obstacles.shape[1]
     edges = _rectangle_edges(squeezed)
-    minus_top, left, after_right = edges[:, 0], edges[:, 1], edges[:, 2]
+    from_top, left, after_right = edges[:, 0], edges[:, 1], edges[:, 2]
     named_here = ~obstacles
-    named_here[:, 1:] &= minus_top[:, 1:] != minus_top[:, :-1]
+    named_here[:, 1:] &= from_top[:, 1:] != from_top[:, :-1]
     named_here[:-1] &= (
         obstacles[1:] | (left[1:] != left[:-1]) | (after_right[1:] != after_right[:-1])
     )
-    row, col = np.divmod(np.flatnonzero(named_here), cols)
-    table = np.empty((4, row.size), dtype=np.int32)
-    table[_TOP] = -minus_top[row, col]
-    table[_LEFT] = left[row, col]
+    at = np.flatnonzero(named_here)
+    row = at // cols
+    # Where the first edge of each pixel lies in ``edges``; the other two follow
+    # it ``cols`` further each.
+    at += 2 * cols * row
+    table = np.empty((4, at.size), dtype=np.int32)
+    table[_TOP] = squeezed.row_edges[-1] - edges.take(at)
+    at += cols
+    table[_LEFT] = edges.take(at)
+    at += cols
+    table[_RIGHT] = squeezed.column_edges[-1] - edges.take(at)
     table[_BOTTOM] = squeezed.row_edges[row + 1]
-    table[_RIGHT] = squeezed.column_edges[-1] - after_right[row, col]
     return table
 
 
@@ -286,16 +288,20 @@ class WhitespaceSearch:
             rectangles (NDArray[np.int32]): Rectangle table.
 
         Returns:
-            tuple[NDArray[np.int32], NDArray[np.int64]]: The rectangles kept and
-                their qualities.
+            tuple[NDArray[np.int32], NDArray[np.int64]]: The rectangles kept,
+                which is the table given when it loses none, and their qualities.
         """
         width = rectangles[_RIGHT] - rectangles[_LEFT]
         height = rectangles[_BOTTOM] - rectangles[_TOP]
-        quality = np.power(width, self._powers[0], dtype=np.int64) * np.power(
-            height, self._powers[1], dtype=np.int64
+        quality = (
+            width.astype(np.int64) ** self._powers[0]
+            * height.astype(np.int64) ** self._powers[1]
         )
         kept = (width >= self._minimum[0]) & (height >= self._minimum[1])
-        return rectangles[:, kept], quality[kept]
+        if kept.all():
+            return rectangles, quality
+        # A boolean index on the second axis costs three times as much.
+        return rectangles.compress(kept, axis=1), quality.compress(kept)
 
     def largest(self) -> WhitespaceRect | None:
         """Return the best rectangle now, or None when none reaches the minimum.
