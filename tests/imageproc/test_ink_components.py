@@ -78,6 +78,7 @@ def test_components_match_opencv(monkeypatch, name, least_pixels_per_run):
     assert np.array_equal(label_of[number], labels[ink])
     assert np.array_equal(found.boxes, stats[label_of, : cv2.CC_STAT_AREA])
     assert np.array_equal(found.pixels, stats[label_of, cv2.CC_STAT_AREA])
+    assert np.array_equal(found.at(np.flatnonzero(ink)[::3]), number[::3])
     window = slice(13, 58), slice(29, 101)
     assert np.array_equal(
         label_of[found.spread(numbers, *window)], labels[window][ink[window]]

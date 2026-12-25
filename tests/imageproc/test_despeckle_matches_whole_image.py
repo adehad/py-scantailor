@@ -279,3 +279,89 @@ class TestSourcesByLabel:
         assert np.array_equal(flat[source_labels], (rows // _SCALE) * 83 + cols)
         assert np.array_equal(node[source_labels], nodes[rows // _SCALE, cols])
         assert flat.size == node.size == source_labels.size + 1
+
+
+@pytest.fixture(params=[1 << 18, 1 << 10], ids=["one image", "many images"])
+def packed_images(request: pytest.FixtureRequest, monkeypatch) -> int:
+    """Packed windows in one image, and in images of a few windows each."""
+    monkeypatch.setattr(module, "_PACKED_PIXELS", request.param)
+    return request.param
+
+
+def test_every_pair_of_a_packed_look_is_a_border_of_the_whole_image(packed_images):
+    """Specks crowd a small page, so that windows hold ink of many marks.
+
+    A window shows less than the page, so it may miss a border or find only a
+    longer way across one, but it may not report a border the page lacks.
+    """
+    rng = np.random.default_rng(0)
+    binary = np.full((90, 120), 255, dtype=np.uint8)
+    binary[40:50, 30:90] = 0
+    binary[rng.integers(0, 90, 260), rng.integers(0, 120, 260)] = 0
+    components = ink_components(binary)
+    is_mark = (components.boxes[:, 2:] < 6).all(axis=1)
+    node_of_component = np.cumsum(is_mark, dtype=np.int32)
+    node_of_component[~is_mark] = 0
+    page = module._InkNodes(binary, components, node_of_component)
+    boxes = components.boxes[is_mark]
+    whole_lo, whole_hi, whole_sq = pairs_over_whole_image(page.whole_map(), binary == 0)
+    whole = dict(
+        zip(
+            zip(whole_lo.tolist(), whole_hi.tolist(), strict=True),
+            whole_sq.tolist(),
+            strict=True,
+        )
+    )
+
+    (lo, hi, sq_dist), _ = module._packed_pairs(
+        page, boxes, np.zeros(len(boxes)), np.arange(1, len(boxes) + 1), 15
+    )
+
+    assert lo.size > 100
+    pairs = zip(lo.tolist(), hi.tolist(), strict=True)
+    for pair, found in zip(pairs, sq_dist.tolist(), strict=True):
+        assert whole[pair] <= found
+
+
+def test_ink_at_exactly_the_attach_distance_counts_as_within_reach():
+    """The bar is 6 right and 6 down from the mark: 72 squared, the most allowed.
+
+    The mark lies across two tiles, which gives its packed window the budget.
+    """
+    page = np.full((80, 60), 255, dtype=np.uint8)
+    page[27:33, 0] = 0
+    page[38, 6:23] = 0
+
+    result = despeckle(page, 300, 3.0)
+
+    assert np.array_equal(result, despeckle_over_whole_image(page, 300, 3.0))
+    assert np.count_nonzero(result == 0) == 23
+
+
+def test_a_removed_mark_still_claims_ground_for_a_mark_kept_through_it():
+    """Mark H and speck Y stand at the left edge; F is kept through X at the right.
+
+    Y makes H a mark with only small neighbours, and the second-pass window
+    around H is the one that shows F beside X. H and Y are both removed, and
+    only a window on the page is certain of the border between them.
+    """
+    page = np.full((900, 672), 255, dtype=np.uint8)
+    page[200:208, 0:8] = 0
+    page[277, 0] = 0
+    page[180, 560:660] = 0
+    page[195, 602] = page[207, 602] = 0
+    page[200, 602] = 0
+    page[201:203, 601:604] = 0
+    page[266:272, 599:606] = 0
+    page[271, 605] = 255
+    page[268:271, 646:649] = 0
+    # Dotted letters, whose near windows join, so that packed windows cost less.
+    for top in range(330, 586, 64):
+        for left in range(20, 596, 64):
+            page[top : top + 24, left : left + 12] = 0
+            page[top - 7 : top - 4, left + 4 : left + 7] = 0
+
+    result = despeckle(page, 400, 1.0)
+
+    assert np.array_equal(result, despeckle_over_whole_image(page, 400, 1.0))
+    assert np.count_nonzero(result == 0) == 10842
