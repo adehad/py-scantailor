@@ -8,6 +8,7 @@ import pytest
 from PIL import Image
 
 from scantailor.core.batch import (
+    _pack_settings,
     _PageJob,
     _PhaseConfig,
     _render_page,
@@ -54,8 +55,10 @@ def _render_in_process(
     stages, page = _make_page(tmp_path, mode)
     config = _PhaseConfig(
         token=uuid.uuid4().hex,
-        stage_params=collect_effective_stage_params(stages, [page]),
-        defaults=collect_stage_defaults(stages),
+        settings=_pack_settings(
+            collect_stage_defaults(stages),
+            collect_effective_stage_params(stages, [page]),
+        ),
         default_dpi=SOURCE_DPI,
         tiff_compressions=compressions,
     )

@@ -117,8 +117,10 @@ def test_a_batch_worker_frees_its_scan_before_output_works_on_the_page(
     stages = _stages(page, DewarpingMode.OFF)
     config = _PhaseConfig(
         token=uuid.uuid4().hex,
-        stage_params=collect_effective_stage_params(stages, [page]),
-        defaults=collect_stage_defaults(stages),
+        settings=batch._pack_settings(
+            collect_stage_defaults(stages),
+            collect_effective_stage_params(stages, [page]),
+        ),
         default_dpi=300,
     )
     scans = []
@@ -153,8 +155,10 @@ def test_a_batch_worker_frees_its_scan_in_the_geometry_pass_once_it_has_the_gray
     stages = _stages(page, DewarpingMode.OFF)
     config = _PhaseConfig(
         token=uuid.uuid4().hex,
-        stage_params=batch._dump_entries(collect_stage_params(stages, [page])),
-        defaults=collect_stage_defaults(stages),
+        settings=batch._pack_settings(
+            collect_stage_defaults(stages),
+            batch._dump_entries(collect_stage_params(stages, [page])),
+        ),
         default_dpi=300,
         end_stage=FilterStage.PAGE_LAYOUT,
     )

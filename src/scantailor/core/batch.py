@@ -3,16 +3,18 @@
 A batch first detects every page's geometry on the worker pool and stores the
 results in the calling process's settings, so every page's parameters and
 content size are known; it then renders and writes the pages on the same pool.
-Workers receive the stage defaults and parameters as plain JSON data and rebuild
+Workers receive the stage defaults and parameters as packed plain data and rebuild
 their own settings, so no lock-holding object is pickled.
 """
 
 import functools
 import math
 import os
+import pickle
 import statistics
 import time
 import uuid
+import zlib
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
@@ -904,17 +906,28 @@ def _load_entries(data: StageParamsData) -> dict[str, list[StageParamsEntry]]:
     }
 
 
+def _pack_settings(defaults: StageDefaultsData, stage_params: StageParamsData) -> bytes:
+    """Serialise a phase's settings, compressed since pages repeat most values."""
+    data = pickle.dumps((defaults, stage_params), pickle.HIGHEST_PROTOCOL)
+    return zlib.compress(data, zlib.Z_BEST_SPEED)
+
+
+def _unpack_settings(settings: bytes) -> tuple[StageDefaultsData, StageParamsData]:
+    return pickle.loads(zlib.decompress(settings))
+
+
 @dataclass(frozen=True)
 class _PhaseConfig:
-    """Plain-data settings of one batch phase, shared by all of its jobs.
+    """Settings of one batch phase, shared by all of its jobs.
 
     Workers rebuild their stages when ``token`` differs from the one they hold,
-    so a pool can serve consecutive phases with different settings.
+    so a pool can serve consecutive phases with different settings. Every job
+    carries the settings of all pages, so they travel as the bytes of
+    ``_pack_settings``, which only a worker that rebuilds its stages unpacks.
     """
 
     token: str
-    stage_params: StageParamsData
-    defaults: StageDefaultsData
+    settings: bytes
     default_dpi: float
     tiff_compressions: TiffCompressions = field(default_factory=TiffCompressions)
     end_stage: FilterStage = FilterStage.OUTPUT
@@ -973,9 +986,8 @@ _worker_stages = StageSequence()
 def _worker_stages_for(config: _PhaseConfig) -> StageSequence:
     global _worker_token, _worker_stages
     if config.token != _worker_token:
-        _worker_stages = restore_stages(
-            config.defaults, _load_entries(config.stage_params)
-        )
+        defaults, stage_params = _unpack_settings(config.settings)
+        _worker_stages = restore_stages(defaults, _load_entries(stage_params))
         _worker_token = config.token
     return _worker_stages
 
@@ -1158,8 +1170,10 @@ class _Detection:
         """
         config = _PhaseConfig(
             token=uuid.uuid4().hex,
-            stage_params=_dump_entries(collect_stage_params(self.stages, list(known))),
-            defaults=collect_stage_defaults(self.stages),
+            settings=_pack_settings(
+                collect_stage_defaults(self.stages),
+                _dump_entries(collect_stage_params(self.stages, list(known))),
+            ),
             default_dpi=self.default_dpi,
             end_stage=self.end_stage,
             black_on_white_detection=self.black_on_white_detection,
@@ -1572,8 +1586,9 @@ def run_batch(
                 ready,
                 _PhaseConfig(
                     token=uuid.uuid4().hex,
-                    stage_params=collect_effective_stage_params(stages, ready),
-                    defaults=defaults,
+                    settings=_pack_settings(
+                        defaults, collect_effective_stage_params(stages, ready)
+                    ),
                     default_dpi=default_dpi,
                     tiff_compressions=compressions,
                     black_on_white_detection=polarity,
@@ -1771,7 +1786,7 @@ def _render_ready_pages(
 
     Args:
         ready (Sequence[PageId]): Pages to render, in project order.
-        config (_PhaseConfig): Plain-data settings handed to the workers.
+        config (_PhaseConfig): Settings handed to the workers.
         names (Mapping[PageId, str]): Output file name of every page.
         output_dir (pathlib.Path): Directory for the output files.
         dpi_overrides (DpiOverrides): Project resolutions of the images.

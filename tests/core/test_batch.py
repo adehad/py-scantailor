@@ -1,8 +1,12 @@
 """Tests for the batch runner: naming, process pool behaviour and end-to-end output."""
 
 import os
+import pickle
+import pickletools
 import sys
 import time
+from collections.abc import Callable
+from concurrent.futures import Executor, Future
 from pathlib import Path
 from threading import Event
 
@@ -349,6 +353,53 @@ class TestRunBatch:
         assert len(result.written) == 1
         assert len(result.cancelled) == len(sources) - 1
         assert set(result.written) | set(result.cancelled) == set(sources)
+
+
+class _PicklingPool(Executor):
+    """Runs each job in this process from its pickle, as a worker would get it."""
+
+    def __init__(self) -> None:
+        self.pickled: list[bytes] = []
+
+    def submit[Job, Done](self, fn: Callable[[Job], Done], /, job: Job) -> Future[Done]:
+        """Run one job and return its finished future.
+
+        Args:
+            fn (Callable[[Job], Done]): What a worker would run.
+            job (Job): Its only argument, which must pickle.
+
+        Returns:
+            Future[Done]: Already holding the result.
+        """
+        self.pickled.append(pickle.dumps(job))
+        future = Future()
+        future.set_result(fn(pickle.loads(self.pickled[-1])))
+        return future
+
+
+def test_a_job_holds_no_object_per_page_and_settings_are_unpacked_once_a_phase(
+    tmp_path, sources, stages, monkeypatch
+):
+    unpacked = []
+    unpack = batch._unpack_settings
+
+    def unpacking(settings):
+        unpacked.append(settings)
+        return unpack(settings)
+
+    monkeypatch.setattr(batch, "_unpack_settings", unpacking)
+
+    def objects_in_first_jobs(pages):
+        """Pickle opcodes of the first detection job and the first render job."""
+        pool = _PicklingPool()
+        run_batch(stages, pages, tmp_path / "out", executor=pool, keep_scans=False)
+        firsts = pool.pickled[0], pool.pickled[len(pages)]
+        return [len(list(pickletools.genops(job))) for job in firsts]
+
+    of_all_pages = objects_in_first_jobs(sources)
+
+    assert len(unpacked) == 2
+    assert of_all_pages == objects_in_first_jobs(sources[:1])
 
 
 class TestAsWritable:

@@ -81,8 +81,7 @@ def test_a_pool_job_logs_its_page_before_the_pipeline_starts(
         page,
         batch._PhaseConfig(
             token="context-test",
-            stage_params={},
-            defaults=collect_stage_defaults(stages),
+            settings=batch._pack_settings(collect_stage_defaults(stages), {}),
             default_dpi=300.0,
         ),
     )
