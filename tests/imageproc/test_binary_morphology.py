@@ -5,11 +5,13 @@ import numpy as np
 import pytest
 
 from scantailor.filters.output.generator import _EDGE_SMOOTHING_PATTERNS
+from scantailor.imageproc import binary_morphology
 from scantailor.imageproc.binary_morphology import (
     all_directions,
     hit_miss_replace,
     open_brick,
     seed_fill,
+    touching_border,
 )
 from scantailor.imageproc.packed_mask import PackedMask
 
@@ -50,6 +52,8 @@ class TestOpenBrick:
     ) -> None:
         width, height = 7, 3
         image = _blobs(70, 90, seed=5)
+        image[:2, 10:30] = image[-2:, 30:50] = True
+        image[20:30, :5] = image[40:50, -5:] = True
         padded = np.pad(
             image,
             ((height, height), (width, width)),
@@ -145,6 +149,56 @@ class TestSeedFill:
         seeds[2, 2] = True
 
         assert not seed_fill(seeds, mask).any()
+
+
+@pytest.mark.parametrize("limit", [("_MOST_FLOODS", 1), ("_MOST_SEED_RUNS", 0)])
+def test_seed_fill_by_labelling_gives_what_flooding_gives(limit, monkeypatch):
+    mask = _blobs(120, 150, seed=3)
+    seed = np.zeros_like(mask)
+    seed[::9, ::7] = True
+    flooded = seed_fill(seed, mask)
+    assert 0 < np.count_nonzero(flooded) < np.count_nonzero(mask)
+    monkeypatch.setattr(binary_morphology, *limit)
+    assert np.array_equal(seed_fill(seed, mask), flooded)
+
+
+def test_transposed_masks_fill_as_their_copies_do():
+    mask = _blobs(120, 150, seed=3)
+    seed = np.zeros_like(mask)
+    seed[60] = True
+
+    assert np.array_equal(seed_fill(seed.T, mask.T), seed_fill(seed, mask).T)
+    assert np.array_equal(touching_border(mask.T), touching_border(mask).T)
+
+
+def test_touching_border_keeps_the_components_with_a_pixel_on_the_border():
+    mask = _blobs(120, 150, seed=0)
+    frame = np.zeros_like(mask)
+    frame[0, :] = frame[-1, :] = frame[:, 0] = frame[:, -1] = True
+    touching = touching_border(mask)
+    assert np.array_equal(touching, seed_fill(frame, mask))
+    assert 0 < np.count_nonzero(touching) < np.count_nonzero(mask)
+
+
+@pytest.mark.parametrize("shape", [(70_000, 8), (8, 70_000)])
+def test_components_past_65535_pixels_are_filled_and_told_from_inner_ones(shape):
+    mask = np.zeros(shape, dtype=bool)
+    along = mask if shape[0] > shape[1] else mask.T
+    along[66_000:, 3] = True
+    seed = np.zeros_like(mask)
+    (seed if shape[0] > shape[1] else seed.T)[66_500, 3] = True
+    expected = mask.copy()
+    along[100:110, 3] = True
+
+    assert np.array_equal(seed_fill(seed, mask), expected)
+    assert np.array_equal(touching_border(mask), expected)
+
+
+def test_touching_border_follows_a_diagonal_link_and_leaves_inner_pixels():
+    mask = np.zeros((6, 6), dtype=bool)
+    mask[0, 0] = mask[1, 1] = mask[3, 3] = True
+
+    assert np.argwhere(touching_border(mask)).tolist() == [[0, 0], [1, 1]]
 
 
 def test_seed_fill_of_an_empty_image_is_empty():
