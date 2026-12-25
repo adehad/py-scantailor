@@ -72,8 +72,11 @@ def draw_area(area: Area) -> NDArray[np.bool_]:
     """
     if isinstance(area, PackedMask):
         return area.unpacked()
-    mask = np.ones(area.shape, dtype=np.bool_)
-    for polygon in area.polygons:
+    if not area.polygons:
+        return np.ones(area.shape, dtype=np.bool_)
+    first, *others = area.polygons
+    mask = polygon_mask(area.shape, first)
+    for polygon in others:
         mask &= polygon_mask(area.shape, polygon)
     return mask
 
@@ -145,5 +148,7 @@ def paint_masked(
         mask (NDArray[np.bool_]): True for the pixels to set; (H, W).
         color (int | tuple[int, ...]): A gray level, or one value per channel.
     """
-    shift_levels(image, -_WHITE, mask)
+    # Levels stop at 0 and 255, so white needs no black under it.
+    if np.any(np.not_equal(color, _WHITE)):
+        shift_levels(image, -_WHITE, mask)
     shift_levels(image, color, mask)
