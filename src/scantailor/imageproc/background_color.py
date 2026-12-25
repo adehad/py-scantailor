@@ -128,7 +128,10 @@ def level_histogram(
     rows_per_chunk = max(1, _MAX_CHUNK_PIXELS // max(1, image.shape[1]))
     for top in range(0, image.shape[0], rows_per_chunk):
         rows = slice(top, top + rows_per_chunk)
-        chunk_mask = None if mask is None else mask[rows].view(np.uint8)
+        chunk_mask = None
+        # Counting with a mask costs twice as much, and most masks hold whole pages.
+        if mask is not None and not mask[rows].all():
+            chunk_mask = mask[rows].view(np.uint8)
         counts = cv2.calcHist(
             [image[rows]], [channel], chunk_mask, [_LEVELS], [0, _LEVELS]
         )
