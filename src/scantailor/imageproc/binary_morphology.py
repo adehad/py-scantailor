@@ -29,44 +29,102 @@ def open_brick(
     Returns:
         NDArray[np.bool_]: New image of the same size.
     """
-    kernel = np.ones((height, width), dtype=np.uint8)
-    erode_anchor = (width >> 1, height >> 1)
-    # Opening does not depend on where the rectangle's origin sits, provided the
-    # dilation uses the mirrored origin.
-    dilate_anchor = (width - 1 - erode_anchor[0], height - 1 - erode_anchor[1])
-    fill = 1 if black_surroundings else 0
-    margin_x = 2 * width if black_surroundings else 0
-    margin_y = 2 * height if black_surroundings else 0
+    # A rectangle is named by its top left pixel. With the image extended by
+    # the rectangle less one pixel, every rectangle that covers a pixel of the
+    # image has a name, and the ones covering a pixel end at its own name.
+    fits = extended(black, width - 1, width - 1, 1, black_surroundings)
+    fits = all_in_windows(fits, width, 1)
+    fits = extended(fits, height - 1, height - 1, 0, black_surroundings)
+    fits = all_in_windows(fits, height, 0)
+    return any_in_windows(any_in_windows(fits, width, 1), height, 0)
 
-    work = black.astype(np.uint8)
-    if black_surroundings:
-        work = cv2.copyMakeBorder(
-            work,
-            margin_y,
-            margin_y,
-            margin_x,
-            margin_x,
-            cv2.BORDER_CONSTANT,
-            value=fill,
-        )
-    eroded = cv2.erode(
-        work,
-        kernel,
-        anchor=erode_anchor,
-        borderType=cv2.BORDER_CONSTANT,
-        borderValue=fill,
-    )
-    opened = cv2.dilate(
-        eroded,
-        kernel,
-        anchor=dilate_anchor,
-        borderType=cv2.BORDER_CONSTANT,
-        borderValue=fill,
-    )
-    if black_surroundings:
-        h, w = black.shape
-        opened = opened[margin_y : margin_y + h, margin_x : margin_x + w]
-    return opened.astype(np.bool_)
+
+def extended(
+    mask: NDArray[np.bool_], before: int, after: int, axis: int, value: bool
+) -> NDArray[np.bool_]:
+    """Return a mask with pixels of one value added at both ends of an axis.
+
+    Args:
+        mask (NDArray[np.bool_]): (H, W) mask. Not modified.
+        before (int): Pixels to add ahead of index 0.
+        after (int): Pixels to add past the last index.
+        axis (int): 0 adds rows, 1 adds columns.
+        value (bool): Value of the added pixels.
+
+    Returns:
+        NDArray[np.bool_]: New mask.
+    """
+    shape = list(mask.shape)
+    shape[axis] += before + after
+    grown = np.full(shape, value, dtype=np.bool_)
+    inner = [slice(None), slice(None)]
+    inner[axis] = slice(before, before + mask.shape[axis])
+    grown[tuple(inner)] = mask
+    return grown
+
+
+def all_in_windows(
+    mask: NDArray[np.bool_], length: int, axis: int
+) -> NDArray[np.bool_]:
+    """Tell where a pixel and the ``length - 1`` after it along an axis are all True.
+
+    Args:
+        mask (NDArray[np.bool_]): (H, W) mask. Not modified.
+        length (int): Pixels in a window, at least 1.
+        axis (int): 0 for windows down a column, 1 for windows along a row.
+
+    Returns:
+        NDArray[np.bool_]: New mask, ``length - 1`` shorter along ``axis``:
+            only the windows that lie inside ``mask``.
+    """
+    return _over_windows(np.logical_and, mask, length, axis)
+
+
+def any_in_windows(
+    mask: NDArray[np.bool_], length: int, axis: int
+) -> NDArray[np.bool_]:
+    """Tell where a pixel or one of the ``length - 1`` after it along an axis is True.
+
+    Args:
+        mask (NDArray[np.bool_]): (H, W) mask. Not modified.
+        length (int): Pixels in a window, at least 1.
+        axis (int): 0 for windows down a column, 1 for windows along a row.
+
+    Returns:
+        NDArray[np.bool_]: New mask, ``length - 1`` shorter along ``axis``:
+            only the windows that lie inside ``mask``.
+    """
+    return _over_windows(np.logical_or, mask, length, axis)
+
+
+def _over_windows(
+    combine: np.ufunc, mask: NDArray[np.bool_], length: int, axis: int
+) -> NDArray[np.bool_]:
+    """Combine every pixel with the ``length - 1`` pixels after it along an axis.
+
+    Two windows side by side, or overlapping, make a longer one, so the passes
+    number the binary logarithm of ``length`` and each is one operation on the
+    whole image. OpenCV's erosion costs in proportion to the length instead.
+    """
+    if length <= 1:
+        return mask.copy()
+    rows, cols = mask.shape
+    kept = mask.shape[axis] - (length - 1)
+    if kept <= 0 or mask.size == 0:
+        return np.zeros((rows, max(kept, 0)) if axis else (max(kept, 0), cols), bool)
+    # In the flat image a step along a row runs on into the next row. That
+    # spoils only the windows crossing the end of a row, which are dropped.
+    stride = 1 if axis else cols
+    flat = np.ascontiguousarray(mask).reshape(-1)
+    covered = 1
+    while covered < length:
+        step = min(covered, length - covered)
+        flat = combine(flat[: -step * stride], flat[step * stride :])
+        covered += step
+    if not axis:
+        return flat.reshape(kept, cols)
+    flat = np.concatenate([flat, np.zeros(length - 1, dtype=np.bool_)])
+    return np.ascontiguousarray(flat.reshape(rows, cols)[:, :kept])
 
 
 def seed_fill(seed: NDArray[np.bool_], mask: NDArray[np.bool_]) -> NDArray[np.bool_]:
@@ -81,15 +139,80 @@ def seed_fill(seed: NDArray[np.bool_], mask: NDArray[np.bool_]) -> NDArray[np.bo
     """
     if mask.size == 0:
         return np.zeros(mask.shape, dtype=np.bool_)
+    flooded = _flooded_from(seed, mask)
+    if flooded is not None:
+        return flooded
     count, labels = cv2.connectedComponents(
         mask.astype(np.uint8), connectivity=8, ltype=cv2.CV_32S
     )
     hit = np.zeros(count, dtype=np.bool_)
-    hit[labels[seed & mask]] = True
+    hit[labels[seed]] = True
     hit[0] = False
     return hit[labels]
 
 
+def _flooded_from(
+    seed: NDArray[np.bool_], mask: NDArray[np.bool_]
+) -> NDArray[np.bool_] | None:
+    """Flood ``mask`` from its seeds, or give up when they lie in many components.
+
+    A flood costs its own pixels, where labelling costs the whole image, so a
+    few floods are much the cheaper. Each one starts at the first pixel of a
+    run of seeds that no earlier flood reached.
+
+    Returns:
+        NDArray[np.bool_] | None: The components of ``mask`` with a seed, or
+            None after ``_MOST_FLOODS`` floods with seeds still left, or when
+            the image is too long to flood.
+    """
+    if max(mask.shape) > _LONGEST_FLOODED_SIDE:
+        return None
+    seeds = seed & mask
+    seeds[:, 1:] &= ~seed[:, :-1] | ~mask[:, :-1]
+    waiting = np.flatnonzero(seeds)
+    if waiting.size > _MOST_SEED_RUNS:
+        return None
+    reached = mask.astype(np.uint8, order="C")
+    columns = mask.shape[1]
+    for _ in range(_MOST_FLOODS):
+        if waiting.size == 0:
+            return reached == _FLOODED
+        row, column = divmod(int(waiting[0]), columns)
+        cv2.floodFill(reached, None, (column, row), _FLOODED, flags=8)
+        waiting = waiting[reached.ravel()[waiting] != _FLOODED]
+    return None if waiting.size else reached == _FLOODED
+
+
+def touching_border(mask: NDArray[np.bool_]) -> NDArray[np.bool_]:
+    """Return the 8-connected components of ``mask`` with a pixel on the border.
+
+    Args:
+        mask (NDArray[np.bool_]): (H, W) mask. Not modified.
+
+    Returns:
+        NDArray[np.bool_]: New image, a subset of ``mask``.
+    """
+    if mask.size == 0:
+        return np.zeros(mask.shape, dtype=np.bool_)
+    if max(mask.shape) + 2 > _LONGEST_FLOODED_SIDE:
+        frame = np.ones(mask.shape, dtype=np.bool_)
+        frame[1:-1, 1:-1] = False
+        return seed_fill(frame, mask)
+    # A ring around the image joins those components into one, which a single
+    # flood fills for the cost of its own pixels.
+    ringed = cv2.copyMakeBorder(
+        mask.view(np.uint8), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=1
+    )
+    cv2.floodFill(ringed, None, (0, 0), _FLOODED, flags=8)
+    return ringed[1:-1, 1:-1] == _FLOODED
+
+
+_FLOODED = 2
+# A flood is tried while the seeds are few enough to keep its bookkeeping small.
+_MOST_FLOODS = 64
+_MOST_SEED_RUNS = 1 << 14
+# OpenCV's flood keeps coordinates in 16 bits and fills wrong pixels past them.
+_LONGEST_FLOODED_SIDE = np.iinfo(np.uint16).max
 _WORD_PIXELS = 64
 
 
