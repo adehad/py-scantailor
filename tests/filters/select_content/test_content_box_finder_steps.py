@@ -9,6 +9,7 @@ import pytest
 from scantailor.filters.select_content import content_box_finder as finder
 from scantailor.filters.select_content.content_box_finder import Rect
 from scantailor.imageproc.binarize import binarize_wolf
+from scantailor.imageproc.binary_morphology import seed_fill
 from tests.filters.select_content.test_content_rect_pages import _page
 
 
@@ -38,6 +39,30 @@ class TestRect:
         window = Rect(left=1, top=2, right=3, bottom=3).window()
 
         assert image[window].tolist() == [[13, 14, 15], [19, 20, 21]]
+
+
+class TestOpen:
+    @pytest.mark.parametrize("surroundings_are_ink", [False, True])
+    @pytest.mark.parametrize("size", [(6, 4), (5, 3)])
+    def test_matches_opencv_erosion_then_dilation_around_one_anchor(
+        self, size, surroundings_are_ink
+    ) -> None:
+        """An even brick is drawn back a pixel right of, or below, where it fits."""
+        ink = np.random.default_rng(sum(size)).random((30, 36)) < 0.9
+        brick = cv2.getStructuringElement(cv2.MORPH_RECT, size)
+        border = (
+            {}
+            if surroundings_are_ink
+            else {
+                "borderType": cv2.BORDER_CONSTANT,
+                "borderValue": 0,
+            }
+        )
+        eroded = cv2.erode(ink.view(np.uint8), brick, **border)
+
+        opened = finder._open(ink, size, surroundings_are_ink)
+
+        assert np.array_equal(opened, cv2.dilate(eroded, brick, **border).view(bool))
 
 
 class TestFindShadows:
@@ -135,6 +160,23 @@ class TestTrimBlocksToContent:
         assert np.array_equal(finder._trim_blocks_to_content(content, blocks), expected)
 
 
+def test_ink_listed_a_row_at_a_time_gives_the_same_blocks_and_text(monkeypatch):
+    content = np.zeros((40, 260), dtype=bool)
+    for start in range(4, 250, 24):
+        content[8:22, start : start + 16] = True
+        content[11:19, start + 3 : start + 13] = False
+    blocks = _mask(content.shape, (2, 30, 0, 130), (4, 36, 140, 260))
+    trimmed = finder._trim_blocks_to_content(content, blocks)
+    text = finder._estimate_text_mask(content, blocks)
+    assert trimmed.any()
+    assert text.any()
+
+    monkeypatch.setattr(finder, "_INK_STRIP_PIXELS", 1)
+
+    assert np.array_equal(finder._trim_blocks_to_content(content, blocks), trimmed)
+    assert np.array_equal(finder._estimate_text_mask(content, blocks), text)
+
+
 class TestRemoveBlocksTouchingBorders:
     def test_block_on_the_border_is_removed(self) -> None:
         blocks = _mask((80, 80), (0, 10, 30, 50), (30, 40, 30, 50))
@@ -185,6 +227,41 @@ class TestDistanceToInk:
         distance = finder._distance_to_ink(np.zeros((5, 5), dtype=bool))
 
         assert (distance > 1000).all()
+
+
+class TestGarbageDistances:
+    @pytest.mark.parametrize("horizontal_edges", [False, True])
+    @pytest.mark.parametrize(
+        "area", [(3, 40, 30, 70), (60, 5, 110, 20), (0, 0, 119, 89)]
+    )
+    def test_distances_in_an_area_are_those_of_the_whole_page(
+        self, area, horizontal_edges
+    ) -> None:
+        image = np.random.default_rng(4).random((90, 120)) < 0.002
+        garbage = finder._Garbage(image, horizontal_edges)
+        whole = finder._distance_to_ink(
+            image,
+            left=not horizontal_edges,
+            right=not horizontal_edges,
+            top=horizontal_edges,
+            bottom=horizontal_edges,
+        )
+        rect = Rect(*area)
+
+        assert garbage.distances(rect) == pytest.approx(whole[rect.window()], abs=1e-4)
+
+    def test_distances_below_the_reach_are_right_and_the_others_at_least_it(self):
+        image = np.random.default_rng(5).random((90, 120)) < 0.001
+        whole = finder._distance_to_ink(image, top=True, bottom=True)
+        rect = Rect(20, 30, 100, 60)
+
+        near = finder._Garbage(image, True).distances(rect, reach=12)
+
+        right = whole[rect.window()] < 12
+        assert right.any()
+        assert not right.all()
+        assert near[right] == pytest.approx(whole[rect.window()][right], abs=1e-4)
+        assert (near[~right] >= 12).all()
 
 
 class TestUltimateErodedPoints:
@@ -266,6 +343,24 @@ class TestTextLines:
 
         assert not finder._estimate_text_mask(content, np.zeros_like(content)).any()
 
+    def test_peaks_are_only_sought_for_a_block_that_holds_a_line(self, monkeypatch):
+        sought = []
+        monkeypatch.setattr(
+            finder,
+            "_ultimate_eroded_points",
+            lambda content: sought.append(1) or np.zeros_like(content),
+        )
+        solid = np.ones((30, 260), dtype=bool)
+        ringed = np.zeros_like(solid)
+        for start in range(4, 250, 24):
+            ringed[8:22, start : start + 16] = True
+            ringed[11:19, start + 3 : start + 13] = False
+
+        finder._estimate_text_mask(solid, np.ones_like(solid))
+        assert sought == []
+        finder._estimate_text_mask(ringed, np.ones_like(ringed))
+        assert sought == [1]
+
 
 class TestSegmentGarbage:
     def test_vertical_bar_belongs_to_the_vertical_class(self) -> None:
@@ -334,7 +429,7 @@ class TestSegmentGarbage:
 
         to_vertical = distance_to(vertical_seeds)
         to_horizontal = distance_to(horizontal_seeds)
-        reached = finder._fill_from_seeds(vertical_seeds | horizontal_seeds, garbage, 8)
+        reached = seed_fill(vertical_seeds | horizontal_seeds, garbage)
         clearly_vertical = reached & (to_vertical < 0.96 * to_horizontal)
         clearly_horizontal = reached & (to_horizontal < 0.96 * to_vertical)
         assert clearly_vertical.any() and clearly_horizontal.any()

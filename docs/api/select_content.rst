@@ -24,6 +24,11 @@ Largest whitespace
 
 .. automodule:: scantailor.filters.select_content.max_whitespace
 
+Squeezed masks
+--------------
+
+.. automodule:: scantailor.filters.select_content.squeezed
+
 Detection modes
 ---------------
 
