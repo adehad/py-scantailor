@@ -34,11 +34,10 @@ _LUMA_R = 11
 _LUMA_G = 16
 _LUMA_B = 5
 _LUMA_SCALE = 32
-# Bytes per pixel of a strip: the split channels, three of them in 16 bits, and
-# the weighted sums.
-_GRAY_BYTES_PER_PIXEL = 16
-# Keeps those small beside a page; every calling thread holds one strip.
-_GRAY_STRIP_BYTES = 2 << 20
+# Bytes per pixel of a strip: the split channels.
+_GRAY_BYTES_PER_PIXEL = 4
+# At most twice this is held, which fits in a core's L2 cache.
+_GRAY_STRIP_BYTES = 256 << 10
 # Bytes of float64 temporaries per pixel of a band: the pixels, the mean, the
 # variance, the gain, the filtered values and one product, and two masks.
 _WIENER_BYTES_PER_PIXEL = 50
@@ -175,18 +174,25 @@ def qgray(image: NDArray[np.uint8]) -> NDArray[np.uint8]:
     if image.size == 0:
         # cv2.split gives no planes for an empty image.
         return np.zeros(image.shape[:2], dtype=np.uint8)
-    rows, columns = image.shape[:2]
+    rows, columns, channels = image.shape
     gray = np.empty((rows, columns), dtype=np.uint8)
     # One thread, because band threads call this too.
-    for strip in row_bands(
+    strips = row_bands(
         rows, 0, columns * _GRAY_BYTES_PER_PIXEL, band_bytes=_GRAY_STRIP_BYTES
-    ):
-        blue, green, red = (
-            plane.astype(np.uint16) for plane in cv2.split(image[strip.rows])[:3]
+    )
+    tallest = max(strip.stop - strip.first for strip in strips)
+    planes = np.empty((channels, tallest, columns), dtype=np.uint8)
+    # Green counts for half, so the other two are averaged first and all of it
+    # stays in 8 bits. OpenCV rounds to nearest. The weights are whole parts of
+    # 16 and of 2, so taking off a little under a half rounds down instead.
+    half = _LUMA_SCALE // 2
+    for strip in strips:
+        blue, green, red, *_ = split = list(planes[:, : strip.stop - strip.first])
+        cv2.split(image[strip.rows], split)
+        cv2.addWeighted(blue, _LUMA_B / half, red, _LUMA_R / half, -7.5 / half, blue)
+        cv2.addWeighted(
+            blue, 0.5, green, _LUMA_G / _LUMA_SCALE, -0.25, gray[strip.rows]
         )
-        # At most 255 * 32, so 16 bits hold every sum.
-        luma = _LUMA_B * blue + _LUMA_G * green + _LUMA_R * red
-        gray[strip.rows] = luma // _LUMA_SCALE
     return gray
 
 
