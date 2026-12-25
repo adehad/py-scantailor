@@ -6,12 +6,16 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import NDArray
 
+from .squeezed import Squeezed, squeeze
+
 # Rows of a rectangle table: one column per rectangle, far edges exclusive.
 _TOP, _LEFT, _BOTTOM, _RIGHT = range(4)
 # Quality of a removed rectangle; real qualities are never negative.
 _GONE = -1
 # Largest side that fits a quarter of a 64-bit sort key.
 _MAX_KEY_SIDE = np.iinfo(np.uint16).max
+# Waiting rectangles are taken down to this share of the best one's quality.
+_TAKEN_SHARE = 4
 
 
 class WhitespaceRect(NamedTuple):
@@ -35,7 +39,7 @@ class WhitespaceRect(NamedTuple):
         return self.width * self.height
 
 
-def _rectangle_edges(obstacles: NDArray[np.bool_]) -> NDArray[np.signedinteger]:
+def _rectangle_edges(squeezed: Squeezed) -> NDArray[np.signedinteger]:
     """Find the largest rectangle each free pixel bounds from below.
 
     That rectangle is as high as the free run above the pixel and as wide as
@@ -47,32 +51,44 @@ def _rectangle_edges(obstacles: NDArray[np.bool_]) -> NDArray[np.signedinteger]:
     starts a new run below them. Edges are stored so that both steps act the
     same way on every edge.
 
+    A row that repeats the one above bounds the same rectangles, and so does a
+    column that repeats its neighbour, so only the squeezed mask is walked.
+
     Args:
-        obstacles (NDArray[np.bool_]): 2-D mask, True where a rectangle may not reach.
+        squeezed (Squeezed): The obstacles, True where a rectangle may not reach.
 
     Returns:
-        NDArray[np.signedinteger]: Array of shape (rows, 3, cols) holding, per
-            pixel, minus the top row, the left column, and the number of
-            columns between the right edge and the right of the image.
-            Obstacles hold a negative value in every channel.
+        NDArray[np.signedinteger]: Array of shape (rows, 3, cols) of the
+            squeezed mask holding, per pixel, minus the top row, the left
+            column, and the number of columns between the right edge and the
+            right of the image, all counted on the full mask. Obstacles hold
+            a negative value in every channel.
     """
+    obstacles = squeezed.mask
     rows, cols = obstacles.shape
-    dtype = np.int16 if max(rows, cols) < np.iinfo(np.int16).max else np.int32
-    col_number = np.arange(1, cols + 1, dtype=dtype)
+    full_rows, full_cols = squeezed.row_edges[-1], squeezed.column_edges[-1]
+    longest = max(full_rows, full_cols)
+    dtype = np.int16 if longest < np.iinfo(np.int16).max else np.int32
+    # Column after each column of the squeezed mask, and the columns from it on.
+    after = squeezed.column_edges[1:].astype(dtype)
+    from_on = (full_cols - squeezed.column_edges[:-1]).astype(dtype)
     # (rows, 1): minus the top row of a run that starts on the next row.
-    below = -np.arange(1, rows + 1, dtype=dtype)[:, None]
+    below = -squeezed.row_edges[1:].astype(dtype)[:, None]
     edges = np.empty((rows, 3, cols), dtype=dtype)
     # A run carries its top row down unchanged.
     edges[:, 0] = np.iinfo(dtype).min
     # First free column of the row segment of every pixel.
-    np.multiply(obstacles, col_number, out=edges[:, 1])
+    np.multiply(obstacles, after, out=edges[:, 1])
     np.maximum.accumulate(edges[:, 1], axis=1, out=edges[:, 1])
     # Columns right of the row segment, counted on the mirrored image.
-    mirrored = edges[:, 2, ::-1]
-    np.multiply(obstacles[:, ::-1], col_number, out=mirrored)
+    mirrored = np.multiply(obstacles[:, ::-1], from_on[::-1])
     np.maximum.accumulate(mirrored, axis=1, out=mirrored)
+    edges[:, 2] = mirrored[:, ::-1]
+    del mirrored
     # (rows, 1, cols): forces all three edges of an obstacle down to below.
-    ceiling = np.where(obstacles, below, np.iinfo(dtype).max)[:, None, :]
+    ceiling = np.full(obstacles.shape, np.iinfo(dtype).max, dtype=dtype)
+    np.copyto(ceiling, below, where=obstacles)
+    ceiling = ceiling[:, None, :]
     # Above the image is a run of height 0 that starts at row 0.
     np.maximum(edges[0], 0, out=edges[0])
     np.minimum(edges[0], ceiling[0], out=edges[0])
@@ -137,8 +153,10 @@ def _named_rectangles(obstacles: NDArray[np.bool_]) -> NDArray[np.int32]:
         NDArray[np.int32]: Rectangle table, one column of top, left, bottom
             and right per rectangle.
     """
+    squeezed = squeeze(obstacles)
+    obstacles = squeezed.mask
     cols = obstacles.shape[1]
-    edges = _rectangle_edges(obstacles)
+    edges = _rectangle_edges(squeezed)
     minus_top, left, after_right = edges[:, 0], edges[:, 1], edges[:, 2]
     named_here = ~obstacles
     named_here[:, 1:] &= minus_top[:, 1:] != minus_top[:, :-1]
@@ -149,8 +167,8 @@ def _named_rectangles(obstacles: NDArray[np.bool_]) -> NDArray[np.int32]:
     table = np.empty((4, row.size), dtype=np.int32)
     table[_TOP] = -minus_top[row, col]
     table[_LEFT] = left[row, col]
-    table[_BOTTOM] = row + 1
-    table[_RIGHT] = cols - after_right[row, col]
+    table[_BOTTOM] = squeezed.row_edges[row + 1]
+    table[_RIGHT] = squeezed.column_edges[-1] - after_right[row, col]
     return table
 
 
@@ -189,10 +207,11 @@ class WhitespaceSearch:
     """Repeated largest-whitespace queries on an image that gains obstacles.
 
     The image is scanned once for every maximal obstacle-free rectangle. A
-    block replaces the rectangles it overlaps by their parts beside it, so a
-    sequence of "find the best rectangle, block it, find the next" costs
-    little more than the scan. Results are identical to a fresh scan of the
-    updated image.
+    block replaces the rectangles it overlaps by their parts beside it, and a
+    part never rates above its rectangle. So a block only reaches the best
+    rectangles; the others wait, and meet it with every block since when the
+    best one no longer beats them. Results are identical to a fresh scan of
+    the updated image.
 
     Args:
         obstacles (numpy.ndarray of numpy.bool):
@@ -202,6 +221,10 @@ class WhitespaceSearch:
         height_power (int): Exponent of the height in the quality, at least 1.
         min_width (int): Narrowest rectangle to report.
         min_height (int): Lowest rectangle to report.
+
+    Raises:
+        ValueError: If the quality of the whole image does not fit 64 bits, here
+            or in ``with_powers``.
     """
 
     def __init__(
@@ -221,7 +244,7 @@ class WhitespaceSearch:
         else:
             found = _maximal_rectangles(np.asarray(obstacles, dtype=bool))
         self._maximal = found
-        self._store(*self._rate(found))
+        self._queue(found)
 
     def with_powers(self, width_power: int, height_power: int) -> WhitespaceSearch:
         """Start a second search of the same image with other quality exponents.
@@ -240,8 +263,19 @@ class WhitespaceSearch:
         """
         search = copy.copy(self)
         search._powers = (width_power, height_power)
-        search._store(*search._rate(self._maximal))
+        search._queue(self._maximal)
         return search
+
+    def _queue(self, rectangles: NDArray[np.int32]) -> None:
+        """Make the rectangles of the unblocked image wait."""
+        rows, cols = self._shape
+        if cols ** self._powers[0] * rows ** self._powers[1] > np.iinfo(np.int64).max:
+            msg = f"Exponents {self._powers} are too large for {cols} x {rows} pixels"
+            raise ValueError(msg)
+        self._waiting, self._waiting_quality = self._rate(rectangles)
+        self._best_waiting = int(self._waiting_quality.max(initial=_GONE))
+        self._blocks: list[tuple[int, int, int, int]] = []
+        self._store(self._waiting[:, :0], self._waiting_quality[:0])
 
     def _rate(
         self, rectangles: NDArray[np.int32]
@@ -260,10 +294,7 @@ class WhitespaceSearch:
         quality = np.power(width, self._powers[0], dtype=np.int64) * np.power(
             height, self._powers[1], dtype=np.int64
         )
-        # A quality past the int64 range wraps around; negative ones never win.
-        kept = (
-            (width >= self._minimum[0]) & (height >= self._minimum[1]) & (quality >= 0)
-        )
+        kept = (width >= self._minimum[0]) & (height >= self._minimum[1])
         return rectangles[:, kept], quality[kept]
 
     def largest(self) -> WhitespaceRect | None:
@@ -274,8 +305,13 @@ class WhitespaceSearch:
         which a monotone stack of column heights, run along each row from the
         top, meets them.
         """
-        quality = self._quality[: self._used]
-        best = quality.max(initial=_GONE)
+        while True:
+            quality = self._quality[: self._used]
+            best = quality.max(initial=_GONE)
+            # One that rates the same may win the tie, so it is taken as well.
+            if self._best_waiting == _GONE or self._best_waiting < best:
+                break
+            self._take_waiting()
         if best == _GONE:
             return None
         tied = self._found[:, np.flatnonzero(quality == best)]
@@ -286,6 +322,38 @@ class WhitespaceSearch:
             ]
         )
         return WhitespaceRect(left, top, right - left, bottom - top)
+
+    def _take_waiting(self) -> None:
+        """Bring the best waiting rectangles up to date and add them to the others.
+
+        All that rate at least ``1 / _TAKEN_SHARE`` of the best one are taken, so
+        that the calls stay few however far the qualities fall.
+        """
+        least = self._best_waiting // _TAKEN_SHARE
+        is_taken = np.flatnonzero(self._waiting_quality >= least)
+        taken = self._waiting[:, is_taken]
+        self._waiting_quality[is_taken] = _GONE
+        self._best_waiting = int(self._waiting_quality.max(initial=_GONE))
+        if self._blocks:
+            blocks = np.array(self._blocks, dtype=np.int32).T
+            met = (
+                (taken[_TOP, :, None] < blocks[_BOTTOM])
+                & (taken[_BOTTOM, :, None] > blocks[_TOP])
+                & (taken[_LEFT, :, None] < blocks[_RIGHT])
+                & (taken[_RIGHT, :, None] > blocks[_LEFT])
+            ).any(axis=0)
+            # Parts lie inside their rectangle, so no other block reaches them.
+            for index in np.flatnonzero(met).tolist():
+                top, left, bottom, right = self._blocks[index]
+                hit = _overlapping(taken, top, left, bottom, right)
+                taken = np.concatenate(
+                    [
+                        taken[:, ~hit],
+                        _parts_beside(taken[:, hit], top, left, bottom, right),
+                    ],
+                    axis=1,
+                )
+        self._append(*self._rate(taken))
 
     def block(self, top: int, left: int, bottom: int, right: int) -> None:
         """Make rows ``top:bottom`` and columns ``left:right`` an obstacle.
@@ -299,13 +367,12 @@ class WhitespaceSearch:
         rows, cols = self._shape
         top, left = max(top, 0), max(left, 0)
         bottom, right = min(bottom, rows), min(right, cols)
+        self._blocks.append((top, left, bottom, right))
         found = self._found[:, : self._used]
-        hit = np.flatnonzero((found[_TOP] < bottom) & (found[_BOTTOM] > top))
-        hit = hit[
-            (found[_LEFT, hit] < right)
-            & (found[_RIGHT, hit] > left)
-            & (self._quality[hit] != _GONE)
-        ]
+        hit = np.flatnonzero(
+            _overlapping(found, top, left, bottom, right)
+            & (self._quality[: self._used] != _GONE)
+        )
         if hit.size == 0:
             return
         parts, quality = self._rate(
@@ -352,6 +419,18 @@ class WhitespaceSearch:
         self._found[:, self._used : end] = rectangles
         self._quality[self._used : end] = quality
         self._used = end
+
+
+def _overlapping(
+    rectangles: NDArray[np.int32], top: int, left: int, bottom: int, right: int
+) -> NDArray[np.bool_]:
+    """Tell which rectangles of a table share a pixel with a block."""
+    return (
+        (rectangles[_TOP] < bottom)
+        & (rectangles[_BOTTOM] > top)
+        & (rectangles[_LEFT] < right)
+        & (rectangles[_RIGHT] > left)
+    )
 
 
 def largest_whitespace(

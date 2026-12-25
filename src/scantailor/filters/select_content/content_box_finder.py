@@ -9,6 +9,7 @@ All images in this module are boolean arrays where True is ink ("black").
 Rectangles have inclusive right and bottom edges.
 """
 
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from functools import partial
 
@@ -19,11 +20,19 @@ from numpy.typing import NDArray
 from scantailor.core.debug_images import DebugImages
 from scantailor.imageproc import debug_drawing as draw
 from scantailor.imageproc.binarize import binarize_wolf
+from scantailor.imageproc.binary_morphology import (
+    all_in_windows,
+    any_in_windows,
+    extended,
+    seed_fill,
+    touching_border,
+)
 from scantailor.imageproc.despeckle import despeckle
 from scantailor.imageproc.row_bands import RowBand, map_row_bands
 
 from .flood import limited_flood
 from .max_whitespace import WhitespaceRect, WhitespaceSearch
+from .squeezed import Blocks
 
 PROCESSING_DPI = 150
 
@@ -68,6 +77,8 @@ _INFINITE_DISTANCE = 65536.0
 # what one band may hold of them: a 3 x 3 maximum reads one row beyond a band.
 _PEAK_BYTES_PER_PIXEL = 10
 _PEAK_BAND_BYTES = 2 << 20
+# Pixels of a strip of rows whose ink is listed at a time.
+_INK_STRIP_PIXELS = 1 << 16
 _MIN_CONTENT_SIDE = 8
 # A box narrower than _MIN_CONTENT_SIDE may still hold a lone glyph, such as a
 # page number "1", which is about twice as tall as it is wide. Past this ratio it
@@ -208,28 +219,17 @@ def _binarize(gray: NDArray[np.uint8]) -> NDArray[np.bool_]:
     return black_on_white == 0
 
 
-def _fill_from_seeds(
-    seeds: NDArray[np.bool_],
-    mask: NDArray[np.bool_],
-    connectivity: int,
-) -> NDArray[np.bool_]:
-    """Return the connected parts of ``mask`` that contain a seed pixel."""
-    count, labels = cv2.connectedComponents(
-        mask.view(np.uint8), connectivity=connectivity
-    )
-    hit = np.zeros(count, dtype=bool)
-    hit[labels[seeds & mask]] = True
-    filled = np.zeros_like(mask)
-    filled[mask] = hit[labels[mask]]
-    return filled
-
-
 def _open(
     image: NDArray[np.bool_],
     size: tuple[int, int],
     surroundings_are_ink: bool,
 ) -> NDArray[np.bool_]:
-    """Morphological opening of the ink by a (width, height) brick.
+    """Open the ink by a (width, height) brick as OpenCV's ``MORPH_OPEN`` does.
+
+    A brick counts when its anchor, the pixel at half its width and height, is
+    inside the image, and it is drawn back around the same anchor. So along an
+    even side the opened ink lies one pixel to the right of, or below, the
+    bricks that fit.
 
     Args:
         image (numpy.ndarray of numpy.bool): Ink mask.
@@ -240,21 +240,16 @@ def _open(
     Returns:
         numpy.ndarray of numpy.bool: New mask.
     """
-    brick = cv2.getStructuringElement(cv2.MORPH_RECT, size)
-    source = image.view(np.uint8)
-    if surroundings_are_ink:
-        # The default borders of erosion and dilation ignore the outside.
-        opened = cv2.dilate(cv2.erode(source, brick), brick)
-    else:
-        opened = cv2.morphologyEx(
-            source,
-            cv2.MORPH_OPEN,
-            brick,
-            borderType=cv2.BORDER_CONSTANT,
-            borderValue=0,
-        )
-    opened = np.asarray(opened, dtype=np.uint8)
-    return opened.view(bool)
+    opened = image
+    for in_windows, outside in (
+        (all_in_windows, surroundings_are_ink),
+        (any_in_windows, False),
+    ):
+        for axis, length in ((1, size[0]), (0, size[1])):
+            before = length // 2
+            around = extended(opened, before, length - 1 - before, axis, outside)
+            opened = in_windows(around, length, axis)
+    return opened
 
 
 def _find_shadows(
@@ -264,8 +259,10 @@ def _find_shadows(
     horizontal_seeds = _open(ink, _HORIZONTAL_SHADOW_SEED, True)
     vertical_seeds = _open(ink, _VERTICAL_SHADOW_SEED, True)
     seeds = horizontal_seeds | vertical_seeds
+    if dbg is None and not seeds.any():
+        return np.zeros_like(ink)
     dilated = cv2.dilate(ink.view(np.uint8), np.ones((3, 3), np.uint8)).view(bool)
-    reached = _fill_from_seeds(seeds, dilated, 8)
+    reached = seed_fill(seeds, dilated)
     shadows = reached & ink
     if dbg is not None:
         dbg.add(horizontal_seeds, "horShadowsSeed")
@@ -287,20 +284,18 @@ def _filter_shadows(
 
     Shadows touching the border of the page are genuine and always kept.
     """
-    frame = np.zeros_like(shadows)
-    frame[0, :] = frame[-1, :] = frame[:, 0] = frame[:, -1] = True
-    touching = _fill_from_seeds(frame, shadows, 8)
+    touching = touching_border(shadows)
     inner = shadows & ~touching
     if dbg is not None:
         dbg.add(inner, "non_border_shadows")
     if inner.any():
         inverse = ~inner
-        outside = _fill_from_seeds(frame, inverse, 8)
+        outside = touching_border(inverse)
         solid = ~outside | inner
         if dbg is not None:
             dbg.add(solid, "shadows_no_holes")
         text = _estimate_text_mask(inverse, solid, dbg)
-        misclassified = _fill_from_seeds(text, inner, 8)
+        misclassified = seed_fill(text, inner)
         if dbg is not None:
             dbg.add(misclassified, "misclassified_shadows")
         inner &= ~misclassified
@@ -426,26 +421,49 @@ def _trim_blocks_to_content(
     Blocks are the 4-connected parts of ``blocks``. A block keeps only its own
     pixels inside the box, even where another block reaches into it.
     """
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(
-        blocks.view(np.uint8), connectivity=4
-    )
+    found = Blocks(blocks)
     kept = np.zeros_like(blocks)
-    for label in range(1, count):
-        left = int(stats[label, cv2.CC_STAT_LEFT])
-        top = int(stats[label, cv2.CC_STAT_TOP])
-        around = (
-            slice(top, top + int(stats[label, cv2.CC_STAT_HEIGHT])),
-            slice(left, left + int(stats[label, cv2.CC_STAT_WIDTH])),
+    low = np.full((2, found.count), max(blocks.shape), dtype=np.intp)
+    high = np.full((2, found.count), -1, dtype=np.intp)
+    for row, column, block in _ink_in_strips(content, found):
+        # Ink comes row by row, so a block's ink on a row is a stretch of it,
+        # and the first and last pixel of each stretch are all a box needs.
+        starts = np.empty(block.size, dtype=bool)
+        starts[0] = True
+        np.not_equal(block[1:], block[:-1], out=starts[1:])
+        starts[1:] |= row[1:] != row[:-1]
+        first = np.flatnonzero(starts)
+        last = np.append(first[1:], block.size) - 1
+        block = block[first]
+        np.minimum.at(low[0], block, row[first])
+        np.maximum.at(high[0], block, row[first])
+        np.minimum.at(low[1], block, column[first])
+        np.maximum.at(high[1], block, column[last])
+    for label in (np.flatnonzero(high[0, 1:] >= 0) + 1).tolist():
+        box = (
+            slice(low[0, label], high[0, label] + 1),
+            slice(low[1, label], high[1, label] + 1),
         )
-        block = labels[around] == label
-        box = _bounding_box(block & content[around])
-        if box.is_empty:
-            continue
-        inside = box.window()
-        kept[
-            top + box.top : top + box.bottom + 1, left + box.left : left + box.right + 1
-        ] |= block[inside]
+        kept[box] |= found.window(*box) == label
     return kept
+
+
+def _ink_in_strips(
+    content: NDArray[np.bool_], blocks: Blocks
+) -> Iterator[tuple[NDArray[np.intp], NDArray[np.intp], NDArray[np.int32]]]:
+    """Yield the row, column and block of the ink, a strip of rows at a time.
+
+    Listing them takes 28 bytes a pixel of ink, which on a page that is mostly
+    ink is more than the page, so only one strip's worth is held. Strips
+    without ink are left out.
+    """
+    rows, columns = content.shape
+    step = max(1, _INK_STRIP_PIXELS // columns)
+    for top in range(0, rows, step):
+        row, column = np.divmod(np.flatnonzero(content[top : top + step]), columns)
+        if row.size:
+            row += top
+            yield row, column, blocks.of(row, column)
 
 
 def _remove_blocks_touching_borders(blocks: NDArray[np.bool_]) -> NDArray[np.bool_]:
@@ -521,6 +539,9 @@ def _ultimate_eroded_points(content: NDArray[np.bool_]) -> NDArray[np.bool_]:
         band_bytes=_PEAK_BAND_BYTES,
     )
     candidates[0, :] = candidates[-1, :] = candidates[:, 0] = candidates[:, -1] = False
+    # Solid ink is a plateau of distance 0 that its own edge always makes a
+    # ridge, and no other plateau touches it.
+    candidates &= squared > 0
     on_ridge = np.zeros(squared.shape, dtype=bool)
     map_row_bands(
         rows,
@@ -533,8 +554,11 @@ def _ultimate_eroded_points(content: NDArray[np.bool_]) -> NDArray[np.bool_]:
     count, labels = cv2.connectedComponents(candidates.view(np.uint8), connectivity=8)
     ridge = np.zeros(count, dtype=bool)
     ridge[labels[on_ridge]] = True
-    ridge[0] = False
-    return (candidates & ~ridge[labels])[1:-1, 1:-1]
+    # Candidates are few, and looking up every pixel's plateau costs more
+    # than finding the plateaus did.
+    at = np.flatnonzero(candidates)
+    candidates.ravel()[at] = ~ridge[labels.ravel()[at]]
+    return candidates[1:-1, 1:-1]
 
 
 def _squared_distance_to_ink(content: NDArray[np.bool_]) -> NDArray[np.float32] | None:
@@ -571,11 +595,12 @@ def _mark_ridges(
 ) -> None:
     """Mark in a band the candidates beside an equal-valued non-candidate.
 
-    Such a candidate sits on a ridge, not a peak.
+    Such a candidate sits on a ridge, not a peak. Candidates must lie above 0:
+    a 0 stands in their place among the others, which never equals one.
     """
     block = squared[band.padded]
     candidate = candidates[band.padded]
-    others = np.where(candidate, np.float32(-1.0), block)
+    others = np.multiply(block, ~candidate, dtype=np.float32)
     highest_other = cv2.dilate(others, np.ones((3, 3), np.uint8))
     on_ridge[band.rows] = (candidate & (highest_other == block))[band.inside]
 
@@ -647,28 +672,57 @@ def _estimate_text_mask(
     text = np.zeros_like(blocks)
     if dbg is None and not blocks.any():
         return text
-    peaks = _ultimate_eroded_points(content)
+    # Only a line that passes every other test asks for the peaks.
+    peaks: NDArray[np.bool_] | None = None
     if dbg is not None:
+        peaks = _ultimate_eroded_points(content)
         dbg.add(_peaks_visualized(content, blocks, peaks), "ueps")
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(
-        blocks.view(np.uint8), connectivity=4
-    )
-    for label in range(1, count):
-        x, y, width, height = (int(v) for v in stats[label, :4])
-        block = labels[y : y + height, x : x + width] == label
-        ink_rows = (content[y : y + height, x : x + width] & block).sum(axis=1)
-        block_rows = block.sum(axis=1)
-        for first, last in _split_text_lines(ink_rows.astype(np.int64)):
+    found = Blocks(blocks)
+    pixels_per_row, first_row = found.pixels_per_row()
+    ink_per_row = _ink_per_row(content, found, first_row)
+    for label in range(1, found.count):
+        x, y, width, _ = found.boxes[label].tolist()
+        of_block = slice(first_row[label], first_row[label + 1])
+        ink_rows, block_rows = ink_per_row[of_block], pixels_per_row[of_block]
+        if not ink_rows.any():
+            continue
+        for first, last in _split_text_lines(ink_rows):
             line = _text_line(ink_rows, block_rows, first, last)
             if line is None:
                 continue
             top, bottom = line
             columns = slice(x, x + width)
             rows = slice(y + top, y + bottom + 1)
+            if peaks is None:
+                peaks = _ultimate_eroded_points(content)
             if not _has_enough_peaks(blocks[rows, columns], peaks[rows, columns]):
                 continue
-            text[rows, columns] |= block[top : bottom + 1]
+            text[rows, columns] |= found.window(rows, columns) == label
     return text
+
+
+def _ink_per_row(
+    content: NDArray[np.bool_], blocks: Blocks, first_row: NDArray[np.int64]
+) -> NDArray[np.int64]:
+    """Count the ink of every block on each row of its box.
+
+    Args:
+        content (numpy.ndarray of numpy.bool): Ink.
+        blocks (Blocks): The blocks.
+        first_row (numpy.ndarray of numpy.int64): Where each block's rows
+            start in the counts, ending with the total.
+
+    Returns:
+        numpy.ndarray of numpy.int64: The counts, laid out as
+            ``Blocks.pixels_per_row`` lays out its own.
+    """
+    counts = np.zeros(first_row[-1], dtype=np.int64)
+    slot_of_row_0 = first_row[:-1] - blocks.boxes[:, 1]
+    for row, _, block in _ink_in_strips(content, blocks):
+        inside = block > 0
+        slots = slot_of_row_0[block[inside]] + row[inside]
+        counts += np.bincount(slots, minlength=counts.size)
+    return counts
 
 
 def _text_line(
@@ -748,6 +802,8 @@ def _segment_garbage(
             Vertical and horizontal
             garbage.
     """
+    if not garbage.any():
+        return np.zeros_like(garbage), np.zeros_like(garbage)
     horizontal = _open(garbage, (_GARBAGE_SEGMENT_LENGTH, 1), False)
     horizontal[0, :] |= garbage[0, :]
     horizontal[-1, :] |= garbage[-1, :]
@@ -755,7 +811,7 @@ def _segment_garbage(
     vertical[:, 0] |= garbage[:, 0]
     vertical[:, -1] |= garbage[:, -1]
 
-    reached = _fill_from_seeds(vertical | horizontal, garbage, 8)
+    reached = seed_fill(vertical | horizontal, garbage)
 
     vertical &= ~horizontal
     nearer_vertical = _distance_to_seeds(vertical) < _distance_to_seeds(horizontal)
@@ -774,7 +830,7 @@ def _distance_to_seeds(seeds: NDArray[np.bool_]) -> NDArray[np.float32]:
 
 
 class _Garbage:
-    """Garbage along one axis, with the distance of every pixel to it.
+    """Garbage along one axis, and the distance of pixels to it.
 
     Attributes:
         image (numpy.ndarray of numpy.bool): The garbage pixels.
@@ -783,26 +839,52 @@ class _Garbage:
     def __init__(self, image: NDArray[np.bool_], horizontal_edges: bool) -> None:
         self.image = image.copy()
         self._horizontal_edges = horizontal_edges
-        self._distance: NDArray[np.float32] | None = None
 
     def add(self, content: NDArray[np.bool_], rect: Rect) -> None:
         """Add the content inside ``rect`` to the garbage."""
         window = rect.window()
         self.image[window] |= content[window]
-        self._distance = None
 
-    def distance(self) -> NDArray[np.float32]:
-        """Return the distance to the garbage or to the edges it is attached to."""
-        if self._distance is None:
-            edges = self._horizontal_edges
-            self._distance = _distance_to_ink(
-                self.image,
-                left=not edges,
-                right=not edges,
-                top=edges,
-                bottom=edges,
-            )
-        return self._distance
+    def distances(self, area: Rect, reach: int | None = None) -> NDArray[np.float32]:
+        """Measure from the pixels of an area to the garbage or the edges it is on.
+
+        No pixel is further from the garbage than from the nearer of those two
+        edges, and the measure never rates a pixel nearer than the rows or
+        columns between them. Garbage further from ``area`` than that edge is
+        therefore never the nearest, and only the page up to there is measured.
+
+        Args:
+            area (Rect): Pixels asked about.
+            reach (int | None): When given, only distances below it are
+                measured, and the others are only known to be at least it.
+
+        Returns:
+            numpy.ndarray of numpy.float32: Distances, of the shape of ``area``.
+                They equal those measured on the whole page up to rounding.
+        """
+        rows, columns = self.image.shape
+        across = self._horizontal_edges
+        furthest = (
+            min(area.bottom + 1, rows - area.top)
+            if across
+            else min(area.right + 1, columns - area.left)
+        )
+        if reach is not None:
+            furthest = min(furthest, reach)
+        top, left = max(area.top - furthest, 0), max(area.left - furthest, 0)
+        bottom = min(area.bottom + furthest, rows - 1)
+        right = min(area.right + furthest, columns - 1)
+        near = _distance_to_ink(
+            self.image[top : bottom + 1, left : right + 1],
+            left=not across and left == 0,
+            right=not across and right == columns - 1,
+            top=across and top == 0,
+            bottom=across and bottom == rows - 1,
+        )
+        return near[
+            area.top - top : area.bottom + 1 - top,
+            area.left - left : area.right + 1 - left,
+        ]
 
 
 def _trim_until_stable(
@@ -1061,7 +1143,7 @@ def _trim(
     ] = content[kept_rows, kept_columns] & blocks[kept_rows, kept_columns]
     to_others = _distance_to_ink(remaining)
 
-    to_garbage_sum = float(along.distance()[removed_window][in_blocks].sum())
+    to_garbage_sum = float(along.distances(removed)[in_blocks].sum())
     removed_rows, removed_columns = removed_window
     to_others_removed = to_others[
         _relative(removed_rows, area_rows), _relative(removed_columns, area_columns)
@@ -1098,17 +1180,14 @@ def _is_print_clear_of_garbage(
         hold solid ink, and none of their pixels comes near any garbage or page
         edge.
     """
-    _, _, stats, _ = cv2.connectedComponentsWithStats(
-        np.ascontiguousarray(in_blocks).view(np.uint8), connectivity=4
-    )
-    sides = stats[1:, [cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT]]
+    sides = Blocks(in_blocks).boxes[1:, 2:]
     if sides.max(initial=0) < _MIN_PRINT_LENGTH:
         return False
     if np.count_nonzero(ink) < _MIN_PRINT_FILL * np.count_nonzero(in_blocks):
         return False
-    window = removed.window()
     return all(
-        float(kind.distance()[window][in_blocks].min()) >= _MIN_PRINT_CLEARANCE
+        float(kind.distances(removed, _MIN_PRINT_CLEARANCE)[in_blocks].min())
+        >= _MIN_PRINT_CLEARANCE
         for kind in garbage
     )
 

@@ -416,6 +416,50 @@ class TestWhitespaceSearch:
             [6, 0, 10, 8],
         ]
 
+    def test_waiting_rectangle_that_rates_the_same_wins_by_its_higher_bottom(self):
+        """The upper one waits until the parts of the big one are as small."""
+        obstacles = np.zeros((6, 40), dtype=bool)
+        obstacles[0, 5:] = obstacles[1] = True
+        search = WhitespaceSearch(obstacles)
+        assert search.largest() == WhitespaceRect(left=0, top=2, width=40, height=4)
+
+        search.block(2, 0, 5, 40)
+        search.block(5, 5, 6, 40)
+
+        assert search.largest() == WhitespaceRect(left=0, top=0, width=5, height=1)
+
+    def test_exponents_whose_qualities_overflow_are_refused(self) -> None:
+        mask = np.zeros((3, 85), dtype=bool)
+
+        with pytest.raises(ValueError, match="too large"):
+            WhitespaceSearch(mask, 10, 1)
+        with pytest.raises(ValueError, match="too large"):
+            WhitespaceSearch(mask).with_powers(10, 1)
+
+    def test_a_block_only_looks_at_the_rectangles_that_can_be_the_best(
+        self, monkeypatch
+    ) -> None:
+        """The small rectangles between dots wait unseen while the big one wins."""
+        dots = np.random.default_rng(1).random((120, 160)) < 0.2
+        dots[:40] = False
+        looked_at = []
+        real = max_whitespace._overlapping
+
+        def counting(rectangles, *block):
+            looked_at.append(rectangles.shape[1])
+            return real(rectangles, *block)
+
+        monkeypatch.setattr(max_whitespace, "_overlapping", counting)
+        search = WhitespaceSearch(dots)
+        found = search.largest()
+        search.block(0, 0, 40, 160)
+        blocked = dots.copy()
+        blocked[:40] = True
+
+        assert (found.top, found.height, found.width) == (0, 40, 160)
+        assert looked_at[0] < _maximal_rectangles(dots).shape[1] // 10
+        assert search.largest() == largest_whitespace(blocked)
+
     def test_cutting_a_field_of_dots_stays_within_20_bytes_a_pixel(self) -> None:
         """Rectangles between dots leave the same parts beside a block."""
         rows, cols = np.mgrid[0:600, 0:450]
