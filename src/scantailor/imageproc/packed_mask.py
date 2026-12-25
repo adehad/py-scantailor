@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Self
 
+import cv2
 import numpy as np
 from numpy.typing import NDArray
 
@@ -46,5 +47,5 @@ class PackedMask:
     def bilevel(self) -> NDArray[np.uint8]:
         """Return a new (H, W) page, 255 where the mask is set and 0 elsewhere."""
         page = self.unpacked().view(np.uint8)
-        page *= 255
+        cv2.threshold(page, 0, 255, cv2.THRESH_BINARY, dst=page)
         return page

@@ -48,6 +48,7 @@ def reduce_threshold(image: NDArray[np.bool_], threshold: int) -> NDArray[np.boo
             pairs.any(axis=1) if either else pairs.all(axis=1), dtype=np.bool_
         )
 
-    levels = image[: half_h * 2, : half_w * 2].view(np.uint8) * np.uint8(_WHITE)
+    blocks = image[: half_h * 2, : half_w * 2].view(np.uint8)
+    levels = cv2.threshold(blocks, 0, _WHITE, cv2.THRESH_BINARY)[1]
     means = cv2.resize(levels, (half_w, half_h), interpolation=cv2.INTER_AREA)
     return np.asarray(means > (threshold - 0.5) * _MEAN_PER_PIXEL, dtype=np.bool_)
