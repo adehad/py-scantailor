@@ -48,8 +48,10 @@ class TestOpenBrick:
 
     @pytest.mark.parametrize("black_surroundings", [False, True])
     def test_every_pixel_kept_lies_in_a_brick_that_fits_the_black(
-        self, black_surroundings: bool
+        self, black_surroundings: bool, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        # Several strips of a few rows, which images this small do not get.
+        monkeypatch.setattr(binary_morphology, "_WINDOWS_STRIP_BYTES", 1000)
         width, height = 7, 3
         image = _blobs(70, 90, seed=5)
         image[:2, 10:30] = image[-2:, 30:50] = True
