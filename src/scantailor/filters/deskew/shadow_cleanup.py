@@ -61,11 +61,8 @@ def remove_horizontal_shadows(binary: NDArray[np.uint8], dpi: Dpi) -> NDArray[np
         _from_150_dpi(_BRICK_HEIGHT_AT_BRICK_DPI, vertical),
         _from_150_dpi(_BRICK_WIDTH_AT_BRICK_DPI, horizontal),
     )
-    kernel = np.ones(brick, dtype=np.uint8)
-    opened = np.asarray(
-        cv2.morphologyEx(reduced, cv2.MORPH_OPEN, kernel), dtype=np.uint8
-    )
-    if not opened.any():
+    opened = _open_with_brick(reduced, brick)
+    if opened is None:
         return binary.copy()
 
     count, labels = cv2.connectedComponents(ink, connectivity=8)
@@ -101,6 +98,36 @@ def _whiten_touched(
 ) -> None:
     """Paint the pixels of the touched labels white in a strip of ``cleaned``."""
     cleaned[strip.rows][touched[labels[strip.rows]]] = _WHITE
+
+
+def _open_with_brick(
+    ink: NDArray[np.uint8], brick: tuple[int, int]
+) -> NDArray[np.uint8] | None:
+    """Keep the ink that a brick fitting inside the ink covers.
+
+    Gives the pixels of ``cv2.morphologyEx`` with ``cv2.MORPH_OPEN``, for whose
+    erosion the outside of the page is ink. A box sum costs the same at any brick
+    size, and one past 255 stays at 255, so it is zero only where the box is empty.
+
+    Args:
+        ink (numpy.ndarray of numpy.uint8): 2-D mask, 1 for ink and 0 elsewhere.
+        brick (tuple[int, int]): Height and width of the brick.
+
+    Returns:
+        numpy.ndarray of numpy.uint8 | None: Mask of the same shape, 1 for the ink
+            kept; None when the brick fits nowhere.
+    """
+    box_sum = partial(
+        cv2.boxFilter,
+        ddepth=cv2.CV_8U,
+        ksize=brick[::-1],
+        normalize=False,
+        borderType=cv2.BORDER_CONSTANT,
+    )
+    fits = box_sum(1 - ink) == 0
+    if not fits.any():
+        return None
+    return (box_sum(fits.view(np.uint8)) != 0).view(np.uint8)
 
 
 def _from_150_dpi(size: int, target_dpi: int) -> int:

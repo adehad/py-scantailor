@@ -3,6 +3,7 @@
 import tracemalloc
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 from numpy.typing import NDArray
@@ -11,6 +12,7 @@ from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.filters.deskew.filter import Filter
 from scantailor.filters.deskew.shadow_cleanup import (
     _halve_keeping_two_of_four,
+    _open_with_brick,
     remove_horizontal_shadows,
 )
 from scantailor.imageproc.skew_finder import SkewResult
@@ -171,6 +173,30 @@ def test_halving_marks_ink_where_two_of_four_sources_are_ink(
 
     assert halved.dtype == np.uint8
     np.testing.assert_array_equal(halved, expected)
+
+
+@pytest.mark.parametrize("brick", [(3, 8), (16, 16), (14, 200), (300, 400)])
+@pytest.mark.parametrize("shape", [(1, 1), (1, 300), (40, 1), (13, 199), (350, 450)])
+def test_opening_with_a_brick_gives_the_pixels_of_the_morphological_opening(
+    brick, shape
+):
+    """Blocks in and across the edges, for bricks up to larger than the page."""
+    rng = np.random.default_rng(3)
+    pages = [np.ones(shape, np.uint8), (rng.random(shape) < 0.5).astype(np.uint8)]
+    for _ in range(6):
+        page = (rng.random(shape) < 0.1).astype(np.uint8)
+        top, left = (rng.integers(-side, size) for side, size in zip(brick, shape))
+        height, width = (rng.integers(side, 2 * side + 1) for side in brick)
+        page[max(0, top) : top + height, max(0, left) : left + width] = 1
+        pages.append(page)
+
+    for page in pages:
+        expected = cv2.morphologyEx(page, cv2.MORPH_OPEN, np.ones(brick, np.uint8))
+        opened = _open_with_brick(page, brick)
+
+        assert (opened is None) == (not expected.any())
+        if opened is not None:
+            np.testing.assert_array_equal(opened, expected)
 
 
 def test_a_page_dark_under_a_shadow_is_cleaned_within_7_bytes_a_pixel(
