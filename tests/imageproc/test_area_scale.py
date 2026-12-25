@@ -45,6 +45,24 @@ class TestTransformScaleToGray:
         # on uniform noise that moves the mean by well under one level.
         assert got.mean() == pytest.approx(src.mean(), abs=1.0)
 
+    @pytest.mark.parametrize("window", [5, 15, 17])
+    @pytest.mark.parametrize("page", ["noise", "white"])
+    def test_overlapping_windows_give_the_mean_rounded_half_up(self, window, page):
+        """A 15 pixel window's sum is the largest to fit 16 bits, and 17's does not."""
+        src = _random_gray(90, 120)
+        if page == "white":
+            src[:] = 255
+
+        result = transform_scale_to_gray(src, 1 / 3, (40, 30), min_window=window)
+
+        reach = window // 2
+        for y, x in ((10, 15), (15, 12), (20, 30)):
+            box = src[
+                3 * y + 1 - reach : 3 * y + 2 + reach,
+                3 * x + 1 - reach : 3 * x + 2 + reach,
+            ]
+            assert result[y, x] == (2 * int(box.sum()) + box.size) // (2 * box.size)
+
     def test_a_window_wider_than_the_minimum_smooths_a_mild_reduction(self) -> None:
         src = np.zeros((30, 30), dtype=np.uint8)
         src[:, 15] = 250

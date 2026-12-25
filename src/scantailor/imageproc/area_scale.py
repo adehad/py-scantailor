@@ -21,6 +21,14 @@ _BAND_BYTES_PER_PIXEL = 48
 # its time on per-row overhead.
 _BAND_BYTES = 16 << 20
 
+# Types for the sums and for dividing them. Each float is fine enough that, at
+# any page size, a quotient short of a whole level never rounds up to it.
+_SUM_TYPES = (
+    (np.uint16, np.float32),
+    (np.int32, np.float64),
+    (np.int64, np.float64),
+)
+
 # Per axis: source index and weight of every tap, both (taps, destination
 # length), and the total weight of every destination pixel. Taps a pixel does
 # not use have weight 0.
@@ -99,10 +107,16 @@ def _apply(src: NDArray[np.uint8], x_axis: Axis, y_axis: Axis) -> NDArray[np.uin
     """Weight and sum ``src`` along both axes and divide by the window areas."""
     x_sources, x_weights, x_area = x_axis
     y_sources, y_weights, y_area = y_axis
-    # Integer sums keep the result exact; int32 is about twice as fast as int64
-    # and suffices unless the windows are very large.
-    largest_sum = 255 * int(x_area.max(initial=0)) * int(y_area.max(initial=0))
-    total = np.int32 if largest_sum <= np.iinfo(np.int32).max else np.int64
+    x_weights, x_area = _in_lowest_terms(x_weights, x_area)
+    y_weights, y_area = _in_lowest_terms(y_weights, y_area)
+    # Integer sums keep the result exact, and each type here handles twice as
+    # many pixels per instruction as the next. 256 leaves room for the rounding.
+    largest_sum = 256 * int(x_area.max(initial=0)) * int(y_area.max(initial=0))
+    total, quotient = next(
+        (total, quotient)
+        for total, quotient in _SUM_TYPES
+        if largest_sum <= np.iinfo(total).max
+    )
     out = np.zeros((y_area.size, x_area.size), dtype=np.uint8)
 
     def scale(band: RowBand) -> None:
@@ -110,12 +124,16 @@ def _apply(src: NDArray[np.uint8], x_axis: Axis, y_axis: Axis) -> NDArray[np.uin
             src, y_sources[:, band.rows], y_weights[:, band.rows], total
         )
         sums = _weighted_rows(np.ascontiguousarray(rows.T), x_sources, x_weights, total)
-        sums = sums.T.astype(np.int64)
-        area = np.outer(y_area[band.rows], x_area)
-        inside = area > 0
-        safe_area = np.where(inside, area, 1)
-        means = (sums + (safe_area >> 1)) // safe_area
-        np.copyto(out[band.rows], means, where=inside, casting="unsafe")
+        area = np.outer(y_area[band.rows].astype(total), x_area.astype(total))
+        rounded_up = sums.T + (area >> 1)
+        np.divide(
+            rounded_up,
+            area,
+            out=out[band.rows],
+            where=area > 0,
+            dtype=quotient,
+            casting="unsafe",
+        )
 
     # A band holds its rows at the width of the source before it narrows them.
     widest = max(src.shape[1], x_area.size)
@@ -125,11 +143,19 @@ def _apply(src: NDArray[np.uint8], x_axis: Axis, y_axis: Axis) -> NDArray[np.uin
     return out
 
 
+def _in_lowest_terms(
+    weights: NDArray[np.int64], area: NDArray[np.int64]
+) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """Divide an axis's weights and areas by the largest number that divides all."""
+    common = max(1, int(np.gcd.reduce(weights, axis=None)))
+    return weights // common, area // common
+
+
 def _weighted_rows(
     image: NDArray,
     sources: NDArray[np.int64],
     weights: NDArray[np.int64],
-    total: type[np.signedinteger],
+    total: type[np.integer],
 ) -> NDArray:
     """Sum the rows of ``image`` that every destination row takes, by weight.
 
@@ -137,7 +163,7 @@ def _weighted_rows(
         image (NDArray): (H, W) integer image.
         sources (NDArray[np.int64]): (taps, destination rows) source row indices.
         weights (NDArray[np.int64]): (taps, destination rows) weights.
-        total (type[np.signedinteger]): Integer type wide enough for the sums.
+        total (type[np.integer]): Integer type wide enough for the sums.
 
     Returns:
         NDArray: (destination rows, W) weighted sums of type ``total``.
