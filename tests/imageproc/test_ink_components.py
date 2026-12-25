@@ -60,7 +60,7 @@ PAGES = {
 def test_components_match_opencv(monkeypatch, name, least_pixels_per_run):
     monkeypatch.setattr(module, "_LEAST_PIXELS_PER_RUN", least_pixels_per_run)
     # Strips of a few rows, so that components span many of them.
-    monkeypatch.setattr(module, "_STRIP_BYTES", 5 * 2 * _WIDTH)
+    monkeypatch.setattr(module, "_STRIP_BYTES", 5 * _WIDTH // 2)
     ink = PAGES[name]
     # Any value but 0 is background.
     binary = np.where(ink, np.uint8(0), np.uint8(1))
@@ -83,6 +83,21 @@ def test_components_match_opencv(monkeypatch, name, least_pixels_per_run):
     assert np.array_equal(
         label_of[found.spread(numbers, *window)], labels[window][ink[window]]
     )
+
+
+@pytest.mark.parametrize("width", [1, 7, 8, 63, 64, 65])
+def test_runs_are_exact_to_the_last_column_and_none_above_their_limit(width):
+    ink = np.random.default_rng(width).random((40, width)) < 0.5
+    ink[0], ink[1:3], ink[2, -1] = True, False, True
+    # One column more than the page has, as the runs count them.
+    edges = np.flatnonzero(np.diff(np.pad(ink, ((0, 0), (1, 1))).view(np.int8)))
+    page = np.where(ink, np.uint8(0), np.uint8(1))
+
+    found = module._find_runs(page, edges.size // 2)
+
+    assert found is not None
+    np.testing.assert_array_equal(found, (edges[::2], edges[1::2]))
+    assert module._find_runs(page, edges.size // 2 - 1) is None
 
 
 def test_a_checkerboard_takes_no_more_memory_than_its_label_image():

@@ -16,9 +16,9 @@ from scantailor.imageproc.row_bands import row_bands
 # label image about 7 bytes and 36 to 50 instructions a pixel. At this limit runs
 # still take clearly less memory, though up to twice the instructions.
 _LEAST_PIXELS_PER_RUN = 16
-# Bytes of temporaries while the runs of a few rows are found, which stay in a
-# core's L2 cache at this size.
-_STRIP_BYTES = 1 << 20
+# Bytes of packed rows while the runs of a strip are found. Listing the runs of a
+# strip full of them takes about 90 times as much for a moment.
+_STRIP_BYTES = 1 << 18
 
 
 def ink_components(binary: NDArray[np.uint8]) -> InkComponents:
@@ -152,25 +152,36 @@ def _find_runs(
     index_type = (
         np.int32 if (height + 1) * stride <= np.iinfo(np.int32).max else np.int64
     )
+    # Whole 64-bit words, with room for the column after the last.
+    row_bytes = (stride + 63) // 64 * 8
+    row_bits = 8 * row_bytes
 
     found: list[NDArray[np.int32 | np.int64]] = [np.empty(0, dtype=index_type)]
     room = 2 * most_runs
-    for strip in row_bands(height, 0, 2 * stride, band_bytes=_STRIP_BYTES):
-        ink = binary[strip.rows] == 0
-        # Filled up to whole 8-byte words with False.
-        flat = np.zeros(-(-len(ink) * stride // 8) * 8, dtype=bool)
-        changes = flat[: len(ink) * stride].reshape(-1, stride)
-        changes[:, 0], changes[:, -1] = ink[:, 0], ink[:, -1]
-        np.not_equal(ink[:, 1:], ink[:, :-1], out=changes[:, 1:-1])
+    for strip in row_bands(height, 0, 3 * row_bytes, band_bytes=_STRIP_BYTES):
+        # A bit is set where there is paper, as there is past both ends of a row.
+        bits = np.packbits(binary[strip.rows], axis=1)
+        padded = np.full((len(bits), row_bytes), 0xFF, dtype=np.uint8)
+        padded[:, : bits.shape[1]] = bits
+        padded[:, width // 8] |= np.uint8(0xFF >> width % 8)
+        # Read big-endian, a word's highest bit is its leftmost pixel.
+        paper = padded.view(">u8").astype(np.uint64)
+        left = paper >> np.uint64(1)
+        left[:, 0] |= np.uint64(1 << 63)
+        left[:, 1:] |= paper[:, :-1] << np.uint64(63)
+        changes = np.bitwise_xor(paper, left, out=left).ravel()
         # Counted before they are listed, which takes over 30 bytes a change.
-        room -= int(np.count_nonzero(flat))
+        room -= int(np.bitwise_count(changes).sum(dtype=np.int64))
         if room < 0:
             return None
-        # Few words hold a change, and only those are searched byte by byte.
-        words = flat.view(np.uint64)
-        changed = np.flatnonzero(words != 0)
-        byte = np.flatnonzero(words[changed].view(np.bool_))
-        edges = (changed[byte >> 3] << 3) + (byte & 7) + strip.first * stride
+        # Few words hold a change, and only those are searched bit by bit.
+        changed = np.flatnonzero(changes != 0)
+        in_words = np.unpackbits(changes[changed].astype(">u8").view(np.uint8))
+        bit = np.flatnonzero(in_words.view(np.bool_))
+        edges = changed[bit >> 6] * 64 + (bit & 63)
+        # From places in the padded rows to ``row * stride + column``.
+        edges -= edges // row_bits * (row_bits - stride)
+        edges += strip.first * stride
         found.append(edges.astype(index_type))
     edges = np.concatenate(found)
     return edges[::2].copy(), edges[1::2].copy()
