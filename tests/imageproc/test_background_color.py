@@ -1,5 +1,6 @@
 """Tests for the dominant background colour calculation."""
 
+import cv2
 import numpy as np
 import pytest
 
@@ -7,6 +8,7 @@ from scantailor.imageproc import background_color
 from scantailor.imageproc.background_color import (
     dominant_background_color,
     dominant_level,
+    level_histogram,
     otsu_threshold,
 )
 
@@ -188,3 +190,23 @@ class TestMatchesTheGatherDefinition:
 
         assert dominant_background_color(image) == 220
         assert _reference_background(image) == 220
+
+
+def test_only_rows_that_a_mask_cuts_into_are_counted_with_it(monkeypatch):
+    monkeypatch.setattr(background_color, "_MAX_CHUNK_PIXELS", 40 * 10)
+    image = np.random.default_rng(3).integers(0, 256, (30, 40), dtype=np.uint8)
+    mask = np.ones(image.shape, dtype=bool)
+    mask[15, 7] = False
+    masked = []
+    calc_hist = cv2.calcHist
+
+    def spy(images, channels, chunk_mask, *rest):
+        masked.append(chunk_mask is not None)
+        return calc_hist(images, channels, chunk_mask, *rest)
+
+    monkeypatch.setattr(cv2, "calcHist", spy)
+
+    counts = level_histogram(image, 0, mask)
+
+    assert np.array_equal(counts, np.bincount(image[mask], minlength=256))
+    assert masked == [False, True, False]
