@@ -12,6 +12,7 @@ from PySide6 import QtCore
 
 from scantailor.app._ui import resources_rc
 from scantailor.main import setup_qcore
+from tests.ui.conftest import no_theme_outlives_its_test  # noqa: F401
 
 
 @pytest.fixture(scope="session", autouse=True)
