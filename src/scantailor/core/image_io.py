@@ -645,8 +645,12 @@ def _strip_to_array(image: Image.Image, gray_palette: bool) -> NDArray[np.uint8]
     if mode in ("1", "L", "LA") or gray_palette:
         return np.asarray(image.convert("L"), dtype=np.uint8)
     rgb = image if mode == "RGB" else image.convert("RGB")
-    bgr = np.frombuffer(rgb.tobytes("raw", "BGR"), dtype=np.uint8)
-    return bgr.reshape(rgb.height, rgb.width, 3)
+    # Pillow copies whole rows of RGBX but packs BGR a pixel at a time.
+    rgbx = np.frombuffer(rgb.tobytes("raw", "RGBX"), dtype=np.uint8)
+    return np.asarray(
+        cv2.cvtColor(rgbx.reshape(rgb.height, rgb.width, 4), cv2.COLOR_RGBA2BGR),
+        dtype=np.uint8,
+    )
 
 
 def _select_and_describe(
