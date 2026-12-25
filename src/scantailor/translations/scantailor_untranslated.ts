@@ -1452,6 +1452,18 @@ You should remove them from the project.</source>
         <source>JPEG</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Batch processing</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keep worker processes ready for the next batch</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The next batch starts sooner. The worker processes end after five minutes without a batch, or earlier when memory runs short.</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>StageListView</name>

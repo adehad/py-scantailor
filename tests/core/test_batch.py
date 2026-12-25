@@ -145,7 +145,8 @@ class TestWorkerThreads:
         with worker_pool.spawn_pool(1) as executor:
             before, after = executor.submit(_threads_around_a_product, 600).result()
 
-        assert after == before == 1
+        # The other thread waits for the parent process to end.
+        assert after == before == 2
 
 
 class TestRunPool:

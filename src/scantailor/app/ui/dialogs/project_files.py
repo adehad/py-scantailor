@@ -216,9 +216,11 @@ class ProjectFilesDialog(QtWidgets.QDialog):
 
     Signals:
         files_changed: Emitted when the file list changes.
+        pdf_import_started: Emitted before a PDF is extracted.
     """
 
     files_changed = Signal()
+    pdf_import_started = Signal()
 
     def __init__(
         self,
@@ -517,6 +519,7 @@ class ProjectFilesDialog(QtWidgets.QDialog):
         Returns:
             bool: True when pages were rendered and added.
         """
+        self.pdf_import_started.emit()
         imported = self._extract_pdf(pdf_path, owner or self)
         if imported is None:
             return False

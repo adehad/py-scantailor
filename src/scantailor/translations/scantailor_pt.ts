@@ -3278,6 +3278,24 @@ Deve removê-los do projeto.</translation>
         <source>Deskew:</source>
         <translation>Desenviesar:</translation>
     </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="569"/>
+        <source>Batch processing</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Processamento em lote</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="578"/>
+        <source>Keep worker processes ready for the next batch</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Manter os processos de trabalho prontos para o próximo lote</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="575"/>
+        <source>The next batch starts sooner. The worker processes end after five minutes without a batch, or earlier when memory runs short.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>O próximo lote começa mais cedo. Os processos de trabalho terminam após cinco minutos sem nenhum lote, ou antes se faltar memória.</translation>
+    </message>
 </context>
 <context>
     <name>StageListView</name>

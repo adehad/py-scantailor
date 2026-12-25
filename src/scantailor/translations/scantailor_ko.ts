@@ -4224,6 +4224,24 @@ You should remove them from the project.</source>
         <source>Deskew:</source>
         <translation>기울기 보정: </translation>
     </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="569"/>
+        <source>Batch processing</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>일괄 처리</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="578"/>
+        <source>Keep worker processes ready for the next batch</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>다음 일괄 처리를 위해 작업 프로세스 유지</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="575"/>
+        <source>The next batch starts sooner. The worker processes end after five minutes without a batch, or earlier when memory runs short.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>다음 일괄 처리가 더 빨리 시작됩니다. 작업 프로세스는 5분 동안 일괄 처리가 없거나 메모리가 부족해지면 종료됩니다.</translation>
+    </message>
 </context>
 <context>
     <name>StageListView</name>

@@ -2471,6 +2471,8 @@ class MainWindowManager:
         self._pdf_progress = dialog
         self._pdf_on_done = on_done
         dialog.show()
+        # The PDF job starts a pool of its own, whatever memory is free.
+        self.batch_runner.end_idle_workers()
         self.pdf_job.start(work)
 
     def _end_pdf_job(self) -> Callable[[Any], None] | None:
@@ -2871,6 +2873,7 @@ class MainWindowManager:
         dialog.settings_changed.connect(
             lambda: self._apply_thumbnail_settings(settings)
         )
+        dialog.settings_changed.connect(self.batch_runner.review_idle_workers)
         self._run_dialog(dialog)
 
     def openDefaultParamsDialog(self) -> None:
@@ -3174,12 +3177,14 @@ class MainWindowManager:
         pdf_dpi = cast(
             int, self.settings.value(_LAST_PDF_DPI_KEY, DEFAULT_IMPORT_DPI, type=int)
         )
-        return ProjectFilesDialog(
+        dialog = ProjectFilesDialog(
             input_dir=input_dir,
             output_dir=output_dir,
             parent=parent,
             pdf_dpi=pdf_dpi,
         )
+        dialog.pdf_import_started.connect(self.batch_runner.end_idle_workers)
+        return dialog
 
     @property
     def pdf_sources(self) -> list[PdfSource]:
@@ -3341,6 +3346,7 @@ class MainWindowManager:
 
     def _close_project_without_saving(self) -> None:
         """Drop the project and reset the window to its empty state."""
+        self.batch_runner.end_idle_workers()
         self._discard_panels()
         self.renderer.release_debug_images()
         self.renderer.sources.clear()

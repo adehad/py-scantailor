@@ -127,6 +127,11 @@ greyed out. This build does not act on them, so they keep their stored values.
      - Output also sets **Black on white mode** from the page, for pages where you
        have not set it yourself. Needs the option above.
      - Leave it on, so dark pages come out light on dark without setting each one.
+   * - Keep worker processes ready for the next batch
+     - The programs that process the pages stay open for up to five minutes after
+       a batch, so the next batch starts sooner. See :ref:`idle-workers`. On by
+       default.
+     - Turn it off to have the memory back as soon as a batch ends.
    * - Highlight the thumbnails of pages with high deviation
      - Marks the thumbnails of pages that stand out from the others with a red
        asterisk. The same as the **Highlight deviation** button in the thumbnail

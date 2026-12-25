@@ -3314,6 +3314,24 @@ Sie sollten sie aus dem Projekt entfernen.</translation>
         <source>Deskew:</source>
         <translation>Geraderichten:</translation>
     </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="569"/>
+        <source>Batch processing</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Stapelverarbeitung</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="578"/>
+        <source>Keep worker processes ready for the next batch</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Arbeitsprozesse für die nächste Stapelverarbeitung bereithalten</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="575"/>
+        <source>The next batch starts sooner. The worker processes end after five minutes without a batch, or earlier when memory runs short.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Die nächste Stapelverarbeitung startet schneller. Die Arbeitsprozesse enden nach fünf Minuten ohne Stapelverarbeitung oder früher, wenn der Speicher knapp wird.</translation>
+    </message>
 </context>
 <context>
     <name>StageListView</name>

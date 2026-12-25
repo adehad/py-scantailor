@@ -107,6 +107,24 @@ The log's ``batch start`` line gives the count memory allows at that moment.
 On Windows at most 61 pages run at once, the most worker processes one pool can
 hold. A 32-bit build allows at most two.
 
+.. _idle-workers:
+
+Worker processes between batches
+--------------------------------
+
+Starting the worker processes takes a few seconds on Windows, so they stay open
+after a batch and the next one uses them again. They end when:
+
+- five minutes have passed since the last batch ended;
+- less than a quarter of the computer's memory is free, which the program checks
+  at the end of the batch and every 30 seconds after it;
+- you close the project, open another one or start a PDF import or export;
+- you turn off **Keep worker processes ready for the next batch** under
+  **Tools > Settings ... > Processing**.
+
+On macOS the program can't tell how much memory is free, so the worker processes
+always end with the batch.
+
 When a batch completes
 ----------------------
 

@@ -132,6 +132,8 @@ class SettingsDialog(QtWidgets.QDialog):
             ui, check, "blackOnWhiteDetectionAtOutputCB"
         )
 
+        self._keep_workers_cb = get_cwidget(ui, check, "keepBatchWorkersCB")
+
         self._highlight_deviation_cb = get_cwidget(ui, check, "highlightDeviationCB")
         self._deskew_deviation_coef = get_cwidget(ui, double, "deskewDeviationCoefSB")
         self._deskew_deviation_thresh = get_cwidget(
@@ -227,6 +229,8 @@ class SettingsDialog(QtWidgets.QDialog):
             settings.black_on_white_detection_output
         )
         self._black_on_white_output_cb.setEnabled(self._black_on_white_cb.isChecked())
+
+        self._keep_workers_cb.setChecked(settings.keep_batch_workers)
 
         self._highlight_deviation_cb.setChecked(settings.highlight_deviation)
         for coef, thresh, deviation in self._deviation_rows(settings):
@@ -337,6 +341,8 @@ class SettingsDialog(QtWidgets.QDialog):
         settings.black_on_white_detection_output = (
             self._black_on_white_output_cb.isChecked()
         )
+
+        settings.keep_batch_workers = self._keep_workers_cb.isChecked()
 
         settings.highlight_deviation = self._highlight_deviation_cb.isChecked()
         settings.deskew_deviation = self._deviation(
