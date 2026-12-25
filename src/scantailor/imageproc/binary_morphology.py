@@ -7,6 +7,11 @@ import numpy as np
 from numpy.typing import NDArray
 
 from scantailor.imageproc.packed_mask import PackedMask
+from scantailor.imageproc.row_bands import row_bands
+
+# Bytes of a strip of rows that windows along them are combined in. The strip and
+# its two buffers fit in a core's L2 cache.
+_WINDOWS_STRIP_BYTES = 64 << 10
 
 
 def open_brick(
@@ -32,11 +37,20 @@ def open_brick(
     # A rectangle is named by its top left pixel. With the image extended by
     # the rectangle less one pixel, every rectangle that covers a pixel of the
     # image has a name, and the ones covering a pixel end at its own name.
-    fits = extended(black, width - 1, width - 1, 1, black_surroundings)
-    fits = all_in_windows(fits, width, 1)
-    fits = extended(fits, height - 1, height - 1, 0, black_surroundings)
-    fits = all_in_windows(fits, height, 0)
-    return any_in_windows(any_in_windows(fits, width, 1), height, 0)
+    # The longer side goes first, as it is the likelier one to fit nowhere.
+    sides = sorted(((width, 1), (height, 0)), reverse=True)
+    fits = black
+    for length, axis in sides:
+        fits = all_in_windows(
+            extended(fits, length - 1, length - 1, axis, black_surroundings),
+            length,
+            axis,
+        )
+        if not fits.any():
+            return np.zeros_like(black)
+    for length, axis in sides:
+        fits = any_in_windows(fits, length, axis)
+    return fits
 
 
 def extended(
@@ -77,7 +91,7 @@ def all_in_windows(
         NDArray[np.bool_]: New mask, ``length - 1`` shorter along ``axis``:
             only the windows that lie inside ``mask``.
     """
-    return _over_windows(np.logical_and, mask, length, axis)
+    return _over_windows(np.bitwise_and, mask, length, axis)
 
 
 def any_in_windows(
@@ -94,7 +108,7 @@ def any_in_windows(
         NDArray[np.bool_]: New mask, ``length - 1`` shorter along ``axis``:
             only the windows that lie inside ``mask``.
     """
-    return _over_windows(np.logical_or, mask, length, axis)
+    return _over_windows(np.bitwise_or, mask, length, axis)
 
 
 def _over_windows(
@@ -103,8 +117,8 @@ def _over_windows(
     """Combine every pixel with the ``length - 1`` pixels after it along an axis.
 
     Two windows side by side, or overlapping, make a longer one, so the passes
-    number the binary logarithm of ``length`` and each is one operation on the
-    whole image. OpenCV's erosion costs in proportion to the length instead.
+    number the binary logarithm of ``length``. OpenCV's erosion costs in
+    proportion to the length instead.
     """
     if length <= 1:
         return mask.copy()
@@ -112,19 +126,31 @@ def _over_windows(
     kept = mask.shape[axis] - (length - 1)
     if kept <= 0 or mask.size == 0:
         return np.zeros((rows, max(kept, 0)) if axis else (max(kept, 0), cols), bool)
-    # In the flat image a step along a row runs on into the next row. That
-    # spoils only the windows crossing the end of a row, which are dropped.
-    stride = 1 if axis else cols
-    flat = np.ascontiguousarray(mask).reshape(-1)
+    steps = []
     covered = 1
     while covered < length:
-        step = min(covered, length - covered)
-        flat = combine(flat[: -step * stride], flat[step * stride :])
-        covered += step
+        steps.append(min(covered, length - covered))
+        covered += steps[-1]
     if not axis:
-        return flat.reshape(kept, cols)
-    flat = np.concatenate([flat, np.zeros(length - 1, dtype=np.bool_)])
-    return np.ascontiguousarray(flat.reshape(rows, cols)[:, :kept])
+        packed = np.packbits(mask, axis=1)
+        for step in steps:
+            packed = combine(packed[:-step], packed[step:])
+        return np.unpackbits(packed, axis=1, count=cols).view(np.bool_)
+
+    combined = np.empty((rows, kept), dtype=np.bool_)
+    strips = row_bands(rows, 0, cols, band_bytes=_WINDOWS_STRIP_BYTES)
+    tallest = max(strip.stop - strip.first for strip in strips)
+    passes = np.empty((2, tallest, cols), dtype=np.bool_)
+    for strip in strips:
+        # In the flat strip a step along a row runs on into the next row. That
+        # spoils only the windows crossing the end of a row, which are dropped.
+        flat = np.ascontiguousarray(mask[strip.rows]).reshape(-1)
+        for index, step in enumerate(steps):
+            out = passes[index % 2].reshape(-1)[: flat.size - step]
+            flat = combine(flat[:-step], flat[step:], out=out)
+        last = passes[(len(steps) - 1) % 2]
+        combined[strip.rows] = last[: strip.stop - strip.first, :kept]
+    return combined
 
 
 def seed_fill(seed: NDArray[np.bool_], mask: NDArray[np.bool_]) -> NDArray[np.bool_]:
