@@ -1464,6 +1464,14 @@ You should remove them from the project.</source>
         <source>The next batch starts sooner. The worker processes end after five minutes without a batch, or earlier when memory runs short.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Keep decoded scans in temporary files during a batch</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A batch to black and white output decodes each scan once instead of twice. It keeps a gray copy of about 9 MB for a 300 dpi page in the temporary folder until the batch ends.</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>StageListView</name>

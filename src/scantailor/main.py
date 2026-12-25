@@ -14,6 +14,7 @@ from .app.qt_messages import install_qt_message_handler
 from .app.ui.MainWindow import MainWindowManager
 from .app.ui.theme import apply_theme
 from .core import diagnostics
+from .core.kept_scans import delete_abandoned_scans
 from .core.portable import portable_folder
 from .core.settings import ApplicationSettings
 from .translations import TRANSLATIONS_DIR, load_translation, locale_for_language
@@ -211,6 +212,7 @@ def main() -> int:
         int: The exit code of the Qt event loop.
     """
     session = diagnostics.configure_logging("gui", stderr_level="INFO")
+    delete_abandoned_scans()
     logger.info("PySide6 {} / Qt {}", PySide6.__version__, QtCore.qVersion())
     restore_qt_handler = install_qt_message_handler()
     setup_qcore()

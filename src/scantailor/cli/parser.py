@@ -79,6 +79,14 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--workers", type=int, help="worker processes (default: CPU count)"
     )
+    run.add_argument(
+        "--no-temp-scans",
+        dest="keep_scans",
+        action="store_const",
+        const=False,
+        help="decode each scan twice instead of keeping it in a temporary file "
+        "in between",
+    )
 
     export = commands.add_parser("export", help="write processed output elsewhere")
     export_kinds = export.add_subparsers(

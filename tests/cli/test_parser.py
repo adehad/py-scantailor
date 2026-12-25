@@ -56,6 +56,11 @@ def test_run_reads_worker_count_and_defaults_to_none() -> None:
     assert parse("run", "p.json", "--workers", "3").workers == 3
 
 
+def test_run_leaves_keeping_scans_to_the_settings_unless_told_not_to():
+    assert parse("run", "p.json").keep_scans is None
+    assert parse("run", "p.json", "--no-temp-scans").keep_scans is False
+
+
 def test_options_show_takes_only_the_project() -> None:
     args = parse("options", "show", "p.json")
 

@@ -3332,6 +3332,18 @@ Sie sollten sie aus dem Projekt entfernen.</translation>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Die nächste Stapelverarbeitung startet schneller. Die Arbeitsprozesse enden nach fünf Minuten ohne Stapelverarbeitung oder früher, wenn der Speicher knapp wird.</translation>
     </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="588"/>
+        <source>Keep decoded scans in temporary files during a batch</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Dekodierte Scans während einer Stapelverarbeitung in temporären Dateien behalten</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="585"/>
+        <source>A batch to black and white output decodes each scan once instead of twice. It keeps a gray copy of about 9 MB for a 300 dpi page in the temporary folder until the batch ends.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Eine Stapelverarbeitung mit Schwarzweiß-Ausgabe dekodiert jeden Scan nur einmal statt zweimal. Bis zum Ende der Stapelverarbeitung liegt eine Graukopie von etwa 9 MB je Seite mit 300 dpi im temporären Ordner.</translation>
+    </message>
 </context>
 <context>
     <name>StageListView</name>

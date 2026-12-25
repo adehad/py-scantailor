@@ -34,6 +34,11 @@ Batch processing
 
 .. automodule:: scantailor.core.batch
 
+Kept scans
+----------
+
+.. automodule:: scantailor.core.kept_scans
+
 Output reuse
 ------------
 

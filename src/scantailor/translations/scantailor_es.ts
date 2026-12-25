@@ -3320,6 +3320,18 @@ Debería elimnarlos del proyecto.</translation>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>El siguiente lote empieza antes. Los procesos de trabajo terminan tras cinco minutos sin ningún lote, o antes si falta memoria.</translation>
     </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="588"/>
+        <source>Keep decoded scans in temporary files during a batch</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Conservar los escaneos descodificados en archivos temporales durante un lote</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="585"/>
+        <source>A batch to black and white output decodes each scan once instead of twice. It keeps a gray copy of about 9 MB for a 300 dpi page in the temporary folder until the batch ends.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Un lote con salida en blanco y negro descodifica cada escaneo una vez en lugar de dos. Guarda una copia en gris de unos 9 MB por página de 300 ppp en la carpeta temporal hasta que termina el lote.</translation>
+    </message>
 </context>
 <context>
     <name>StageListView</name>

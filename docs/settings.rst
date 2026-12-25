@@ -132,6 +132,13 @@ greyed out. This build does not act on them, so they keep their stored values.
        a batch, so the next batch starts sooner. See :ref:`idle-workers`. On by
        default.
      - Turn it off to have the memory back as soon as a batch ends.
+   * - Keep decoded scans in temporary files during a batch
+     - A batch reads each scan twice, first to measure the page and then to render
+       it. With this option it keeps a gray copy in the temporary folder in
+       between, for pages in **Black and White** mode, and saves the second
+       decode. See :ref:`temporary-scans`. On by default.
+     - Turn it off if a batch must not write copies of your scans to the
+       temporary folder.
    * - Highlight the thumbnails of pages with high deviation
      - Marks the thumbnails of pages that stand out from the others with a red
        asterisk. The same as the **Highlight deviation** button in the thumbnail
