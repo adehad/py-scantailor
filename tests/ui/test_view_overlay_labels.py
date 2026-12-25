@@ -1,10 +1,7 @@
 """What the Output view lays over its page: labels, and a spinner while a tab waits."""
 
-from collections.abc import Iterator
-
 import numpy as np
 import pytest
-import shiboken6
 from PySide6 import QtCore, QtGui, QtWidgets
 from pytestqt.qtbot import QtBot
 
@@ -25,26 +22,11 @@ PAGE_SIZE = 400
 
 
 @pytest.fixture(params=[("light", LIGHT), ("dark", DARK)], ids=["light", "dark"])
-def scheme(
-    request: pytest.FixtureRequest,
-    qapp: QtWidgets.QApplication,
-    monkeypatch: pytest.MonkeyPatch,
-) -> Iterator[Tokens]:
-    """The application in one colour scheme, restored afterwards."""
+def scheme(request: pytest.FixtureRequest, qapp: QtWidgets.QApplication) -> Tokens:
+    """The application in one colour scheme."""
     name, tokens = request.param
-    monkeypatch.delenv(theme.THEME_ENV_VAR, raising=False)
-    style = qapp.style().name()
-    palette = qapp.palette()
-    font = qapp.font()
     theme.apply_theme(qapp, name)
-    yield tokens
-    controller = qapp.findChild(QtCore.QObject, "scantailorThemeController")
-    if controller is not None:
-        shiboken6.delete(controller)
-    qapp.setStyleSheet("")
-    qapp.setStyle(style)
-    qapp.setPalette(palette)
-    qapp.setFont(font)
+    return tokens
 
 
 @pytest.fixture

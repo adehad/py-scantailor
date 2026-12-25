@@ -297,9 +297,7 @@ class TestSettingsDialog:
         qtbot: QtBot,
         qapp: QtWidgets.QApplication,
         config: pathlib.Path,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.delenv(theme.THEME_ENV_VAR, raising=False)
         theme.apply_theme(qapp, "light")
         QtCore.QSettings().setValue(theme.SETTINGS_KEY, "light")
         dialog = SettingsDialog(ApplicationSettings())
@@ -314,7 +312,6 @@ class TestSettingsDialog:
             cancel(dlg)
 
         exec_while(dialog, drive)
-        theme.apply_theme(qapp, theme.AUTO)
 
     @pytest.mark.parametrize("close", ["cancel button", "escape", "window close"])
     def test_closing_without_accepting_brings_back_the_earlier_scheme(
@@ -322,10 +319,8 @@ class TestSettingsDialog:
         qtbot: QtBot,
         qapp: QtWidgets.QApplication,
         config: pathlib.Path,
-        monkeypatch: pytest.MonkeyPatch,
         close: str,
     ) -> None:
-        monkeypatch.delenv(theme.THEME_ENV_VAR, raising=False)
         theme.apply_theme(qapp, "light")
         QtCore.QSettings().setValue(theme.SETTINGS_KEY, "light")
         dialog = SettingsDialog(ApplicationSettings())
@@ -346,16 +341,13 @@ class TestSettingsDialog:
         assert exec_while(dialog, drive) == QtWidgets.QDialog.DialogCode.Rejected
         assert window_lightness(qapp) == light
         assert QtCore.QSettings().value(theme.SETTINGS_KEY) == "light"
-        theme.apply_theme(qapp, theme.AUTO)
 
     def test_accepting_keeps_the_previewed_scheme(
         self,
         qtbot: QtBot,
         qapp: QtWidgets.QApplication,
         config: pathlib.Path,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.delenv(theme.THEME_ENV_VAR, raising=False)
         theme.apply_theme(qapp, "light")
         QtCore.QSettings().setValue(theme.SETTINGS_KEY, "light")
         dialog = SettingsDialog(ApplicationSettings())
@@ -371,16 +363,13 @@ class TestSettingsDialog:
 
         assert window_lightness(qapp) < light
         assert QtCore.QSettings().value(theme.SETTINGS_KEY) == "dark"
-        theme.apply_theme(qapp, theme.AUTO)
 
     def test_hover_highlight_is_neutral_until_the_accent_is_chosen(
         self,
         qtbot: QtBot,
         qapp: QtWidgets.QApplication,
         config: pathlib.Path,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.delenv(theme.THEME_ENV_VAR, raising=False)
         theme.apply_theme(qapp, "light")
         neutral = "QToolButton#groupHeader:pressed { background: rgba(42, 38, 32"
         assert neutral in qapp.styleSheet()
@@ -398,7 +387,6 @@ class TestSettingsDialog:
         assert QtCore.QSettings().value(theme.HOVER_KEY) == theme.ACCENT
         accent = "QToolButton#groupHeader:pressed { background: rgba(47, 111, 237"
         assert accent in qapp.styleSheet()
-        theme.apply_theme(qapp, theme.AUTO)
 
     def test_cancel_leaves_settings_untouched(
         self, qtbot: QtBot, config: pathlib.Path
@@ -422,9 +410,7 @@ class TestSettingsDialog:
         qtbot: QtBot,
         qapp: QtWidgets.QApplication,
         config: pathlib.Path,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.delenv(theme.THEME_ENV_VAR, raising=False)
         lightness = {}
         for mode in ("light", "dark"):
             dialog = SettingsDialog(ApplicationSettings())
@@ -439,7 +425,6 @@ class TestSettingsDialog:
             assert QtCore.QSettings().value(theme.SETTINGS_KEY) == mode
             lightness[mode] = qapp.palette().window().color().lightness()
         assert lightness["light"] > lightness["dark"]
-        theme.apply_theme(qapp, theme.AUTO)
 
 
 class TestDefaultParamsDialog:

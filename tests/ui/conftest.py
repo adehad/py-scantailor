@@ -15,9 +15,11 @@ from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from pytestqt.qtbot import QtBot
 
 from scantailor.app._ui import resources_rc
+from scantailor.app.ui import icons, theme
 from scantailor.app.ui.dialogs.project_files import ProjectFilesDialog
 from scantailor.app.ui.MainWindow import MainWindowManager, SaveChoice
 from scantailor.app.ui.stage_panels import StagePanels
+from scantailor.app.ui.theme.tokens import LIGHT, set_active_tokens
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.main import setup_qcore
 
@@ -204,6 +206,30 @@ def no_translation_outlives_its_test(
     for translator in qapp.findChildren(QtCore.QTranslator):
         qapp.removeTranslator(translator)
         translator.setParent(None)
+
+
+@pytest.fixture(autouse=True)
+def no_theme_outlives_its_test(
+    qapp: QtWidgets.QApplication, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """Take the theme off the application again, such as after the settings window.
+
+    A theme left on would restyle the widgets of later tests on the same worker,
+    and a test of applying it would find it already there.
+    """
+    monkeypatch.delenv(theme.THEME_ENV_VAR, raising=False)
+    style, palette, font = qapp.style().name(), qapp.palette(), qapp.font()
+    yield
+    controller = qapp.findChild(QtCore.QObject, "scantailorThemeController")
+    if controller is None:
+        return
+    shiboken6.delete(controller)
+    qapp.setStyleSheet("")
+    qapp.setStyle(style)
+    qapp.setPalette(palette)
+    qapp.setFont(font)
+    set_active_tokens(LIGHT)
+    icons.set_semantic_colors(QtGui.QColor(LIGHT.positive), QtGui.QColor(LIGHT.danger))
 
 
 @pytest.fixture(autouse=True)

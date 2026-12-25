@@ -4,7 +4,6 @@ import pathlib
 import re
 
 import pytest
-import shiboken6
 from PySide6 import QtCore, QtGui, QtSvg, QtWidgets
 
 from scantailor.app.ui import icons, theme
@@ -148,20 +147,10 @@ def test_binder_ignores_buttons_without_the_property(palette_app, qtbot):
 
 
 @pytest.fixture
-def themed_app(qapp: QtWidgets.QApplication):
+def themed_app(qapp: QtWidgets.QApplication) -> QtWidgets.QApplication:
     """Application with the theme (and so the icon binder) installed."""
-    original = qapp.palette()
-    style = qapp.style().name()
-    font = qapp.font()
     theme.apply_theme(qapp, "light")
-    yield qapp
-    controller = qapp.findChild(QtCore.QObject, "scantailorThemeController")
-    if controller is not None:
-        shiboken6.delete(controller)
-    qapp.setStyleSheet("")
-    qapp.setStyle(style)
-    qapp.setPalette(original)
-    qapp.setFont(font)
+    return qapp
 
 
 def test_main_window_toolbar_buttons_get_palette_icons_from_the_form(
@@ -190,26 +179,15 @@ def test_main_window_toolbar_buttons_get_palette_icons_from_the_form(
         assert (off != on) == (name in toggles), name
 
 
-def test_icon_label_redraws_when_the_look_switches_scheme(qapp, qtbot, monkeypatch):
-    monkeypatch.delenv(theme.THEME_ENV_VAR, raising=False)
-    original = (qapp.palette(), qapp.style().name(), qapp.font())
-    try:
-        theme.apply_theme(qapp, "light")
-        label = icons.IconLabel("arrow-up", 24)
-        qtbot.addWidget(label)
-        label.show()
-        assert ink_color(label.pixmap()).name() == LIGHT.text
-        theme.apply_theme(qapp, "dark")
-        assert ink_color(label.pixmap()).name() == DARK.text
-        assert label.size() == SIZE
-    finally:
-        controller = qapp.findChild(QtCore.QObject, "scantailorThemeController")
-        if controller is not None:
-            shiboken6.delete(controller)
-        qapp.setStyleSheet("")
-        qapp.setStyle(original[1])
-        qapp.setPalette(original[0])
-        qapp.setFont(original[2])
+def test_icon_label_redraws_when_the_look_switches_scheme(qapp, qtbot):
+    theme.apply_theme(qapp, "light")
+    label = icons.IconLabel("arrow-up", 24)
+    qtbot.addWidget(label)
+    label.show()
+    assert ink_color(label.pixmap()).name() == LIGHT.text
+    theme.apply_theme(qapp, "dark")
+    assert ink_color(label.pixmap()).name() == DARK.text
+    assert label.size() == SIZE
 
 
 def test_every_glyph_file_is_a_valid_svg_drawn_with_current_colour():
@@ -281,27 +259,9 @@ def dominant_colors(pixmap: QtGui.QPixmap) -> set[str]:
     }
 
 
-@pytest.fixture
-def scheme_app(qapp: QtWidgets.QApplication, monkeypatch):
-    """Application with the real theme, restored afterwards."""
-    monkeypatch.delenv(theme.THEME_ENV_VAR, raising=False)
-    original = (qapp.palette(), qapp.style().name(), qapp.font())
-    yield qapp
-    controller = qapp.findChild(QtCore.QObject, "scantailorThemeController")
-    if controller is not None:
-        shiboken6.delete(controller)
-    qapp.setStyleSheet("")
-    qapp.setStyle(original[1])
-    qapp.setPalette(original[0])
-    qapp.setFont(original[2])
-    icons.set_semantic_colors(QtGui.QColor("#008a1a"), QtGui.QColor("#d92d20"))
-
-
 @pytest.mark.parametrize("name", ["insert-before", "insert-after", "insert-here"])
-def test_positive_accent_is_green_in_normal_and_disabled_ink_when_disabled(
-    scheme_app, name
-):
-    theme.apply_theme(scheme_app, "light")
+def test_positive_accent_is_green_in_normal_and_disabled_ink_when_disabled(qapp, name):
+    theme.apply_theme(qapp, "light")
     glyph = icons.icon(name)
     normal = dominant_colors(glyph.pixmap(SIZE, Mode.Normal))
     disabled = dominant_colors(glyph.pixmap(SIZE, Mode.Disabled))
@@ -312,48 +272,48 @@ def test_positive_accent_is_green_in_normal_and_disabled_ink_when_disabled(
     assert disabled == {dim}
 
 
-def test_positive_accent_takes_the_dark_green_in_dark_mode(scheme_app):
-    theme.apply_theme(scheme_app, "dark")
+def test_positive_accent_takes_the_dark_green_in_dark_mode(qapp):
+    theme.apply_theme(qapp, "dark")
     colors = dominant_colors(icons.icon("insert-before").pixmap(SIZE, Mode.Normal))
     assert DARK.positive in colors
     assert LIGHT.positive not in colors
 
 
 @pytest.mark.parametrize("name", ["trash-2", "circle-stop", "archive"])
-def test_danger_tint_colours_the_whole_glyph_except_when_disabled(scheme_app, name):
-    theme.apply_theme(scheme_app, "light")
+def test_danger_tint_colours_the_whole_glyph_except_when_disabled(qapp, name):
+    theme.apply_theme(qapp, "light")
     glyph = icons.icon(name, tint="danger")
     assert dominant_colors(glyph.pixmap(SIZE, Mode.Normal)) == {LIGHT.danger}
     assert dominant_colors(glyph.pixmap(SIZE, Mode.Active)) == {LIGHT.danger}
     assert dominant_colors(glyph.pixmap(SIZE, Mode.Disabled)) == {LIGHT.text_disabled}
 
 
-def test_accent_tint_follows_the_palette_accent(scheme_app):
-    theme.apply_theme(scheme_app, "dark")
+def test_accent_tint_follows_the_palette_accent(qapp):
+    theme.apply_theme(qapp, "dark")
     glyph = icons.icon("archive-restore", tint="accent")
     assert dominant_colors(glyph.pixmap(SIZE, Mode.Normal)) == {DARK.accent}
 
 
-def test_unknown_tint_is_rejected(scheme_app):
+def test_unknown_tint_is_rejected(qapp):
     with pytest.raises(ValueError, match="tint"):
         icons.icon("trash-2", tint="purple")  # type: ignore[arg-type]
 
 
-def test_scheme_switch_recolours_semantic_parts_of_a_live_button(scheme_app, qtbot):
-    theme.apply_theme(scheme_app, "light")
+def test_scheme_switch_recolours_semantic_parts_of_a_live_button(qapp, qtbot):
+    theme.apply_theme(qapp, "light")
     button = QtWidgets.QToolButton()
     qtbot.addWidget(button)
     button.setIcon(icons.icon("insert-after"))
     button.setIconSize(SIZE)
     assert LIGHT.positive in dominant_colors(button.icon().pixmap(SIZE))
-    theme.apply_theme(scheme_app, "dark")
+    theme.apply_theme(qapp, "dark")
     after = dominant_colors(button.icon().pixmap(SIZE))
     assert DARK.positive in after
     assert DARK.text in after
 
 
-def test_binder_applies_the_tint_property(scheme_app, qtbot):
-    theme.apply_theme(scheme_app, "light")
+def test_binder_applies_the_tint_property(qapp, qtbot):
+    theme.apply_theme(qapp, "light")
     button = QtWidgets.QToolButton()
     qtbot.addWidget(button)
     button.setProperty(icons.ICON_NAME_PROPERTY, "trash-2")

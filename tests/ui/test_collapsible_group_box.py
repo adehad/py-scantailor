@@ -1,7 +1,6 @@
 """Tests for the group box that folds from its whole header row."""
 
 import pytest
-import shiboken6
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from scantailor.app.ui import theme
@@ -12,21 +11,10 @@ from tests.ui.conftest import flush_events
 
 
 @pytest.fixture
-def app(qapp: QtWidgets.QApplication, monkeypatch):
-    """Application in the light look, restored afterwards."""
-    monkeypatch.delenv(theme.THEME_ENV_VAR, raising=False)
-    style = qapp.style().name()
-    palette = qapp.palette()
-    font = qapp.font()
+def app(qapp: QtWidgets.QApplication) -> QtWidgets.QApplication:
+    """Application in the light look."""
     theme.apply_theme(qapp, "light")
-    yield qapp
-    controller = qapp.findChild(QtCore.QObject, "scantailorThemeController")
-    if controller is not None:
-        shiboken6.delete(controller)
-    qapp.setStyleSheet("")
-    qapp.setStyle(style)
-    qapp.setPalette(palette)
-    qapp.setFont(font)
+    return qapp
 
 
 @pytest.fixture
