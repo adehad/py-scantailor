@@ -1770,14 +1770,14 @@ def _morphological_smooth(
         NDArray[np.uint8]: New binary image, 0 for ink and 255 for background.
     """
     ink = hit_miss_replace(
-        PackedMask.of(binary == 0),
+        ~PackedMask.of(binary),
         [
             turned
             for pattern in _EDGE_SMOOTHING_PATTERNS
             for turned in all_directions(pattern)
         ],
     )
-    smoothed = PackedMask(~ink.bits, ink.width).bilevel()
+    smoothed = (~ink).bilevel()
     if dbg is not None:
         dbg.add(smoothed, "edges_smoothed")
     return smoothed
