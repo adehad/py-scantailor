@@ -7,8 +7,8 @@ rectangles, gives the same answer on the squeezed mask, for a fraction of the
 pixels.
 """
 
+from collections.abc import Iterator
 from dataclasses import dataclass
-from functools import cached_property
 
 import cv2
 import numpy as np
@@ -31,16 +31,6 @@ class Squeezed:
     mask: NDArray[np.bool_]
     row_edges: NDArray[np.intp]
     column_edges: NDArray[np.intp]
-
-    @cached_property
-    def row_of(self) -> NDArray[np.intp]:
-        """Row of ``mask`` that holds each row of the full mask."""
-        return np.repeat(np.arange(len(self.mask)), np.diff(self.row_edges))
-
-    @cached_property
-    def column_of(self) -> NDArray[np.intp]:
-        """Column of ``mask`` that holds each column of the full mask."""
-        return np.repeat(np.arange(self.mask.shape[1]), np.diff(self.column_edges))
 
 
 def squeeze(mask: NDArray[np.bool_]) -> Squeezed:
@@ -69,109 +59,71 @@ def _run_starts(differs_from_previous: NDArray[np.bool_]) -> NDArray[np.intp]:
     return np.concatenate([[0], np.flatnonzero(differs_from_previous) + 1])
 
 
-class Blocks:
-    """The 4-connected blocks of a mask, numbered from 1 as OpenCV numbers them.
-
-    Attributes:
-        count (int): Number of blocks, plus one for the background.
-        boxes (numpy.ndarray of numpy.int64): Left, top, width and height of
-            each block in pixels, one row per number; row 0 is unused.
-    """
-
-    def __init__(self, mask: NDArray[np.bool_]) -> None:
-        """Label the blocks of ``mask``, which has at least one pixel."""
-        self._squeezed = squeeze(mask)
-        # The statistics alone cost 40 instructions a pixel of a full page.
-        self.count, labels, stats, _ = cv2.connectedComponentsWithStats(
-            self._squeezed.mask.view(np.uint8), connectivity=4
-        )
-        self._labels: NDArray[np.int32] = np.asarray(labels, dtype=np.int32)
-        # A mask without background gives the background no box.
-        stats[0] = 0
-        self._rows = stats[:, [cv2.CC_STAT_TOP, cv2.CC_STAT_HEIGHT]].astype(np.intp)
-        left, width = stats[:, cv2.CC_STAT_LEFT], stats[:, cv2.CC_STAT_WIDTH]
-        top, height = self._rows.T
-        rows, columns = self._squeezed.row_edges, self._squeezed.column_edges
-        self.boxes = np.stack(
-            [
-                columns[left],
-                rows[top],
-                columns[left + width] - columns[left],
-                rows[top + height] - rows[top],
-            ],
-            axis=1,
-        )
-
-    def of(
-        self, row: NDArray[np.integer], column: NDArray[np.integer]
-    ) -> NDArray[np.int32]:
-        """Return the block of each given pixel, 0 for a pixel in none."""
-        squeezed = self._squeezed
-        return self._labels[squeezed.row_of[row], squeezed.column_of[column]]
-
-    def window(self, rows: slice, columns: slice) -> NDArray[np.int32]:
-        """Return the block of every pixel of a window of the mask.
-
-        Args:
-            rows (slice): Rows of the window, with a start and a stop.
-            columns (slice): Columns of the window, with a start and a stop.
-
-        Returns:
-            NDArray[np.int32]: New array of the window's shape.
-        """
-        squeezed = self._squeezed
-        held_rows, heights = _held(squeezed.row_edges, squeezed.row_of, rows)
-        held_columns, widths = _held(squeezed.column_edges, squeezed.column_of, columns)
-        # Repeating whole rows and columns is a copy; indexing each pixel is not.
-        wide = np.repeat(self._labels[held_rows, held_columns], widths, axis=1)
-        return np.repeat(wide, heights, axis=0)
-
-    def pixels_per_row(self) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
-        """Count the pixels of every block on each row of its box.
-
-        Returns:
-            tuple[NDArray[np.int64], NDArray[np.int64]]: The counts, block
-                after block and each from its top row down, and where each
-                block's rows start in them, ending with the total.
-        """
-        squeezed = self._squeezed
-        top, height = self._rows.T
-        start = np.concatenate([[0], np.cumsum(height)])
-        # One count for each squeezed row of each block, then once per pixel row.
-        owner = np.repeat(np.arange(self.count), height)
-        squeezed_row = np.arange(owner.size) - start[owner] + top[owner]
-        cell_row, cell_column = np.nonzero(self._labels)
-        block = self._labels[cell_row, cell_column]
-        counts = np.bincount(
-            start[block] + cell_row - top[block],
-            weights=np.diff(squeezed.column_edges)[cell_column],
-            minlength=owner.size,
-        )
-        pixel_rows = np.diff(squeezed.row_edges)[squeezed_row]
-        heights = self.boxes[:, 3]
-        return (
-            np.repeat(counts, pixel_rows).astype(np.int64),
-            np.concatenate([[0], np.cumsum(heights)]),
-        )
-
-
-def _held(
-    edges: NDArray[np.intp], held_in: NDArray[np.intp], wanted: slice
-) -> tuple[slice, NDArray[np.intp]]:
-    """Find the squeezed lines that hold a stretch of full lines.
+def blocks_of(
+    mask: NDArray[np.bool_],
+) -> Iterator[tuple[tuple[slice, slice], NDArray[np.bool_]]]:
+    """Yield the 4-connected blocks of a mask one by one.
 
     Args:
-        edges (NDArray[np.intp]): First full line of each squeezed line, then
-            the number of full lines.
-        held_in (NDArray[np.intp]): Squeezed line of each full line.
-        wanted (slice): Full lines, with a start and a stop.
+        mask (numpy.ndarray of numpy.bool): 2-D mask with at least one pixel. Not
+            modified.
+
+    Yields:
+        tuple[tuple[slice, slice], numpy.ndarray of numpy.bool]: The rows and
+            columns of the box around a block, and which pixels of the box are
+            the block's own. Another block may reach into the box.
+    """
+    squeezed, labels, boxes = _labelled(mask)
+    row_edges, column_edges = squeezed.row_edges, squeezed.column_edges
+    for label, (left, top, width, height) in enumerate(boxes.tolist(), start=1):
+        right, bottom = left + width, top + height
+        own = labels[top:bottom, left:right] == label
+        # Repeating whole rows and columns is a copy; indexing each pixel is not.
+        own = np.repeat(own, np.diff(column_edges[left : right + 1]), axis=1)
+        own = np.repeat(own, np.diff(row_edges[top : bottom + 1]), axis=0)
+        rows = slice(int(row_edges[top]), int(row_edges[bottom]))
+        columns = slice(int(column_edges[left]), int(column_edges[right]))
+        yield (rows, columns), own
+
+
+def longest_block_side(mask: NDArray[np.bool_]) -> int:
+    """Measure the longest side of the boxes around the blocks of a mask.
+
+    Args:
+        mask (numpy.ndarray of numpy.bool): 2-D mask with at least one pixel. Not
+            modified.
 
     Returns:
-        tuple[slice, NDArray[np.intp]]: The squeezed lines, and how many of
-            the wanted lines each holds.
+        int: Width or height in pixels, 0 when there is no block.
     """
-    if wanted.stop <= wanted.start:
-        return slice(0, 0), np.empty(0, dtype=np.intp)
-    held = slice(held_in[wanted.start], held_in[wanted.stop - 1] + 1)
-    bounds = np.clip(edges[held.start : held.stop + 1], wanted.start, wanted.stop)
-    return held, np.diff(bounds)
+    squeezed, _, boxes = _labelled(mask)
+    left, top, width, height = boxes.T
+    widths = squeezed.column_edges[left + width] - squeezed.column_edges[left]
+    heights = squeezed.row_edges[top + height] - squeezed.row_edges[top]
+    return int(np.maximum(widths, heights).max(initial=0))
+
+
+def _labelled(
+    mask: NDArray[np.bool_],
+) -> tuple[Squeezed, NDArray[np.int32], NDArray[np.int32]]:
+    """Number the 4-connected blocks of a mask from 1 on its squeezed mask.
+
+    Args:
+        mask (numpy.ndarray of numpy.bool): 2-D mask with at least one pixel. Not
+            modified.
+
+    Returns:
+        tuple[Squeezed, NDArray[np.int32], NDArray[np.int32]]: The squeezed mask,
+            the number of the block at each of its pixels, and the left, top, width
+            and height there of each block, block 1 first.
+    """
+    squeezed = squeeze(mask)
+    # The statistics alone cost 40 instructions a pixel of a full page.
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(
+        squeezed.mask.view(np.uint8), connectivity=4
+    )
+    return (
+        squeezed,
+        np.asarray(labels, dtype=np.int32),
+        np.asarray(stats[1:, : cv2.CC_STAT_AREA], dtype=np.int32),
+    )

@@ -319,8 +319,9 @@ def _short_page_with_marks(*marks: tuple[int, int, int, int]) -> np.ndarray:
 class TestMarkFarBelowTheText:
     """The text ends 740 px above the marks, much further than any edge is from them."""
 
-    def test_a_page_number_clear_of_the_edges_is_kept(self):
-        page = _short_page_with_marks((640, 1080, 24, 17))
+    @pytest.mark.parametrize("width", [24, 6], ids=["two_digits", "a_lone_1"])
+    def test_a_page_number_clear_of_the_edges_is_kept(self, width):
+        page = _short_page_with_marks((640, 1080, width, 17))
 
         box = find_content_box(page, dpi=150.0).content_box
 
