@@ -69,6 +69,17 @@ class _LabelImage:
         labels = self._labels[rows, cols]
         return values[labels[labels > 0] - 1]
 
+    def at(self, pixels: NDArray[np.intp]) -> NDArray[np.intp]:
+        """Give the component of each of some ink pixels.
+
+        Args:
+            pixels (NDArray[np.intp]): Index of each pixel into the flat image.
+
+        Returns:
+            NDArray[np.intp]: The component of each pixel.
+        """
+        return self._labels.ravel()[pixels].astype(np.intp) - 1
+
 
 class _Runs:
     """``_LabelImage`` as runs of ink, each with the number of its component.
@@ -120,6 +131,13 @@ class _Runs:
             lengths -= np.maximum(left, cols.start)
             np.maximum(lengths, 0, out=lengths)
         return np.repeat(values[self._component[runs]], lengths)
+
+    def at(self, pixels: NDArray[np.intp]) -> NDArray[np.intp]:
+        """Give the component of each of some ink pixels; see ``_LabelImage.at``."""
+        row, column = np.divmod(pixels, self._stride - 1)
+        place = (row * self._stride + column).astype(self._starts.dtype)
+        run = np.searchsorted(self._starts, place, side="right") - 1
+        return self._component[run].astype(np.intp)
 
 
 type InkComponents = _LabelImage | _Runs

@@ -214,6 +214,176 @@ class TestDpiScaling:
         assert np.array_equal(despeckle(page, 0, NORMAL), despeckle(page, 300, NORMAL))
 
 
+def _looks(monkeypatch, page: np.ndarray) -> tuple[int, list[int], list[int]]:
+    """Despeckle a page at 150 dpi and record what was looked at.
+
+    Returns:
+        tuple[int, list[int], list[int]]: The ink pixels left, the marks of each
+            packed look, and the pixels of each look in windows on the page.
+    """
+    packed, on_page = [], []
+    packed_pairs = despeckle_module._packed_pairs
+    page_pairs = despeckle_module._nearest_neighbour_distances
+
+    def counting_marks(_page: object, boxes: np.ndarray, *rest: object) -> object:
+        packed.append(len(boxes))
+        return packed_pairs(_page, boxes, *rest)
+
+    def counting_pixels(_page: object, windows: list, *rest: object) -> object:
+        on_page.append(despeckle_module._area(windows))
+        return page_pairs(_page, windows, *rest)
+
+    monkeypatch.setattr(despeckle_module, "_packed_pairs", counting_marks)
+    monkeypatch.setattr(
+        despeckle_module, "_nearest_neighbour_distances", counting_pixels
+    )
+    left = np.count_nonzero(despeckle(page, 150, NORMAL) == 0)
+    return left, packed, on_page
+
+
+class TestPackedWindows:
+    """Marks are settled in small windows of their own where that is possible."""
+
+    def test_dots_beside_words_are_kept_without_a_window_on_the_page(self, monkeypatch):
+        page = _page(420, 600)
+        for top in range(40, 400, 30):
+            for left in range(40, 560, 30):
+                _ink(page, top, left, 18, 9)
+                _ink(page, top - 5, left + 3, 2, 2)
+
+        left, packed, on_page = _looks(monkeypatch, page)
+
+        assert left == np.count_nonzero(page == 0)
+        assert packed == [despeckle_module._MARKS_TRIED, 152]
+        assert sum(on_page) == 0
+
+    def test_specks_alone_in_their_reach_are_removed_without_a_window_on_the_page(
+        self, monkeypatch
+    ):
+        """Lone specks; one has the block in its window, past its reach."""
+        page = _page(300, 300)
+        _ink(page, 100, 100, 40, 40)
+        for top, left in [(10, 10), (290, 150), (150, 290), (120, 147)]:
+            _ink(page, top, left, 1, 1)
+
+        left, _, on_page = _looks(monkeypatch, page)
+
+        assert left == 1600
+        assert sum(on_page) == 0
+
+    def test_a_speck_with_another_in_its_reach_gets_a_window_on_the_page(
+        self, monkeypatch
+    ):
+        """Neither can be kept, yet each may claim ground the other borders."""
+        page = _page(300, 300)
+        _ink(page, 100, 100, 40, 40)
+        _ink(page, 200, 30, 1, 1)
+        _ink(page, 200, 34, 1, 1)
+
+        left, _, on_page = _looks(monkeypatch, page)
+
+        assert left == 1600
+        assert sum(on_page) > 0
+
+    def test_a_speck_whose_reach_passes_its_first_window_gets_one_that_holds_it(
+        self, monkeypatch
+    ):
+        page = _page(300, 300)
+        _ink(page, 100, 100, 40, 40)
+        _ink(page, 30, 30, 3, 3)
+        for top in (200, 230, 260):
+            _ink(page, top, 250, 1, 1)
+
+        left, packed, on_page = _looks(monkeypatch, page)
+
+        assert left == 1600
+        assert packed == [4, 1]
+        assert sum(on_page) == 0
+
+    def test_a_window_that_holds_a_reach_is_not_made_where_it_costs_too_much(
+        self, monkeypatch
+    ):
+        """The 25 pixel speck would need a window of 71 pixels a side."""
+        page = _page(300, 300)
+        _ink(page, 100, 100, 40, 40)
+        _ink(page, 30, 30, 5, 5)
+        for top in (200, 230, 260):
+            _ink(page, top, 250, 1, 1)
+
+        left, packed, on_page = _looks(monkeypatch, page)
+
+        assert left == 1600
+        assert packed == [4]
+        assert sum(on_page) > 0
+
+    @pytest.mark.parametrize(
+        ("height", "width", "pitch"),
+        [(300, 300, 12), (12, 2000, 400)],
+        ids=["too many marks", "a page narrower than a window"],
+    )
+    def test_marks_that_packed_windows_do_not_suit_get_windows_on_the_page(
+        self, monkeypatch, height, width, pitch
+    ):
+        page = _page(height, width)
+        for top in range(6, height, 20):
+            _ink(page, top, 0, 6, width)
+            for left in range(5, width - 5, pitch):
+                _ink(page, top - 4, left, 2, 2)
+
+        left, packed, on_page = _looks(monkeypatch, page)
+
+        assert left == np.count_nonzero(page == 0)
+        assert packed == []
+        assert sum(on_page) > 0
+
+    def test_only_the_tried_marks_get_windows_where_what_they_leave_open_costs_more(
+        self, monkeypatch
+    ):
+        """Dotted words, and pairs of specks that need wide windows on the page.
+
+        The page then goes on as one that was never looked at.
+        """
+        page = _page(900, 900)
+        for top in range(40, 860, 60):
+            for left in range(20, 860, 120):
+                _ink(page, top, left, 18, 9)
+                _ink(page, top - 5, left + 3, 2, 2)
+                _ink(page, top, left + 60, 1, 1)
+                _ink(page, top, left + 64, 1, 1)
+        settle = despeckle_module._PackedLooks.settle
+        settled = []
+
+        def recording(*args: object) -> object:
+            pairs, unsettled = settle(*args)
+            settled.append((pairs[0].size, np.count_nonzero(~unsettled)))
+            return pairs, unsettled
+
+        monkeypatch.setattr(despeckle_module._PackedLooks, "settle", recording)
+        left, packed, on_page = _looks(monkeypatch, page)
+
+        assert left == 14 * 7 * (18 * 9 + 4)
+        assert packed == [despeckle_module._MARKS_TRIED]
+        assert settled == [(0, 0)]
+        assert sum(on_page) > 0
+
+    def test_the_tried_marks_come_from_all_over_the_page(self, monkeypatch):
+        """Dotted words fill the top, and pairs of specks the rest."""
+        page = _page(900, 900)
+        for top in range(40, 400, 30):
+            for left in range(20, 860, 60):
+                _ink(page, top, left, 18, 9)
+                _ink(page, top - 5, left + 3, 2, 2)
+        for top in range(430, 880, 30):
+            for left in range(20, 860, 60):
+                _ink(page, top, left, 1, 1)
+                _ink(page, top, left + 4, 1, 1)
+
+        left, packed, _ = _looks(monkeypatch, page)
+
+        assert left == 12 * 14 * (18 * 9 + 4)
+        assert packed == [despeckle_module._MARKS_TRIED]
+
+
 def _text_page_with_specks(specks: int) -> np.ndarray:
     rng = np.random.default_rng(0)
     page = _page(3000, 2100)
@@ -326,6 +496,39 @@ def test_a_dense_page_at_600_dpi_is_despeckled_in_bands_within_11_bytes_a_pixel(
         tracemalloc.stop()
 
     assert peak - before <= 11 * page.size
+
+
+def test_marks_in_packed_windows_are_despeckled_within_4_bytes_a_pixel(
+    one_opencv_thread, monkeypatch
+):
+    """Dotted words at 600 dpi; all their windows in one image take 7 bytes a pixel."""
+    page = _page(2400, 1800)
+    for top in range(40, 2300, 130):
+        for left in range(20, 1700, 130):
+            _ink(page, top, left, 60, 30)
+            _ink(page, top - 12, left + 10, 8, 8)
+    packed = []
+    packed_pairs = despeckle_module._packed_pairs
+
+    def counting(_page: object, boxes: np.ndarray, *rest: object) -> object:
+        packed.append(len(boxes))
+        return packed_pairs(_page, boxes, *rest)
+
+    monkeypatch.setattr(despeckle_module, "_packed_pairs", counting)
+    despeckle(page[:300, :300], 600, CAUTIOUS)
+    packed.clear()
+
+    tracemalloc.start()
+    try:
+        before, _ = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        despeckle(page, 600, CAUTIOUS)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert sum(packed) == 18 * 13
+    assert peak - before <= 4 * page.size
 
 
 def test_border_pairs_do_not_depend_on_how_tall_the_strips_are(

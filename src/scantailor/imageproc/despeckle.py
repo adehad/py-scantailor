@@ -16,8 +16,11 @@ which makes its second pass unable to attach anything to a kept component. The
 extra pass is deliberate: it keeps the dots of Arabic letters, the dots of i and
 j and full stops, which the stricter C++ result removes.
 
-Pixels are assigned only in windows around the small marks. Most marks sit right
-beside big ink and are settled in a narrow window; the others get a wide one. A
+Pixels are assigned only in windows around the small marks. Each mark first gets
+a small square window of its own, and these are packed side by side into one
+image, so that a page pays for the pixels around its marks and not for the text
+between them. That settles a dot beside its letter and a speck with nothing in
+reach. The marks still open get windows on the page, narrow and then wide. A
 window counts a border only where no ink outside it could change the border, so
 every distance found is one the whole page would give. What a window can miss is
 a border farther from its two components than ``_WIDE_REACH`` allows, which takes
@@ -54,7 +57,23 @@ _NEAR_REACH = 0.5
 # lose from 0.16 on, because most of their marks need the wide look as well.
 _MAX_NEAR_SHARE = 0.4
 
-# Side of the square tiles that windows are made of, in pixels.
+# Side of the square window that a mark gets before any window on the page, in
+# pixels at 300 dpi: 3 mm, which holds a dot or an accent and the edge of its
+# letter.
+_PACKED_SIDE = 36
+# Marks whose windows are looked at before those of the others. What they leave
+# open tells what the others would: with 64, a page that would leave one mark
+# in twenty open shows none of them once in 27 times. Their windows are wasted
+# on a page that then takes windows on the page instead.
+_MARKS_TRIED = 64
+# What a pixel of a packed window costs, in pixels of a window on the page: 460
+# to 620 instructions against 395, since the windows are cut out and set down.
+_PACKED_PIXEL_COST = 1.25
+# Pixels of one image of packed windows, which keeps its temporaries near 8 MB
+# however many marks a page has. A larger window gets an image of its own.
+_PACKED_PIXELS = 1 << 18
+
+# Side of the square tiles that windows on the page are made of, in pixels.
 _TILE = 32
 
 # OpenCV approximates labelled distances with steps of 1, 1.4 and 2.1969, which
@@ -135,7 +154,8 @@ def despeckle(
     """
     if level <= 0:
         return binary.copy()
-    thresholds = _Thresholds(level, dpi if dpi > 0 else _DEFAULT_DPI)
+    dpi = dpi if dpi > 0 else _DEFAULT_DPI
+    thresholds = _Thresholds(level, dpi)
 
     components = ink_components(binary)
     if components.pixels.size == 0:
@@ -158,17 +178,23 @@ def despeckle(
     attach_distance = thresholds.attach_distance(node_pixels[1:])
     everyone = np.ones(node_pixels.size, dtype=bool)
 
-    unsettled = everyone[1:]
-    pairs = _merged([], node_pixels.size)
     near = _NEAR_REACH * attach_distance
     windows = _windows_around(boxes, near, binary.shape)
-    if _area(windows) <= _MAX_NEAR_SHARE * binary.size:
-        pairs = _nearest_neighbour_distances(
-            page, windows, everyone, near.max(initial=0)
+    most_pixels = _MAX_NEAR_SHARE * binary.size
+    # Packed windows stand in for the near windows, so they may cost no more.
+    pairs, unsettled = _PackedLooks(page, boxes, node_pixels, thresholds).settle(
+        round(_PACKED_SIDE * dpi / _REFERENCE_DPI), min(most_pixels, _area(windows))
+    )
+    if not unsettled.all():
+        windows = _windows_around(boxes[unsettled], near[unsettled], binary.shape)
+    if _area(windows) <= most_pixels:
+        found = _nearest_neighbour_distances(
+            page, windows, everyone, near[unsettled].max(initial=0)
         )
+        pairs = _merged([pairs, found], node_pixels.size)
         # A mark reached here is kept and has a neighbour heavy enough to anchor
         # it, so nothing below depends on its other neighbours.
-        unsettled = ~_reachable_from_big(*pairs, node_pixels, thresholds)[1:]
+        unsettled &= ~_reachable_from_big(*pairs, node_pixels, thresholds)[1:]
 
     if unsettled.any():
         found = _wide_pairs(
@@ -224,6 +250,10 @@ class _InkNodes:
         """Node of each ink pixel of a window, in row-major order."""
         return self.components.spread(self.node_of_component, rows, cols)
 
+    def nodes_at(self, ink: NDArray[np.intp]) -> NDArray[np.int32]:
+        """Node of each ink pixel given by its index into the flat page."""
+        return self.node_of_component[self.components.at(ink)]
+
     def whole_map(self) -> NDArray[np.int32]:
         """Node per pixel of the page, -1 for background."""
         height, width = self.binary.shape
@@ -243,6 +273,222 @@ def _erase(
     if erased.any():
         rows = result[strip.rows]
         rows[np.unravel_index(np.flatnonzero(rows == 0)[erased], rows.shape)] = 255
+
+
+class _PackedLooks:
+    """Looks at marks in small windows of their own, packed into one image.
+
+    A look settles a mark when its window shows a neighbour that keeps it. It
+    also does when the window holds all the ink within the mark's attach
+    distance and that is the mark's own: two components are never nearer in a
+    border pair than their nearest pixels are, so the mark is removed, and no
+    pair is close enough for the mark itself to attach over. A larger
+    neighbour may still be close enough to the mark by its own measure.
+    """
+
+    def __init__(
+        self,
+        page: _InkNodes,
+        boxes: NDArray[np.int32],
+        node_pixels: NDArray[np.float64],
+        thresholds: _Thresholds,
+    ) -> None:
+        """Start with every mark open.
+
+        Args:
+            page (_InkNodes): The page and the nodes of its ink.
+            boxes (NDArray[np.int32]): Left, top, width and height, one row per
+                mark.
+            node_pixels (NDArray[np.float64]): Pixels of each node.
+            thresholds (_Thresholds): Limits of the level.
+        """
+        self._page, self._boxes = page, boxes
+        self._node_pixels, self._thresholds = node_pixels, thresholds
+        self._sq_attach = node_pixels[1:] * thresholds.pixels_to_sq_dist
+        self._longest = boxes[:, 2:].max(axis=1, initial=0)
+        self._pairs = _merged([], node_pixels.size)
+        self._unsettled = np.ones(len(boxes), dtype=bool)
+
+    def settle(self, side: int, most_pixels: float) -> tuple[_Pairs, NDArray[np.bool_]]:
+        """Look at the marks if that is likely to cost less than it saves.
+
+        A few marks are tried first. The others follow when their windows, and
+        the windows on the page of the marks that the tried ones say will stay
+        open, fit the budget.
+
+        Args:
+            side (int): Side of a mark's first window, in pixels.
+            most_pixels (float): Most pixels of windows on the page that the
+                looks may cost.
+
+        Returns:
+            tuple[_Pairs, NDArray[np.bool_]]: The border pairs found, and per
+                mark whether its fate is still open.
+        """
+        count = len(self._boxes)
+        cost = _PACKED_PIXEL_COST * count * (side + 1) ** 2
+        if side > min(self._page.binary.shape) or cost > most_pixels:
+            return self._pairs, self._unsettled
+        all_marks = np.arange(count)
+        if count <= _MARKS_TRIED:
+            self._look_closely(all_marks, side, most_pixels - cost)
+            return self._pairs, self._unsettled
+        tried = np.linspace(0, count - 1, _MARKS_TRIED).astype(np.intp)
+        spent = self._look_closely(tried, side, cost * tried.size / count)
+        left_open = tried[self._unsettled[tried]]
+        reach = _NEAR_REACH * np.sqrt(self._sq_attach[left_open])
+        _, _, width, height = self._boxes[left_open].T
+        # A mark left open gets a near window on the page, made of whole tiles.
+        on_page = (width + 2 * reach + _TILE) * (
+            height + 2 * reach / _VERTICAL_SCALE + _TILE
+        )
+        if (spent + on_page.sum()) * count / tried.size > most_pixels:
+            # What the tried windows found is dropped, so that the page goes on
+            # exactly as one never looked at.
+            return _merged([], self._node_pixels.size), np.ones(count, dtype=bool)
+        others = np.setdiff1d(all_marks, tried)
+        self._look_closely(others, side, cost * others.size / count)
+        return self._pairs, self._unsettled
+
+    def _look_closely(
+        self, marks: NDArray[np.intp], side: int, most_pixels: float
+    ) -> float:
+        """Look at marks in their first windows, then at those that may be alone.
+
+        A mark may be alone when its window showed no other ink within its
+        attach distance but does not hold all of that distance. Such marks get
+        a window that does, if those cost no more than ``most_pixels``. Where
+        some marks are tried first, that is the cost of the first windows, for
+        them as for the others, so that the tried ones tell what the others do.
+
+        Returns:
+            float: Cost of the looks, in pixels of windows on the page.
+        """
+        spent = _PACKED_PIXEL_COST * marks.size * (side + 1) ** 2
+        may_be_alone = marks[self._look(marks, side)]
+        if may_be_alone.size == 0:
+            return spent
+        reach = np.ceil(np.sqrt(self._sq_attach[may_be_alone]))
+        side = int((self._longest[may_be_alone] + 2 * reach).max())
+        cost = _PACKED_PIXEL_COST * may_be_alone.size * (side + 1) ** 2
+        if side > min(self._page.binary.shape) or cost > most_pixels:
+            return spent
+        self._look(may_be_alone, side)
+        return spent + cost
+
+    def _look(self, marks: NDArray[np.intp], side: int) -> NDArray[np.bool_]:
+        """Look at some marks in windows of one side and settle those it can.
+
+        Returns:
+            NDArray[np.bool_]: Per mark looked at, whether it may be alone: its
+                window showed no other ink within its attach distance, but
+                does not hold all of that distance.
+        """
+        sq_attach = self._sq_attach[marks]
+        found, has_company = _packed_pairs(
+            self._page, self._boxes[marks], sq_attach, marks + 1, side
+        )
+        self._pairs = _merged([self._pairs, found], self._node_pixels.size)
+        kept = _reachable_from_big(*self._pairs, self._node_pixels, self._thresholds)
+        self._unsettled &= ~kept[1:]
+        holds_reach = ((side - self._longest[marks]) // 2) ** 2 >= sq_attach
+        self._unsettled[marks[holds_reach & ~has_company]] = False
+        return ~holds_reach & ~has_company
+
+
+def _packed_pairs(
+    page: _InkNodes,
+    boxes: NDArray[np.int32],
+    sq_attach: NDArray[np.float64],
+    mark_nodes: NDArray[np.intp],
+    side: int,
+) -> tuple[_Pairs, NDArray[np.bool_]]:
+    """Find the border pairs in a square window around each mark, the windows packed.
+
+    Each window is cut out of the page and set beside the others in one image,
+    a line of paper after it. Other windows stand where the page goes on, so a
+    border counts only where it is certain inside its own window, and an edge of
+    the page counts as an edge of the window.
+
+    Args:
+        page (_InkNodes): The page and the nodes of its ink.
+        boxes (NDArray[np.int32]): Left, top, width and height, one row per mark.
+        sq_attach (NDArray[np.float64]): Squared attach distance of each mark.
+        mark_nodes (NDArray[np.intp]): Node of each mark.
+        side (int): Side of a window, no longer than the page is wide or high.
+
+    Returns:
+        tuple[_Pairs, NDArray[np.bool_]]: The minimum squared distance found for
+            each pair of nodes, and per mark whether its window shows ink of
+            another node that may lie within its attach distance.
+    """
+    rows, cols = page.binary.shape
+    node_count = len(page.components.pixels) + 1
+    pitch = side + 1
+    # A box lies in the middle of its window, which is moved onto the page
+    # where it would reach beyond it.
+    top = np.clip(boxes[:, 1] - (side - boxes[:, 3]) // 2, 0, rows - side)
+    left = np.clip(boxes[:, 0] - (side - boxes[:, 2]) // 2, 0, cols - side)
+    cut_out = np.lib.stride_tricks.sliding_window_view(page.binary, (side, side))
+    # Steps from a row or column of a window to the nearest one outside it,
+    # none from the line of paper, which is in no window.
+    inside = np.arange(pitch, dtype=np.float64)
+    down = np.minimum(_VERTICAL_SCALE * inside + 1, _VERTICAL_SCALE * (side - inside))
+    across = np.minimum(inside + 1, side - inside)
+    per_image = max(1, _PACKED_PIXELS // pitch**2)
+    parts: list[_Pairs] = []
+    has_company = np.zeros(len(boxes), dtype=bool)
+    for start in range(0, len(boxes), per_image):
+        held = slice(start, start + per_image)
+        count = len(top[held])
+        in_a_row = int(np.ceil(np.sqrt(count)))
+        rows_of_windows = -(-count // in_a_row)
+        ink = np.zeros((rows_of_windows * in_a_row, pitch, pitch), dtype=bool)
+        np.equal(cut_out[top[held], left[held]], 0, out=ink[:count, :side, :side])
+        sources = (
+            ink.reshape(rows_of_windows, in_a_row, pitch, pitch)
+            .transpose(0, 2, 1, 3)
+            .reshape(rows_of_windows * pitch, in_a_row * pitch)
+        )
+        y, x = np.divmod(np.flatnonzero(sources), in_a_row * pitch)
+        window = start + (y // pitch) * in_a_row + x // pitch
+        row, col = top[window] + y % pitch, left[window] + x % pitch
+        nodes = page.nodes_at(row * cols + col)
+        near = _sq_distance_to_box(boxes[window], row, col) <= sq_attach[window]
+        has_company[window[near & (nodes != mark_nodes[window])]] = True
+        cells = _cells_of_nearest_source(sources)
+        source_flat, source_node = _sources_by_label(nodes, sources, _VERTICAL_SCALE)
+        parts.append(
+            _border_pairs(
+                cells,
+                source_flat,
+                source_node,
+                None,
+                slice(0, len(cells)),
+                (np.tile(down, rows_of_windows), np.tile(across, in_a_row)),
+                node_count,
+            )
+        )
+    return _merged(parts, node_count), has_company
+
+
+def _sq_distance_to_box(
+    boxes: NDArray[np.int32], row: NDArray[np.intp], col: NDArray[np.intp]
+) -> NDArray[np.intp]:
+    """Squared distance from each pixel to its box, at most that to any pixel in it.
+
+    Args:
+        boxes (NDArray[np.int32]): Left, top, width and height, one row per pixel.
+        row (NDArray[np.intp]): Row of each pixel.
+        col (NDArray[np.intp]): Column of each pixel.
+
+    Returns:
+        NDArray[np.intp]: Zero for a pixel inside its box.
+    """
+    left, top, width, height = boxes.T
+    off_y = np.maximum(np.maximum(top - row, row - top - height + 1), 0)
+    off_x = np.maximum(np.maximum(left - col, col - left - width + 1), 0)
+    return off_y**2 + off_x**2
 
 
 def _wide_pairs(
@@ -438,6 +684,40 @@ def _band_pairs(
     if not sources.any():
         return _merged([], claims.size)
 
+    cells = _cells_of_nearest_source(sources)
+    nodes = page.nodes(rows, cols)
+    fixed = None
+    if claiming is not None:
+        fixed = np.full(sources.shape, -1, dtype=np.int32)
+        fixed[paper == 0] = nodes
+        fixed[sources] = -1
+        nodes = nodes[claims[nodes]]
+    source_flat, source_node = _sources_by_label(nodes, sources, _VERTICAL_SCALE)
+    del nodes
+    return _border_pairs(
+        cells,
+        source_flat,
+        source_node,
+        fixed,
+        band.inside,
+        (
+            _steps_outside(rows, page.binary.shape[0], _VERTICAL_SCALE),
+            _steps_outside(cols, page.binary.shape[1], 1),
+        ),
+        claims.size,
+    )
+
+
+def _cells_of_nearest_source(sources: NDArray[np.bool_]) -> NDArray[np.int32]:
+    """Label every pixel with its nearest source, doubling vertical distances.
+
+    Args:
+        sources (NDArray[np.bool_]): The source pixels, at least one.
+
+    Returns:
+        NDArray[np.int32]: Per pixel, the label that ``_sources_by_label`` leads
+            back to a source from.
+    """
     # Stretching rows makes the Euclidean transform use the scaled metric. Row
     # r of the stretched grid shows row r // scale of the image.
     scale = _VERTICAL_SCALE
@@ -450,29 +730,7 @@ def _band_pairs(
     # Only the first stretched copy of each image row is looked at, so the
     # neighbours compared are the 4-connected pixels of the image. The copy
     # lets the stretched labels go.
-    cells = np.ascontiguousarray(label_image[::scale], dtype=np.int32)
-    del label_image
-    nodes = page.nodes(rows, cols)
-    fixed = None
-    if claiming is not None:
-        fixed = np.full(sources.shape, -1, dtype=np.int32)
-        fixed[paper == 0] = nodes
-        fixed[sources] = -1
-        nodes = nodes[claims[nodes]]
-    source_flat, source_node = _sources_by_label(nodes, sources, scale)
-    del nodes
-    return _border_pairs(
-        cells,
-        source_flat,
-        source_node,
-        fixed,
-        band.inside,
-        (
-            _steps_outside(rows, page.binary.shape[0], scale),
-            _steps_outside(cols, page.binary.shape[1], 1),
-        ),
-        claims.size,
-    )
+    return np.ascontiguousarray(label_image[::scale], dtype=np.int32)
 
 
 def _steps_outside(span: slice, size: int, scale: int) -> NDArray[np.float64]:
