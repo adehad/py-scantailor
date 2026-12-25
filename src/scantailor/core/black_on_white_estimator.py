@@ -198,4 +198,4 @@ def _source_pre_crop_mask(
         mask[:] = 1
     else:
         cv2.fillPoly(mask, [np.round(area).astype(np.int32)], 1)
-    return mask.astype(np.bool_)
+    return mask.view(np.bool_)
