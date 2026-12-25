@@ -63,10 +63,29 @@ Oblique correction
 
 A page can also lean sideways instead of turning, with its vertical edges slanted
 while the text lines stay level. The oblique correction shears the page back after
-the rotation, by up to 5 degrees either way. ScanTailor measures the oblique angle as
-the difference between the skew of the text lines and the skew of the left and right
-edges of the text, so it works best on pages with justified text. The measuring code
-is in :mod:`scantailor.filters.deskew.oblique`.
+the rotation, by up to 5 degrees either way. ScanTailor measures how far the left and
+the right margin of the text lean, and corrects the page only if both lean. If they lean
+by different amounts, it uses the angle halfway between them. On a page of centred lines
+it follows the middles of the lines instead. Ragged text has one straight margin. Its
+lean counts if the upright strokes of the letters lean by the same angle. The measuring
+code is in :mod:`scantailor.filters.deskew.oblique`.
+
+ScanTailor would rather miss a shear than add one, so set the angle by hand on the pages
+that **Auto** leaves at zero although they lean:
+
+- ragged text whose letters have no upright strokes to compare, such as italics,
+  handwriting, Hebrew and most Arabic type,
+- ragged text that leans by less than 0.6 degrees,
+- ragged text scanned below 300 dpi, or enlarged from such a scan, where the strokes
+  are too short to measure, and ragged text with too few letters,
+- pages with fewer than 8 lines of text,
+- pages whose margins lean by very different amounts,
+- pages whose lines still slope after the rotation, so set the rotation first,
+- a shear under 0.3 degrees, or one far over 5 degrees. **Auto** corrects by at most
+  5 degrees.
+
+Check ragged text in type of 24 point or more. In some fonts its strokes widen enough to
+look slanted, and **Auto** can then shear an upright page whose straight margin drifts.
 
 **Oblique mode** has its own **Auto** and **Manual** buttons, separate from the ones
 for the rotation. Switching one never changes the other. In **Manual** mode, set the
@@ -107,10 +126,10 @@ When to enable oblique correction
    * - The only fault is the rotation.
      - Off
      - The rotation already corrects them.
-   * - Little or ragged text.
-     - Off, or set the angle by hand
-     - ScanTailor cannot measure the difference between the line skew and the edge
-       skew. Set the angle by hand, or leave it at zero.
+   * - Little text, ragged italics or handwriting, vertical text or full-page pictures.
+     - Set the angle by hand
+     - These pages show neither two margins nor a margin and upright strokes to
+       measure, so **Auto** leaves them at zero.
 
 After you enable it, check a sample page and compare the text lines with the page
 edges.

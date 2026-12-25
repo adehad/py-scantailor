@@ -5,11 +5,7 @@ import math
 import numpy as np
 from numpy.typing import NDArray
 
-from scantailor.imageproc.analysis import (
-    DEFAULT_MAX_ANGLE,
-    DEFAULT_MIN_ANGLE,
-    SkewResult,
-)
+from scantailor.imageproc.skew_finder import SkewResult
 
 _MIN_SIDE_PX = 10
 _MAX_SEARCH_ROWS = 200
@@ -22,8 +18,8 @@ _MIN_EDGE_POINTS = 10
 
 def find_skew_from_top_edge(
     binary: NDArray[np.uint8],
-    max_angle: float = DEFAULT_MAX_ANGLE,
-    min_angle: float = DEFAULT_MIN_ANGLE,
+    max_angle: float,
+    min_angle: float,
 ) -> SkewResult:
     """Estimate the skew from where the dark surround ends at the top of the page.
 

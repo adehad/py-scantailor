@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.filters.deskew.filter import Filter
@@ -12,7 +13,7 @@ from scantailor.filters.deskew.shadow_cleanup import (
     _halve_keeping_two_of_four,
     remove_horizontal_shadows,
 )
-from scantailor.imageproc.analysis import SkewResult
+from scantailor.imageproc.skew_finder import SkewResult
 from tests.filters.deskew.synthetic_pages import text_page
 
 PAGE = PageId(
@@ -138,22 +139,20 @@ class TestDetectSkewWithShadows:
 
     def test_the_oblique_detection_also_sees_the_cleaned_page(self, monkeypatch):
         page = self._page_with_shadow()
-        seen: list[np.ndarray] = []
+        seen: list[NDArray[np.uint8]] = []
 
-        def spy(mask, *_args, **_kwargs):
-            seen.append(mask.copy())
-            return mask
+        def spy(binary: NDArray[np.uint8], _rotation: float, _dpi: int) -> float:
+            seen.append(binary.copy())
+            return 0.0
 
-        monkeypatch.setattr("scantailor.filters.deskew.filter.rotate_mask", spy)
-        monkeypatch.setattr(
-            "scantailor.filters.deskew.filter.find_oblique_degrees", lambda _m: None
-        )
+        monkeypatch.setattr("scantailor.filters.deskew.filter.find_oblique", spy)
         filter_ = Filter()
         filter_.auto_oblique_default = True
 
         filter_.detect_skew(page, PAGE, dpi=DPI_300)
 
         assert (seen[0][-45:-5] == WHITE).all()
+        assert (seen[0][: len(page) - 45] != WHITE).any()
 
 
 @pytest.mark.parametrize("shape", [(2, 2), (7, 9), (64, 33), (1, 5), (5, 1)])

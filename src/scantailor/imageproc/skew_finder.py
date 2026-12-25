@@ -10,11 +10,12 @@ only a few lines, and compares rows further apart in enlarged scans.
 
 import math
 from collections.abc import Callable
+from dataclasses import dataclass
+from typing import ClassVar
 
 import numpy as np
 from numpy.typing import NDArray
 
-from scantailor.imageproc.analysis import SkewResult
 from scantailor.imageproc.binary_shear import shift_blocks
 from scantailor.imageproc.reduce_threshold import reduce_threshold
 
@@ -39,6 +40,31 @@ _TALLEST_PIXEL = 8
 _MORE_ALIKE = 0.5
 # Edges repeat along a row, so a sample of the columns is enough and costs less.
 _EDGE_COLUMN_STEP = 8
+
+
+@dataclass(frozen=True)
+class SkewResult:
+    """Result of skew detection.
+
+    Attributes:
+        angle: Detected skew angle in degrees. Positive values indicate
+            clockwise skew (text slants to the right), negative values
+            indicate counter-clockwise skew (text slants to the left).
+        confidence: Confidence score for the detection. Higher values
+            indicate more reliable detection. A value >= 2.0 is considered
+            good confidence.
+        method: Which detector measured the angle, for the log.
+    """
+
+    angle: float
+    confidence: float
+    method: str = "content"
+
+    GOOD_CONFIDENCE: ClassVar[float] = 2.0
+
+    def is_confident(self) -> bool:
+        """Return True if confidence meets the threshold for reliability."""
+        return self.confidence >= self.GOOD_CONFIDENCE
 
 
 def find_page_skew(
@@ -75,11 +101,11 @@ def find_page_skew(
 
     steps = int(max_angle / _PAGE_SCAN_STEP)
     angles = _PAGE_SCAN_STEP * np.arange(-steps, steps + 1)
-    pixel_height = _pixel_height(image)
-    full_size = _DivisionScorer(image, pixel_height)
+    rows_apart = pixel_height(image)
+    full_size = _DivisionScorer(image, rows_apart)
     scanned = full_size
     if min(image.shape) >= _HALVED_FROM:
-        half_height = math.ceil(pixel_height / 2)
+        half_height = math.ceil(rows_apart / 2)
         scanned = _DivisionScorer(reduce_threshold(image, 1), half_height)
     scores = np.array([scanned.scores(angle) for angle in angles])
     best = int(np.argmax(scores[:, -1]))
@@ -267,7 +293,7 @@ class _DivisionScorer:
 
     Args:
         image (numpy.ndarray of numpy.bool): (H, W) page, True for black.
-        rows_apart (int): The height of the page's pixels, see ``_pixel_height``.
+        rows_apart (int): The height of the page's pixels, see ``pixel_height``.
     """
 
     def __init__(self, image: NDArray[np.bool_], rows_apart: int) -> None:
@@ -297,14 +323,15 @@ class _DivisionScorer:
         return np.array([np.vdot(part, part) for part in (whole, halves, quarters)])
 
 
-def _pixel_height(image: NDArray[np.bool_]) -> int:
+def pixel_height(image: NDArray[np.bool_] | NDArray[np.uint8]) -> int:
     """Rows that one pixel of the original covers in a scan that was enlarged.
 
     All ink edges of such a scan lie between those pixels. Compared from one row
     to the next they line up at 0 degrees, whatever the slope of the text.
 
     Args:
-        image (numpy.ndarray of numpy.bool): (H, W) page, True for black.
+        image (numpy.ndarray of numpy.bool or numpy.uint8): (H, W) page in
+            two values, one for black and one for white.
 
     Returns:
         int: The height, rounded where it is uneven. It is 1 for other scans,

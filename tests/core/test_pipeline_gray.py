@@ -22,7 +22,6 @@ from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.select_content.content_finder import find_content_box
 from scantailor.filters.select_content.page_finder import find_page_box
 from scantailor.imageproc import binary_threshold, filters
-from scantailor.imageproc.analysis import find_skew
 from scantailor.imageproc.filters import qgray
 from tests.core.dark_pages import printed_page
 
@@ -66,7 +65,6 @@ DETECTIONS: dict[str, Callable[[NDArray[np.uint8]], object]] = {
     "detect_skew": lambda image: DeskewFilter().detect_skew(
         image, _page_id(), store_result=False, dpi=None
     ),
-    "find_skew": lambda image: find_skew(image),
     "find_content_box": lambda image: find_content_box(image, 300.0).content_box,
     "find_page_box": lambda image: find_page_box(image, 300.0),
 }

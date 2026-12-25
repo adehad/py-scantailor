@@ -41,13 +41,12 @@ from numpy.typing import NDArray
 
 from scantailor.core.debug_images import DebugImages
 from scantailor.imageproc import debug_drawing as draw
-from scantailor.imageproc.analysis import SkewResult
 from scantailor.imageproc.area_scale import scale_to_gray
 from scantailor.imageproc.binary_morphology import open_brick, seed_fill
 from scantailor.imageproc.binary_shear import h_shear
 from scantailor.imageproc.binary_threshold import otsu_threshold
 from scantailor.imageproc.reduce_threshold import reduce_threshold
-from scantailor.imageproc.skew_finder import find_skew_binary
+from scantailor.imageproc.skew_finder import SkewResult, find_skew_binary
 
 from .content_span_finder import Span, find_content_spans
 from .layout_type import LayoutType

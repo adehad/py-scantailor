@@ -44,8 +44,6 @@ _SEED: Final = 20260613
 _SKEW_DEGREES: Final = 3.0
 # Inside the 5 degree limit of the oblique correction, so it can be undone in full.
 _OBLIQUE_DEGREES: Final = 4.0
-_RULE_INSET: Final = 24
-_RULE_REACH: Final = 110
 _CURL_DIP: Final = 26.0
 _CURL_DECAY: Final = 0.42
 _SPECK_COUNT: Final = 420
@@ -282,24 +280,36 @@ def _set_heading(
     return baseline + 40
 
 
+def _draw_justified_line(
+    paper: NDArray[np.uint8], text: str, x: int, baseline: int
+) -> TextLine:
+    """Set one line of body text with its words spread out to the right margin."""
+    words = text.split()
+    widths = [cv2.getTextSize(w, _BODY_FONT, _BODY_SCALE, 1)[0][0] for w in words]
+    gap = (_TEXT_LEFT + _TEXT_WIDTH - x - sum(widths)) / (len(words) - 1)
+    for number, word in enumerate(words):
+        left = x + round(sum(widths[:number]) + number * gap)
+        _draw_line(paper, word, left, baseline, _BODY_SCALE, 1, _BODY_FONT)
+    return TextLine(text, x, baseline, _BODY_SCALE, 1)
+
+
 def _set_body(
-    paper: NDArray[np.uint8], paragraph: str, top: int, lines: list[TextLine]
+    paper: NDArray[np.uint8],
+    paragraph: str,
+    top: int,
+    lines: list[TextLine],
+    justified: bool = False,
 ) -> int:
     """Set a paragraph with an indented first line and return the next top."""
     wrapped = _wrap(paragraph, _TEXT_WIDTH - _INDENT)
     for number, text in enumerate(wrapped):
-        indent = _INDENT if number == 0 else 0
-        lines.append(
-            _draw_line(
-                paper,
-                text,
-                _TEXT_LEFT + indent,
-                top + _LINE_PITCH * number,
-                _BODY_SCALE,
-                1,
-                _BODY_FONT,
-            )
-        )
+        x = _TEXT_LEFT + (_INDENT if number == 0 else 0)
+        baseline = top + _LINE_PITCH * number
+        if justified and number < len(wrapped) - 1:
+            line = _draw_justified_line(paper, text, x, baseline)
+        else:
+            line = _draw_line(paper, text, x, baseline, _BODY_SCALE, 1, _BODY_FONT)
+        lines.append(line)
     return top + _LINE_PITCH * len(wrapped) + _PARAGRAPH_GAP
 
 
@@ -350,6 +360,7 @@ def _text_sheet(
     paragraphs: int,
     folio: int,
     sentences: int = 2,
+    justified: bool = False,
 ) -> _Sheet:
     """Draw a sheet of running text, with an optional heading and a folio.
 
@@ -359,6 +370,7 @@ def _text_sheet(
         paragraphs (int): Number of paragraphs of body text.
         folio (int): Page number printed at the foot.
         sentences (int): Sentences per paragraph.
+        justified (bool): Whether the lines also end above each other.
 
     Returns:
         _Sheet: The paper and its text.
@@ -372,7 +384,7 @@ def _text_sheet(
     if heading is not None:
         top = _set_heading(paper, heading, top, lines)
     for _ in range(paragraphs):
-        top = _set_body(paper, _paragraph(rng, sentences), top, lines)
+        top = _set_body(paper, _paragraph(rng, sentences), top, lines, justified)
     if top > PAPER_HEIGHT - _FOOT_CLEARANCE:
         raise ValueError(f"text ends at {top}px, below the foot of the page")
     _set_folio(paper, folio, lines)
@@ -619,19 +631,6 @@ def _skew(
     return rotated, tuple(_affine_line(line, matrix) for line in lines)
 
 
-def _rule_text_block(paper: NDArray[np.uint8]) -> None:
-    """Draw a vertical rule down each side of the text block.
-
-    Text alone gives the oblique detector too weak a vertical edge to find the
-    shear: ragged line ends and the blank rows between lines drown it.
-
-    Args:
-        paper (NDArray[np.uint8]): The sheet to draw on, changed in place.
-    """
-    for x in (_TEXT_LEFT - _RULE_INSET, _TEXT_LEFT + _TEXT_WIDTH + _RULE_INSET):
-        cv2.line(paper, (x, _RULE_REACH), (x, PAPER_HEIGHT - _RULE_REACH), _INK_RGB, 2)
-
-
 def _oblique(
     canvas: NDArray[np.uint8], lines: tuple[TextLine, ...], degrees: float
 ) -> tuple[NDArray[np.uint8], tuple[TextLine, ...]]:
@@ -702,9 +701,9 @@ def _render_scan(name: str) -> tuple[NDArray[np.uint8], tuple[TextLine, ...]]:
         "10_sideways": (_HEADINGS[1], 10),
     }
     heading, folio = headings[name]
-    sheet = _text_sheet(_rng_for(name), heading, 4, folio)
-    if name == "06_oblique":
-        _rule_text_block(sheet.pixels)
+    # The oblique detector needs two straight margins.
+    justified = name == "06_oblique"
+    sheet = _text_sheet(_rng_for(name), heading, 4, folio, justified=justified)
     canvas, lines = _single_canvas(sheet)
     if name == "05_skewed":
         return _skew(canvas, lines, _SKEW_DEGREES)

@@ -6,8 +6,8 @@ import cv2
 import numpy as np
 import pytest
 
-from scantailor.imageproc.analysis import SkewResult
 from scantailor.imageproc.skew_finder import (
+    SkewResult,
     _ShearScorer,
     find_page_skew,
     find_skew_binary,
