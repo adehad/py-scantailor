@@ -715,6 +715,9 @@ class ImageTransformation:
 _WHITE = 255
 _INTEGER_SHIFT_TOLERANCE = 1e-6
 _FILL_SHIFT_BITS = 4
+# cv2.addWeighted rounds exact halves to even; added to its sum, this rounds them
+# up as cv2.warpAffine does. It is far less than a blend's least step, 1/32.
+_HALVES_UP = 1e-3
 
 
 def render_transformed(
@@ -1014,6 +1017,9 @@ def _warp_bilinear(
     image: NDArray[np.uint8], dst_to_src: NDArray[np.float64], size: tuple[int, int]
 ) -> NDArray[np.uint8]:
     """Sample ``image`` bilinearly where each output pixel maps; white outside."""
+    shifted = _shifted_sideways(image, dst_to_src, size)
+    if shifted is not None:
+        return shifted
     return np.asarray(
         cv2.warpAffine(
             image,
@@ -1025,6 +1031,43 @@ def _warp_bilinear(
         ),
         dtype=np.uint8,
     )
+
+
+def _shifted_sideways(
+    image: NDArray[np.uint8], dst_to_src: NDArray[np.float64], size: tuple[int, int]
+) -> NDArray[np.uint8] | None:
+    """Do ``cv2.warpAffine``'s work for a sideways shift, along whole rows.
+
+    Every pixel is then the same blend of two neighbours in its row, which takes
+    far less work than the warp and gives the same pixels.
+
+    Returns:
+        NDArray[np.uint8] | None: The shifted image; None when the matrix does
+        more than that, or when the result needs more than the one column past
+        the image's right edge.
+    """
+    across, down = dst_to_src[:2, 2]
+    # The least turn or part of a row can round to another position in some rows.
+    if not np.array_equal(dst_to_src[:2, :2], np.eye(2)) or down % 1:
+        return None
+    width, height = size
+    top = int(down)
+    # cv2.warpAffine rounds a position to 1/1024 pixel and that to 1/32.
+    left, part = divmod((round(across * 1024) + 16) >> 5, 32)
+    if min(left, top) < 0 or top + height > image.shape[0]:
+        return None
+    rows = image[top : top + height, left : left + width + 1]
+    missing = width + 1 - rows.shape[1]
+    if missing > 1:
+        return None
+    if missing:
+        rows = cv2.copyMakeBorder(
+            rows, 0, 0, 0, 1, cv2.BORDER_CONSTANT, value=(_WHITE,) * 4
+        )
+    blended = cv2.addWeighted(
+        rows[:, :-1], 1 - part / 32, rows[:, 1:], part / 32, _HALVES_UP
+    )
+    return np.asarray(blended, dtype=np.uint8)
 
 
 def _whiten_outside(image: NDArray[np.uint8], area: NDArray[np.float64]) -> None:

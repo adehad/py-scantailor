@@ -372,3 +372,62 @@ def test_a_part_of_a_page_is_resampled_as_it_is_in_the_whole_page(output_dpi):
     different = cv2.absdiff(part, whole[area.rows, area.columns]) > 2
     # OpenCV clips a slanted outline at the image's sides, which can move a pixel of it.
     assert np.count_nonzero(different) < sum(area.shape) // 2
+
+
+@pytest.mark.parametrize("channels", [(), (3,)], ids=["gray", "colour"])
+@pytest.mark.parametrize("past_the_edge", [0, 1], ids=["inside", "one-column-past"])
+def test_a_sideways_shift_is_blended_without_a_warp_into_the_same_pixels(
+    monkeypatch, channels, past_the_edge
+):
+    """Positions 1/64 off a step of 1/32 are where the rounding could differ."""
+    image = np.random.default_rng(3).integers(0, 256, (40, 90, *channels), np.uint8)
+    shifts = [7 + sixty_fourths / 64 for sixty_fourths in range(63)]
+    size = (90 - 8 + past_the_edge, 30)
+    matrices = []
+    for shift in shifts:
+        matrix = np.eye(3)
+        matrix[:2, 2] = shift, 5
+        matrices.append(matrix)
+    expected = [
+        cv2.warpAffine(
+            image,
+            matrix[:2],
+            size,
+            flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+            borderValue=(255,) * 4,
+        )
+        for matrix in matrices
+    ]
+    monkeypatch.setattr(cv2, "warpAffine", None)
+
+    results = [warp_area_averaged(image, matrix, size) for matrix in matrices]
+
+    np.testing.assert_array_equal(results, expected)
+
+
+@pytest.mark.parametrize(
+    ("turn", "shift", "size"),
+    [
+        pytest.param(0, (-3.5, 5), (60, 30), id="past the left edge"),
+        pytest.param(0, (7.5, -2), (60, 30), id="past the top"),
+        pytest.param(0, (7.5, 15), (60, 30), id="past the bottom"),
+        pytest.param(0, (7.5, 5), (84, 30), id="two columns past the right edge"),
+        pytest.param(0, (7.5, 5.5), (60, 30), id="part of a row"),
+        pytest.param(0, (7.5, 6.015136718749999), (60, 30), id="least part of a row"),
+        pytest.param(1e-8, (7 + 15.4999 / 1024, 5), (60, 30), id="least turn"),
+    ],
+)
+def test_a_shift_that_a_blend_cannot_match_gets_the_pixels_of_the_warp(
+    turn, shift, size
+):
+    image = np.random.default_rng(3).integers(0, 256, (40, 90), np.uint8)
+    matrix = np.array([[1, turn, shift[0]], [0, 1, shift[1]], [0, 0, 1]])
+    warped = cv2.warpAffine(
+        image,
+        matrix[:2],
+        size,
+        flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+        borderValue=255,
+    )
+
+    np.testing.assert_array_equal(warp_area_averaged(image, matrix, size), warped)
