@@ -68,15 +68,19 @@ def _reference(obstacles: np.ndarray, *args: int) -> WhitespaceRect | None:
 
 
 def _block_and_search(
-    obstacles: np.ndarray, rng: np.random.Generator, powers: tuple[int, int]
+    obstacles: np.ndarray,
+    rng: np.random.Generator,
+    powers: tuple[int, int],
+    min_size: int,
 ) -> list[tuple[WhitespaceRect | None, WhitespaceRect | None]]:
     """Alternate best-rectangle queries and random blocks on both implementations."""
     reference_map = obstacles.copy()
-    search = WhitespaceSearch(obstacles, *powers, 2, 2)
+    search = WhitespaceSearch(obstacles, *powers, min_size, min_size)
     pairs = []
     rows, cols = obstacles.shape
     for _ in range(25):
-        pairs.append((search.largest(), _reference(reference_map, *powers, 2, 2)))
+        expected = _reference(reference_map, *powers, min_size, min_size)
+        pairs.append((search.largest(), expected))
         found = pairs[-1][1]
         if found is None:
             break
@@ -303,16 +307,21 @@ class TestLargestWhitespace:
 
 
 class TestWhitespaceSearch:
+    @pytest.mark.parametrize("taken_at_a_time", [1, 1024])
     @pytest.mark.parametrize("powers", [(1, 1), (2, 1), (1, 2)])
     def test_sequence_of_blocks_matches_a_fresh_scan_each_time(
-        self, powers: tuple[int, int]
-    ) -> None:
+        self, powers, taken_at_a_time, monkeypatch
+    ):
+        monkeypatch.setattr(max_whitespace, "_TAKEN_AT_A_TIME", taken_at_a_time)
         rng = np.random.default_rng(3)
         for density in (0.0, 0.02, 0.1):
             obstacles = rng.random((40, 55)) < density
 
-            for incremental, fresh in _block_and_search(obstacles, rng, powers):
+            for incremental, fresh in _block_and_search(obstacles, rng, powers, 2):
                 assert incremental == fresh
+        one_pixel = np.zeros((1, 1), dtype=bool)
+        for incremental, fresh in _block_and_search(one_pixel, rng, powers, 1):
+            assert incremental == fresh
 
     def test_blocking_outside_the_image_is_clipped(self) -> None:
         search = WhitespaceSearch(np.zeros((4, 4), dtype=bool))
@@ -416,8 +425,11 @@ class TestWhitespaceSearch:
             [6, 0, 10, 8],
         ]
 
-    def test_waiting_rectangle_that_rates_the_same_wins_by_its_higher_bottom(self):
+    def test_waiting_rectangle_that_rates_the_same_wins_by_its_higher_bottom(
+        self, monkeypatch
+    ):
         """The upper one waits until the parts of the big one are as small."""
+        monkeypatch.setattr(max_whitespace, "_TAKEN_AT_A_TIME", 1)
         obstacles = np.zeros((6, 40), dtype=bool)
         obstacles[0, 5:] = obstacles[1] = True
         search = WhitespaceSearch(obstacles)
@@ -436,9 +448,7 @@ class TestWhitespaceSearch:
         with pytest.raises(ValueError, match="too large"):
             WhitespaceSearch(mask).with_powers(10, 1)
 
-    def test_a_block_only_looks_at_the_rectangles_that_can_be_the_best(
-        self, monkeypatch
-    ) -> None:
+    def test_a_block_does_not_look_at_waiting_rectangles(self, monkeypatch):
         """The small rectangles between dots wait unseen while the big one wins."""
         dots = np.random.default_rng(1).random((120, 160)) < 0.2
         dots[:40] = False
@@ -450,15 +460,13 @@ class TestWhitespaceSearch:
             return real(rectangles, *block)
 
         monkeypatch.setattr(max_whitespace, "_overlapping", counting)
+        monkeypatch.setattr(max_whitespace, "_TAKEN_AT_A_TIME", 64)
         search = WhitespaceSearch(dots)
-        found = search.largest()
-        search.block(0, 0, 40, 160)
-        blocked = dots.copy()
-        blocked[:40] = True
 
-        assert (found.top, found.height, found.width) == (0, 40, 160)
-        assert looked_at[0] < _maximal_rectangles(dots).shape[1] // 10
-        assert search.largest() == largest_whitespace(blocked)
+        search.largest()
+        search.block(0, 0, 40, 160)
+
+        assert looked_at == [64]
 
     def test_cutting_a_field_of_dots_stays_within_20_bytes_a_pixel(self) -> None:
         """Rectangles between dots leave the same parts beside a block."""

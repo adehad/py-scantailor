@@ -14,8 +14,10 @@ _TOP, _LEFT, _BOTTOM, _RIGHT = range(4)
 _GONE = -1
 # Largest side that fits a quarter of a 64-bit sort key.
 _MAX_KEY_SIDE = np.iinfo(np.uint16).max
-# Waiting rectangles are taken down to this share of the best one's quality.
-_TAKEN_SHARE = 4
+# Waiting rectangles taken at a time. Any number gives the same result, and only the
+# cost moves: a block looks at every rectangle taken, and a taking at every block.
+# This one costs the fewest instructions on scans of books.
+_TAKEN_AT_A_TIME = 1024
 
 
 class WhitespaceRect(NamedTuple):
@@ -274,8 +276,10 @@ class WhitespaceSearch:
         if cols ** self._powers[0] * rows ** self._powers[1] > np.iinfo(np.int64).max:
             msg = f"Exponents {self._powers} are too large for {cols} x {rows} pixels"
             raise ValueError(msg)
-        self._waiting, self._waiting_quality = self._rate(rectangles)
-        self._best_waiting = int(self._waiting_quality.max(initial=_GONE))
+        self._waiting, quality = self._rate(rectangles)
+        # Columns of the rectangles still waiting, the best last.
+        self._best_last = np.argsort(quality)
+        self._waiting_quality = quality[self._best_last]
         self._blocks: list[tuple[int, int, int, int]] = []
         self._store(self._waiting[:, :0], self._waiting_quality[:0])
 
@@ -311,15 +315,13 @@ class WhitespaceSearch:
         which a monotone stack of column heights, run along each row from the
         top, meets them.
         """
-        while True:
-            quality = self._quality[: self._used]
-            best = quality.max(initial=_GONE)
-            # One that rates the same may win the tie, so it is taken as well.
-            if self._best_waiting == _GONE or self._best_waiting < best:
-                break
-            self._take_waiting()
+        best = self._quality[: self._used].max(initial=_GONE)
+        # One that rates the same may win the tie, so it is taken as well.
+        while self._waiting_quality.size and self._waiting_quality[-1] >= best:
+            best = max(best, self._take_waiting())
         if best == _GONE:
             return None
+        quality = self._quality[: self._used]
         tied = self._found[:, np.flatnonzero(quality == best)]
         top, left, bottom, right = (
             int(edge)
@@ -329,17 +331,15 @@ class WhitespaceSearch:
         )
         return WhitespaceRect(left, top, right - left, bottom - top)
 
-    def _take_waiting(self) -> None:
+    def _take_waiting(self) -> np.int64:
         """Bring the best waiting rectangles up to date and add them to the others.
 
-        All that rate at least ``1 / _TAKEN_SHARE`` of the best one are taken, so
-        that the calls stay few however far the qualities fall.
+        Returns:
+            numpy.int64: Best quality among those added, ``_GONE`` when none is left.
         """
-        least = self._best_waiting // _TAKEN_SHARE
-        is_taken = np.flatnonzero(self._waiting_quality >= least)
-        taken = self._waiting[:, is_taken]
-        self._waiting_quality[is_taken] = _GONE
-        self._best_waiting = int(self._waiting_quality.max(initial=_GONE))
+        taken = self._waiting[:, self._best_last[-_TAKEN_AT_A_TIME:]]
+        self._best_last = self._best_last[:-_TAKEN_AT_A_TIME]
+        self._waiting_quality = self._waiting_quality[:-_TAKEN_AT_A_TIME]
         if self._blocks:
             blocks = np.array(self._blocks, dtype=np.int32).T
             met = (
@@ -359,7 +359,9 @@ class WhitespaceSearch:
                     ],
                     axis=1,
                 )
-        self._append(*self._rate(taken))
+        taken, quality = self._rate(taken)
+        self._append(taken, quality)
+        return quality.max(initial=_GONE)
 
     def block(self, top: int, left: int, bottom: int, right: int) -> None:
         """Make rows ``top:bottom`` and columns ``left:right`` an obstacle.
