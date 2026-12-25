@@ -188,9 +188,8 @@ def test_a_scan_without_a_resolution_gets_the_default_decoded_or_not(
     path = tmp_path / "scan.png"
     write_image(path, np.full((40, 30), 225, np.uint8), Dpi())
     page = PageId(image_id=ImageId(file_path=path))
-    config = batch._PhaseConfig(
-        "", {}, batch.collect_stage_defaults(StageSequence()), default_dpi=150
-    )
+    settings = batch._pack_settings(batch.collect_stage_defaults(StageSequence()), {})
+    config = batch._PhaseConfig("", settings, default_dpi=150)
     seen = []
     monkeypatch.setattr(
         batch,
