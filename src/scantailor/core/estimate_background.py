@@ -223,26 +223,6 @@ def estimate_background(
     Raises:
         ValueError: If ``gray`` is not a non-empty 2-D array.
     """
-    return _fitted_background(gray, area_to_consider, dbg)[0]
-
-
-def _fitted_background(
-    gray: NDArray[np.uint8],
-    area_to_consider: Sequence[tuple[float, float]] | None,
-    dbg: DebugImages | None,
-) -> tuple[PolynomialSurface, NDArray[np.uint8]]:
-    """Fit the surface of ``estimate_background``.
-
-    Args:
-        gray (NDArray[np.uint8]): 2-D grayscale page.
-        area_to_consider (Sequence[tuple[float, float]] | None): Polygon limiting
-            the pixels that take part in the fit; None for all of them.
-        dbg (DebugImages | None): Receives the images of the estimation.
-
-    Returns:
-        tuple[PolynomialSurface, NDArray[np.uint8]]: The surface, and the
-        downscaled page without its text that it was fitted to.
-    """
     if gray.ndim != 2 or gray.size == 0:
         raise ValueError("gray must be a non-empty 2-D array")
 
@@ -275,10 +255,9 @@ def _fitted_background(
     mask = _drop_sparse_lines(mask)
     if dbg is not None:
         dbg.add(mask, "lines_extended")
-    surface = PolynomialSurface.fit(
+    return PolynomialSurface.fit(
         background, SURFACE_HOR_DEGREE, SURFACE_VERT_DEGREE, mask
     )
-    return surface, background
 
 
 # cv2.divide rounds exact halves to even; the normalised level rounds them up.
@@ -331,24 +310,6 @@ type _Levels = Callable[[NDArray[np.float64], NDArray[np.float64]], NDArray[np.f
 """Gives the background where some rows and columns of a page cross."""
 
 
-def _shares_of_pixels(
-    at: NDArray[np.float64], length: int, pixels: int
-) -> NDArray[np.float64]:
-    """Weigh the pixels of a downscaled line for linear interpolation.
-
-    Args:
-        at (NDArray[np.float64]): Places on the line at full size. One beyond
-            the centre of the first or last pixel takes that pixel.
-        length (int): Length of the line at full size.
-        pixels (int): Length of the downscaled line.
-
-    Returns:
-        NDArray[np.float64]: A row for every place, with a weight for each pixel.
-    """
-    centres = np.clip((at + 0.5) * pixels / length - 0.5, 0, pixels - 1)
-    return np.maximum(1 - np.abs(centres[:, None] - np.arange(pixels)), 0)
-
-
 def _background_levels(
     gray: NDArray[np.uint8],
     area_to_consider: Sequence[tuple[float, float]] | None,
@@ -356,10 +317,9 @@ def _background_levels(
     cut: SheetCut | None,
 ) -> _Levels:
     """Estimate the background as ``normalize_illumination_gray`` describes."""
-    surface, seen = _fitted_background(gray, area_to_consider, dbg)
-    fitted = partial(surface.levels_at, gray.shape)
+    surface = estimate_background(gray, area_to_consider, dbg)
     if cut is None:
-        return fitted
+        return partial(surface.levels_at, gray.shape)
 
     sheet, (left, top) = cut.area.sheet, cut.area.origin
     if area_to_consider is not None:
@@ -369,20 +329,15 @@ def _background_levels(
         area_to_consider = [(x, y) for x, y in on_sheet * shrink]
     sheet_surface = estimate_background(cut.small_sheet, area_to_consider)
 
-    def of_page_and_sheet(
+    def darker(
         rows: NDArray[np.float64], columns: NDArray[np.float64]
     ) -> NDArray[np.float64]:
-        down, across = (
-            _shares_of_pixels(at, length, pixels)
-            for at, length, pixels in zip(
-                (rows, columns), gray.shape, seen.shape, strict=True
-            )
+        return np.minimum(
+            surface.levels_at(gray.shape, rows, columns),
+            sheet_surface.levels_at(sheet, rows + top, columns + left),
         )
-        seen_there = down @ seen @ across.T
-        of_sheet = sheet_surface.levels_at(sheet, rows + top, columns + left)
-        return np.minimum(fitted(rows, columns), np.maximum(of_sheet, seen_there))
 
-    return of_page_and_sheet
+    return darker
 
 
 def _background_bands(
@@ -429,9 +384,7 @@ def normalize_illumination_gray(
     page and from the whole sheet, and the darker one counts at each place. The
     page's own follows stains and gradients more closely. The sheet's knows what
     lies around the page, which keeps a shadow along the page's edge from
-    printing as a wider black bar. It is a smooth surface that a scanner's dark
-    border bends far into the page, so it never counts for less than the paper
-    seen at a place once the text is removed.
+    printing as a wider black bar.
 
     Args:
         gray (NDArray[np.uint8]): 2-D grayscale page. Not modified.

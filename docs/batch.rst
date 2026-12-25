@@ -19,6 +19,9 @@ out wrong, then batch from Output to render everything.
 The batch processes the pages in the order the thumbnail list shows them, with
 any sort order. It includes every page, not only the selected ones.
 
+The play button on the **OCR** row runs the same batch as Output, then reads the
+text of each page. See :doc:`ocr`.
+
 A batch past Split Pages starts with the scans it has not split yet, and those
 whose size, rotation or requested layout has changed since. It splits each one
 and measures its pages in one go. The pages of all other scans follow.
@@ -49,6 +52,9 @@ A batch from an earlier stage has only the first one:
    * - Rendering ``n/N``
      - Output only. The batch renders each page and writes it as a TIFF file in
        the output folder.
+   * - Recognising text ``n/N``
+     - From the **OCR** row only. The plugin reads each output page. The status
+       says **Starting** and the plugin's name until it is ready.
 
 The window also has these parts:
 
@@ -62,7 +68,8 @@ The window also has these parts:
      - Counts the pages that have finished the current phase.
    * - Result list
      - One line per page, with the file written or the error that stopped it. A
-       failed page does not stop the rest of the batch.
+       failed page does not stop the rest of the batch. A page the plugin cannot
+       read gets a second line with the reason.
    * - System load slider
      - How many pages run at once. See `How many pages run at once`_.
    * - Beep when finished
@@ -76,7 +83,8 @@ The window also has these parts:
      - Shown at the end: pages written, or pages processed for a batch that stops
        before Output, then pages failed and, after a stop, pages not started.
        Pages whose files were kept, as described under
-       `Pages that have not changed`_, are counted apart as kept.
+       `Pages that have not changed`_, are counted apart as kept. After OCR, the
+       pages with and without text.
 
 How many pages run at once
 --------------------------

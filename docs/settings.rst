@@ -140,6 +140,9 @@ greyed out. This build does not act on them, so they keep their stored values.
      - Raise the coefficient if too many pages are marked, lower it if an odd
        page is missed.
 
+The **Plugins** tab adds, enables and tests plugins. Its changes apply at once. See
+:doc:`plugins`.
+
 Default parameters
 ------------------
 

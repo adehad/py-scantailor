@@ -2,10 +2,12 @@
 
 import json
 import shutil
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from scantailor.cli.errors import CliError, ExitCode
+from scantailor.cli.ocr import OcrStep
 from scantailor.cli.project_file import (
     load_project,
     output_directory_of,
@@ -19,9 +21,9 @@ from scantailor.cli.reports import (
     absolute,
 )
 from scantailor.core.batch import output_file_names
-from scantailor.core.image_io import list_image_pages
 from scantailor.core.models import PageId, page_name
 from scantailor.core.pdf_export import BilevelCodec, export_pdf
+from scantailor.core.plugins.ocr_runner import page_of
 from scantailor.core.project import Project
 from scantailor.core.stage_params import (
     STAGE_DEFAULT_CHOICES,
@@ -29,8 +31,6 @@ from scantailor.core.stage_params import (
     collect_stage_defaults,
 )
 from scantailor.core.stage_sequence import StageSequence
-
-FALLBACK_DPI = 300.0
 
 
 def project_status(project_path: Path) -> ProjectStatus:
@@ -112,37 +112,59 @@ def set_option(project_path: Path, name: str, raw_value: str) -> OptionsReport:
 
 
 def export_pdf_file(
-    project_path: Path, destination: Path, bilevel_codec: BilevelCodec
+    project_path: Path,
+    destination: Path,
+    bilevel_codec: BilevelCodec,
+    *,
+    ocr: str | None = None,
+    ocr_settings: Sequence[str] = (),
+    no_ocr: bool = False,
+    replace_text: bool = False,
 ) -> ExportReport:
     """Write the processed pages of a project into one PDF.
 
     Only the processed files are used, so the batch does not run again.
-    Pages with no processed file are listed as skipped.
+    Pages with no processed file are listed as skipped. With OCR, each page
+    carries the text of its source PDF, or else the words the plugin finds.
 
     Args:
         project_path (pathlib.Path): The project JSON file.
         destination (pathlib.Path): The PDF to write.
         bilevel_codec (str): "jbig2" or "g4" for black and white pages.
+        ocr (str | None): Id of the plugin to use instead of the project's.
+        ocr_settings (Sequence[str]): Settings of the plugin, as NAME=VALUE.
+        no_ocr (bool): Leave the project's OCR out.
+        replace_text (bool): Use the plugin on pages with source text too.
 
     Returns:
         ExportReport: The PDF path, page count and skipped pages.
 
     Raises:
         CliError: With ExitCode.NOTHING_TO_EXPORT when no page has output.
+        PluginError: When the plugin cannot run.
     """
     project, _ = load_project(project_path)
+    step = None
+    if not no_ocr and (ocr or ocr_settings or replace_text or project.ocr_block):
+        out_dir = output_directory_of(project, project_path)
+        step = OcrStep.prepare(
+            project, out_dir, ocr, ocr_settings, replace_text=replace_text
+        )
     found = _processed_files(project, project_path)
-    included = [
-        (file, _output_dpi(file)) for file in found.values() if file is not None
-    ]
+    files = {page: file for page, file in found.items() if file is not None}
+    included = [(file, _output_dpi(file)) for file in files.values()]
     if not included:
         raise CliError(ExitCode.NOTHING_TO_EXPORT, "no processed pages to export")
+    layers = ocr_report = None
+    if step is not None:
+        layers, ocr_report = step.text_layers(project, list(files), included)
     destination = destination.resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
     export_pdf(
         included,
         destination,
         bilevel_codec=bilevel_codec,
+        text_layers=layers,
         outline_source=_source_pdf_of(project),
         layout_direction=project.layout_direction,
     )
@@ -150,6 +172,7 @@ def export_pdf_file(
         destination=absolute(destination),
         exported=len(included),
         skipped=_skipped(found),
+        ocr=ocr_report,
     )
 
 
@@ -233,9 +256,8 @@ def _page_status(page: PageId, names: dict[PageId, str], out_dir: Path) -> PageS
 
 def _output_dpi(file: Path) -> tuple[float, float]:
     """Read the resolution stored in a processed file, or the fallback when absent."""
-    _, metadata = list_image_pages(file)[0]
-    horizontal, vertical = metadata.dpi.horizontal, metadata.dpi.vertical
-    return (horizontal or FALLBACK_DPI, vertical or FALLBACK_DPI)
+    page = page_of(file)
+    return page.dpi_x, page.dpi_y
 
 
 def _source_pdf_of(project: Project) -> Path | None:

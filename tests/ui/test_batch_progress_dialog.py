@@ -4,11 +4,13 @@ from pathlib import Path
 
 from PySide6 import QtWidgets
 from pytestqt.qtbot import QtBot
+from scantailor_plugin import Box, Line, Word
 
 from scantailor.app.ui.dialogs.batch_progress import BatchProgressDialog
 from scantailor.app.ui.MainWindow import MainWindowManager
-from scantailor.core.batch import PageDetected, PageDone, PageFailed
+from scantailor.core.batch import BatchResult, PageDetected, PageDone, PageFailed
 from scantailor.core.models import ImageId, PageId
+from scantailor.core.plugins.ocr_runner import OcrResult
 
 
 def _page(name: str) -> PageId:
@@ -128,3 +130,14 @@ def test_runner_detected_signal_reaches_the_open_dialog(
     assert _status(dialog) == "Detecting 1/2"
     main_window.batch_runner.detected.emit(PageDetected(_page("b.png")))
     assert _status(dialog) == "Rendering 0/2"
+
+
+def test_a_page_the_plugin_found_no_words_on_counts_as_without_text(qtbot: QtBot):
+    dialog = BatchProgressDialog(2)
+    qtbot.addWidget(dialog)
+    box = Box(left=0, top=0, right=1, bottom=1)
+    lines = {Path("a.tif"): [Line(words=[Word(text="a", box=box)])], Path("b.tif"): []}
+
+    dialog.finish(BatchResult(), OcrResult(lines=lines))
+
+    assert "text on 1, no text on 1" in _status(dialog)

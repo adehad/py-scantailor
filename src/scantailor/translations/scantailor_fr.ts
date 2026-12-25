@@ -776,6 +776,48 @@
         <source>Detecting {done}/{total}</source>
         <translation>Détection {done}/{total}</translation>
     </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="160"/>
+        <source>Starting {plugin}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Démarrage de {plugin}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="164"/>
+        <source>Recognising text {done}/{total}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Reconnaissance du texte {done}/{total}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="172"/>
+        <source>{file}: no text ({error})</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{file} : pas de texte ({error})</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="209"/>
+        <source>, text on {found}, no text on {failed}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>, texte sur {found}, pas de texte sur {failed}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="213"/>
+        <source>, OCR stopped</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>, OCR arrêtée</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="215"/>
+        <source>OCR failed: {0}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Échec de l&apos;OCR : {0}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="217"/>
+        <source>, OCR failed</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>, échec de l&apos;OCR</translation>
+    </message>
 </context>
 <context>
     <name>BatchRunner</name>
@@ -2259,6 +2301,24 @@ Les traiter maintenant? Exportez à nouveau le PDF une fois le traitement termin
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Appliquer le redressement</translation>
     </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1295"/>
+        <source>OCR</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>OCR</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1297"/>
+        <source>Add OCR</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ajouter l&apos;OCR</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="2614"/>
+        <source>. OCR failed on {count} pages, see the log</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>. L&apos;OCR a échoué sur {count} pages, voir le journal</translation>
+    </message>
 </context>
 <context>
     <name>NewOpenProjectPanel</name>
@@ -2611,6 +2671,12 @@ Les traiter maintenant? Exportez à nouveau le PDF une fois le traitement termin
         <location filename="../app/ui/dialogs/pdf_export.py" line="82"/>
         <source>Output file</source>
         <translation>Fichier de sortie</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/pdf_export.py" line="107"/>
+        <source>Recognise text with {plugin}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Reconnaître le texte avec {plugin}</translation>
     </message>
 </context>
 <context>
@@ -3269,6 +3335,12 @@ Vous devriez les retirer du projet.</translation>
         <location filename="../app/ui/dialogs/SettingsDialog.ui" line="431"/>
         <source>Deskew:</source>
         <translation>Redressement:</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/settings.py" line="97"/>
+        <source>Plugins</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Modules</translation>
     </message>
 </context>
 <context>
@@ -5580,6 +5652,309 @@ Les traiter maintenant? Exportez à nouveau le PDF une fois le traitement termin
     <message>
         <source>Save this project?</source>
         <translation type="vanished">Enregistrer ce projet?</translation>
+    </message>
+</context>
+<context>
+    <name>AddPluginDialog</name>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="40"/>
+        <source>Add plugin</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ajouter un module</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="44"/>
+        <source>Let uv install its packages</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Laisser uv installer ses paquets</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="47"/>
+        <source>Use this Python or .venv folder</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Utiliser ce Python ou ce dossier .venv</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="53"/>
+        <source>Use the Python that runs ScanTailor</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Utiliser le Python qui exécute ScanTailor</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="67"/>
+        <source>Plugin folder</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Dossier du module</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="93"/>
+        <source>Browse...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Parcourir...</translation>
+    </message>
+</context>
+<context>
+    <name>OcrImageView</name>
+    <message>
+        <location filename="../app/ui/image_views/ocr.py" line="114"/>
+        <source>{word}, {percent}% sure</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{word}, sûr à {percent} %</translation>
+    </message>
+</context>
+<context>
+    <name>OcrOptions</name>
+    <message>
+        <location filename="../app/ui/options_widgets/ocr.py" line="42"/>
+        <source>OCR plugin</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Module d&apos;OCR</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/ocr.py" line="48"/>
+        <source>Open plugin settings</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ouvrir les paramètres des modules</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/ocr.py" line="51"/>
+        <source>Settings</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Paramètres</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/ocr.py" line="54"/>
+        <source>Replace existing text</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Remplacer le texte existant</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/ocr.py" line="57"/>
+        <source>Also recognise pages that have text in their source PDF</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Reconnaître aussi les pages qui ont du texte dans leur PDF source</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/ocr.py" line="95"/>
+        <source>No OCR</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Pas d&apos;OCR</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/ocr.py" line="119"/>
+        <source>Stop</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Arrêter</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/ocr.py" line="119"/>
+        <source>Recognise this page</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Reconnaître cette page</translation>
+    </message>
+</context>
+<context>
+    <name>OcrPageView</name>
+    <message>
+        <location filename="../app/ui/image_views/ocr.py" line="155"/>
+        <source>Recognised text</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Texte reconnu</translation>
+    </message>
+</context>
+<context>
+    <name>OcrPanels</name>
+    <message>
+        <location filename="../app/ui/ocr_panels.py" line="69"/>
+        <source>Choose a plugin to recognise text.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Choisissez un module pour reconnaître le texte.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/ocr_panels.py" line="72"/>
+        <source>This page has no output yet. Start the batch to make it.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Cette page n&apos;a pas encore de sortie. Lancez le traitement par lots pour la créer.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/ocr_panels.py" line="77"/>
+        <source>No words were found on this page.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Aucun mot n&apos;a été trouvé sur cette page.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/ocr_panels.py" line="91"/>
+        <source>Starting {plugin}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Démarrage de {plugin}</translation>
+    </message>
+</context>
+<context>
+    <name>PluginForm</name>
+    <message>
+        <location filename="../app/ui/options_widgets/plugin_form.py" line="103"/>
+        <source>Browse...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Parcourir...</translation>
+    </message>
+</context>
+<context>
+    <name>PluginsPage</name>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="146"/>
+        <source>Plugins have the same access to your files as ScanTailor. Enable only the ones you trust. Changes on this page apply at once.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Les modules ont le même accès à vos fichiers que ScanTailor. N&apos;activez que ceux auxquels vous faites confiance. Les modifications de cette page s&apos;appliquent immédiatement.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="152"/>
+        <source>Plugins</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Modules</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="155"/>
+        <source>Add...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ajouter...</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="159"/>
+        <source>Remove</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Supprimer</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="167"/>
+        <source>Runs these commands:</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Exécute ces commandes :</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="170"/>
+        <source>Commands</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Commandes</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="177"/>
+        <source>Enabled</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Activé</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="243"/>
+        <source>{0} (off)</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{0} (désactivé)</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="273"/>
+        <source>No plugins added.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Aucun module ajouté.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="297"/>
+        <source>Stop</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Arrêter</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="297"/>
+        <source>Test</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Tester</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="299"/>
+        <source>Testing runs the plugin&apos;s code.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Le test exécute le code du module.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="344"/>
+        <source>Installing packages...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Installation des paquets...</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="344"/>
+        <source>Saving...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Enregistrement...</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="353"/>
+        <source>Testing...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Test en cours...</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="370"/>
+        <source>Add plugin</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ajouter un module</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="406"/>
+        <source>Passed</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Réussi</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="407"/>
+        <source>Failed</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Échec</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="408"/>
+        <source>Skipped</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ignoré</translation>
+    </message>
+</context>
+<context>
+    <name>ProjectOcr</name>
+    <message>
+        <location filename="../app/ui/project_ocr.py" line="117"/>
+        <source>The plugin {plugin} is not installed.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Le module {plugin} n&apos;est pas installé.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/project_ocr.py" line="120"/>
+        <source>The plugin {plugin} is turned off.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Le module {plugin} est désactivé.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/project_ocr.py" line="204"/>
+        <source>This page has not been recognised.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Cette page n&apos;a pas été reconnue.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/project_ocr.py" line="216"/>
+        <source>No text: {error}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Pas de texte : {error}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/project_ocr.py" line="221"/>
+        <source>This page keeps the text of its source PDF.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Cette page conserve le texte de son PDF source.</translation>
+    </message>
+</context>
+<context>
+    <name>StageListModel</name>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="162"/>
+        <source>Plugins</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Modules</translation>
     </message>
 </context>
 </TS>

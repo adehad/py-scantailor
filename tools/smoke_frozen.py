@@ -3,8 +3,9 @@
 Renders a few sample pages, then drives the frozen executable through
 ``create``, ``run`` and ``export pdf`` and checks each JSON result, the page
 count of the PDF and the log file ``run --log-file`` wrote. Creates a project
-from that PDF as well, and opens one in the window when its executable is in the
-same folder. Exits non-zero with a message on the first failure.
+from that PDF as well, tests an OCR plugin on the Python that runs this script,
+and opens a project in the window when its executable is in the same folder.
+Exits non-zero with a message on the first failure.
 
 Usage:
     python tools/smoke_frozen.py dist/ScanTailor/scantailor-cli
@@ -29,6 +30,32 @@ SMOKE_PAGES: Final = ("01_single_page.png", "05_skewed.tif", "08_pictures.jpg")
 FROZEN_BANNER: Final = "frozen (PyInstaller)"
 SESSION_ENDED: Final = "| session ended"
 _COMMAND_TIMEOUT_SECONDS: Final = 600
+# Fails when the executable's own libraries come before those of the plugin.
+OCR_PLUGIN: Final = """
+import ctypes
+import os
+import sys
+
+from scantailor_plugin import Box, Line, PluginSettings, Word, WordsPlugin
+
+plugin = WordsPlugin(
+    id="smoke-ocr", name="Smoke OCR", version="1", settings=PluginSettings
+)
+
+
+@plugin.on_page
+def find_words(page, settings):
+    bundled = [name for name, value in os.environ.items() if "_internal" in value]
+    if bundled:
+        raise RuntimeError(f"these variables name the bundled libraries: {bundled}")
+    if sys.platform == "win32":
+        folder = ctypes.create_unicode_buffer(1024)
+        ctypes.windll.kernel32.GetDllDirectoryW(len(folder), folder)
+        if folder.value:
+            raise RuntimeError(f"Windows looks for libraries in {folder.value}")
+    box = Box(left=10, top=10, right=page.width / 2, bottom=40)
+    return [Line(words=[Word(text="smoke", box=box)])]
+"""
 _WINDOW_TIMEOUT_SECONDS: Final = 120
 
 
@@ -177,6 +204,39 @@ def wait_until_opened(window: subprocess.Popen[bytes], logs: Path) -> str:
         time.sleep(0.2)
 
 
+def check_plugin(cli: Path, page: Path, work_dir: Path) -> None:
+    """Test an OCR plugin that runs on another Python than the frozen one.
+
+    Args:
+        cli (Path): The frozen executable.
+        page (Path): An image for the plugin to read.
+        work_dir (Path): Folder to write the plugin into.
+
+    Raises:
+        SmokeFailure: A step of the test failed or the page has no words.
+    """
+    folder = work_dir / "plugin"
+    folder.mkdir()
+    (folder / "plugin.py").write_text(OCR_PLUGIN, encoding="utf-8")
+    subprocess.run(
+        [sys.executable, "-m", "scantailor_plugin", "build", folder], check=True
+    )
+    marked = work_dir / "marked.png"
+    report = run_cli(
+        cli,
+        "plugins",
+        "check",
+        folder,
+        "--python",
+        sys.executable,
+        "--page",
+        page,
+        marked,
+    )
+    expect(report["passed"], f"the plugin's test failed: {report['steps']}")
+    expect(report["page_words"] == 1, f"the plugin found {report['page_words']} words")
+
+
 def check_window(gui: Path, project: Path) -> None:
     """Open a project in the frozen window, in German, and close it again.
 
@@ -252,6 +312,8 @@ def smoke(cli: Path, workers: int, work_dir: Path) -> None:
         imported["pages"] == len(pages),
         f"create read {imported['pages']} pages from {pdf}, expected {len(pages)}",
     )
+
+    check_plugin(cli, pages[0], work_dir)
 
     # An AppImage started through its symlink has no window executable beside it.
     gui = cli.with_name(f"ScanTailor{cli.suffix}")

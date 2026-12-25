@@ -14,7 +14,8 @@ from scantailor.core.models import Dpi, ImageId, PageId
 from scantailor.core.pdf_export import export_pdf
 from scantailor.core.pdf_import import import_pdf
 from scantailor.core.stage_sequence import StageSequence
-from scantailor.core.text_layer import TextLayerJob, build_text_layers
+from scantailor.core.text_geometry import TextLayerJob
+from scantailor.core.text_layer import build_text_layers
 from scantailor.filters.output.dewarping_options import DewarpingMode, DewarpingOptions
 from scantailor.filters.output.params import DistortionModelSpec
 

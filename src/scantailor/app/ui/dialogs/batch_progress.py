@@ -5,6 +5,7 @@ from PySide6 import QtCore, QtWidgets
 from scantailor.app.ui.panels.batch_processing import BatchProcessingLowerPanel
 from scantailor.app.ui.thumbnails.model import page_label
 from scantailor.core.batch import BatchResult, PageDetected, PageDone, ProgressEvent
+from scantailor.core.plugins.ocr_runner import OcrProgress, OcrResult
 
 
 class BatchProgressDialog(QtWidgets.QDialog):
@@ -50,6 +51,7 @@ class BatchProgressDialog(QtWidgets.QDialog):
 
         layout = QtWidgets.QVBoxLayout(self)
         self._status = QtWidgets.QLabel(self)
+        self._status.setWordWrap(True)
         self._bar = QtWidgets.QProgressBar(self)
         self._bar.setRange(0, max(total, 1))
         self._results = QtWidgets.QListWidget(self)
@@ -147,11 +149,41 @@ class BatchProgressDialog(QtWidgets.QDialog):
         )
         self._update_status()
 
-    def finish(self, result: BatchResult) -> None:
+    def show_ocr(self, progress: OcrProgress, plugin: str) -> None:
+        """Run the bar again for the OCR that follows the last stage.
+
+        Args:
+            progress (OcrProgress): How far it is.
+            plugin (str): The plugin's name.
+        """
+        if progress.starting:
+            self._status.setText(self.tr("Starting {plugin}").format(plugin=plugin))
+            self._bar.setRange(0, 0)
+            return
+        self._status.setText(
+            self.tr("Recognising text {done}/{total}").format(
+                done=progress.done, total=progress.total
+            )
+        )
+        self._bar.setRange(0, max(progress.total, 1))
+        self._bar.setValue(progress.done)
+        if progress.error and progress.image is not None:
+            self._results.addItem(
+                self.tr("{file}: no text ({error})").format(
+                    file=progress.image.name, error=progress.error
+                )
+            )
+            self._results.scrollToBottom()
+
+    def finish(
+        self, result: BatchResult, ocr: OcrResult | None = None, ocr_problem: str = ""
+    ) -> None:
         """Show the outcome and turn the stop button into a close button.
 
         Args:
             result (BatchResult): The finished batch.
+            ocr (OcrResult | None): What the OCR after it found, if it ran.
+            ocr_problem (str): Why the OCR could not run, or empty.
         """
         self._running = False
         if self._renders and result.reused:
@@ -173,6 +205,19 @@ class BatchProgressDialog(QtWidgets.QDialog):
             summary += self.tr(", {count} not started").format(
                 count=len(result.cancelled)
             )
+        if ocr is not None:
+            found = sum(map(bool, ocr.lines.values()))
+            summary += self.tr(", text on {found}, no text on {failed}").format(
+                found=found, failed=len(ocr.lines) - found + len(ocr.failed)
+            )
+            if ocr.cancelled:
+                summary += self.tr(", OCR stopped")
+        if ocr_problem:
+            self._results.addItem(self.tr("OCR failed: {0}").format(ocr_problem))
+            self._results.scrollToBottom()
+            summary += self.tr(", OCR failed")
+        if self._bar.maximum() == 0:
+            self._bar.setRange(0, 1)
         self._status.setText(summary)
         self._button.setText(self.tr("Close"))
         self._button.setEnabled(True)

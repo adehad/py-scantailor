@@ -10,9 +10,9 @@ from pikepdf import Dictionary, Name
 
 from scantailor.core import text_layer
 from scantailor.core.models import Dpi
+from scantailor.core.text_geometry import TextGeometry
 from scantailor.core.text_layer import (
     DewarpSpec,
-    TextGeometry,
     TextLayer,
     build_text_layer,
 )

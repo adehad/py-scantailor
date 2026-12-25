@@ -68,6 +68,12 @@ class ViewColors:
         indicator_label (str): Orientation indicator angle text.
         deviant_mark (str): Asterisk on the thumbnail of a page that stands out
             from the others.
+        word_sure_border (str): Outline of a recognised word.
+        word_sure_fill (str): Tint of a recognised word.
+        word_doubtful_border (str): Outline of a word that may be wrong.
+        word_doubtful_fill (str): Tint of a word that may be wrong.
+        word_unsure_border (str): Outline of a word that is probably wrong.
+        word_unsure_fill (str): Tint of a word that is probably wrong.
     """
 
     split_line: str
@@ -105,6 +111,12 @@ class ViewColors:
     indicator_glyph: str
     indicator_label: str
     deviant_mark: str
+    word_sure_border: str
+    word_sure_fill: str
+    word_doubtful_border: str
+    word_doubtful_fill: str
+    word_unsure_border: str
+    word_unsure_fill: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -227,6 +239,12 @@ LIGHT = Tokens(
         indicator_glyph="#ffffff",
         indicator_label="rgba(42, 38, 32, 220)",
         deviant_mark="rgba(221, 0, 0, 204)",
+        word_sure_border="rgba(47, 111, 237, 85)",
+        word_sure_fill="rgba(47, 111, 237, 0)",
+        word_doubtful_border="#d98200",
+        word_doubtful_fill="rgba(217, 130, 0, 68)",
+        word_unsure_border="#d32f2f",
+        word_unsure_fill="rgba(211, 47, 47, 68)",
     ),
 )
 
@@ -291,6 +309,12 @@ DARK = Tokens(
         indicator_glyph="#ffffff",
         indicator_label="rgba(232, 236, 244, 230)",
         deviant_mark="rgba(255, 70, 60, 220)",
+        word_sure_border="rgba(70, 140, 250, 110)",
+        word_sure_fill="rgba(70, 140, 250, 0)",
+        word_doubtful_border="#e09020",
+        word_doubtful_fill="rgba(224, 144, 32, 80)",
+        word_unsure_border="#ef4b45",
+        word_unsure_fill="rgba(239, 75, 69, 90)",
     ),
 )
 

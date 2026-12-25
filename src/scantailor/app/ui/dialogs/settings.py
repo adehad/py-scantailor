@@ -7,6 +7,7 @@ from loguru import logger
 from PySide6 import QtCore, QtWidgets
 
 from scantailor.app.ui import embed_ui, load_ui_widget
+from scantailor.app.ui.dialogs.plugins_page import PluginsPage
 from scantailor.app.ui.icons import icon
 from scantailor.app.ui.theme import (
     ACCENT,
@@ -91,10 +92,26 @@ class SettingsDialog(QtWidgets.QDialog):
 
         self.ui = load_ui_widget(_UI_FOLDER / "SettingsDialog.ui", self)
         embed_ui(self, self.ui)
+        self._tabs = get_cwidget(self.ui, QtWidgets.QTabWidget, "tabWidget")
+        self._plugins = PluginsPage(self)
+        self._tabs.addTab(self._plugins, self.tr("Plugins"))
         self._setup_widgets()
         self._populate_combo_boxes()
         self._load_settings()
         self._connect_signals()
+
+    def show_plugins(self) -> None:
+        """Bring the Plugins page to the front."""
+        self._tabs.setCurrentWidget(self._plugins)
+
+    def done(self, result: int) -> None:
+        """Close the dialog and end what the Plugins page still runs.
+
+        Args:
+            result (int): Accepted or rejected.
+        """
+        self._plugins.stop()
+        super().done(result)
 
     def _setup_widgets(self) -> None:
         """Look up the widgets of the form."""

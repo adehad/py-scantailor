@@ -63,6 +63,8 @@ SHOT_NAMES = (
     "stage_play_button",
     "stage4_select_content_page_box_auto",
     "stage6_output_despeckle_levels",
+    "ocr_block",
+    "settings_plugins",
 )
 
 

@@ -15,5 +15,6 @@ uses and where it departs from ScanTailor Advanced 1.2.1.
    output
    dewarping
    core
+   plugins
    math
    data_types

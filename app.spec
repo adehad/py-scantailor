@@ -13,7 +13,7 @@ from importlib import metadata
 from pathlib import Path
 
 from packaging.version import Version
-from PyInstaller.utils.hooks import copy_metadata
+from PyInstaller.utils.hooks import collect_data_files, copy_metadata
 
 if typing.TYPE_CHECKING:
     from PyInstaller.building.api import COLLECT, EXE, PYZ
@@ -73,10 +73,12 @@ if not translations:
 # The dialogs load their .ui files and the translation loader its .qm files from
 # beside the modules; fonts.py reads the Korean fallback from disk. Inter and the
 # icons are compiled into resources_rc. The package metadata carries __version__.
+# Testing a plugin needs the sample pages.
 datas = [
     *_beside_package(sorted(PACKAGE.rglob("*.ui"))),
     *_beside_package(translations),
     *_beside_package(sorted((PACKAGE / "resources" / "fonts" / "noto-sans-kr").iterdir())),
+    *collect_data_files("scantailor_plugin"),
     *copy_metadata("py-scantailor"),
 ]
 

@@ -840,6 +840,48 @@
         <source>Detecting {done}/{total}</source>
         <translation>감지 {done}/{total}</translation>
     </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="160"/>
+        <source>Starting {plugin}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{plugin} 시작 중</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="164"/>
+        <source>Recognising text {done}/{total}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>텍스트 인식 중 {done}/{total}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="172"/>
+        <source>{file}: no text ({error})</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{file}: 텍스트 없음 ({error})</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="209"/>
+        <source>, text on {found}, no text on {failed}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>, 텍스트 있음 {found}개, 없음 {failed}개</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="213"/>
+        <source>, OCR stopped</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>, OCR 중지됨</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="215"/>
+        <source>OCR failed: {0}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>OCR 실패: {0}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="217"/>
+        <source>, OCR failed</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>, OCR 실패</translation>
+    </message>
 </context>
 <context>
     <name>BatchRunner</name>
@@ -2419,6 +2461,24 @@ Process them now? Export the PDF again once processing is done.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>기울기 보정 적용하기</translation>
     </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1295"/>
+        <source>OCR</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>OCR</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1297"/>
+        <source>Add OCR</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>OCR 추가</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="2614"/>
+        <source>. OCR failed on {count} pages, see the log</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>. {count}페이지에서 OCR 실패, 로그를 확인하세요</translation>
+    </message>
 </context>
 <context>
     <name>NewOpenProjectPanel</name>
@@ -3421,6 +3481,12 @@ p, li { white-space: pre-wrap; }
         <source>Output file</source>
         <translation>출력 파일</translation>
     </message>
+    <message>
+        <location filename="../app/ui/dialogs/pdf_export.py" line="107"/>
+        <source>Recognise text with {plugin}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{plugin}(으)로 텍스트 인식</translation>
+    </message>
 </context>
 <context>
     <name>PdfExtractDialog</name>
@@ -4223,6 +4289,12 @@ You should remove them from the project.</source>
         <location filename="../app/ui/dialogs/SettingsDialog.ui" line="431"/>
         <source>Deskew:</source>
         <translation>기울기 보정: </translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/settings.py" line="97"/>
+        <source>Plugins</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>플러그인</translation>
     </message>
 </context>
 <context>
@@ -6596,6 +6668,309 @@ Process them now? Export the PDF again once processing is done.</source>
     <message>
         <source>Save this project?</source>
         <translation type="vanished">이 프로젝트를 저장하겠습니까?</translation>
+    </message>
+</context>
+<context>
+    <name>AddPluginDialog</name>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="40"/>
+        <source>Add plugin</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>플러그인 추가</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="44"/>
+        <source>Let uv install its packages</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>uv로 패키지 설치</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="47"/>
+        <source>Use this Python or .venv folder</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>이 Python 또는 .venv 폴더 사용</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="53"/>
+        <source>Use the Python that runs ScanTailor</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>ScanTailor를 실행하는 Python 사용</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="67"/>
+        <source>Plugin folder</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>플러그인 폴더</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="93"/>
+        <source>Browse...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>찾기...</translation>
+    </message>
+</context>
+<context>
+    <name>OcrImageView</name>
+    <message>
+        <location filename="../app/ui/image_views/ocr.py" line="114"/>
+        <source>{word}, {percent}% sure</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{word}, 확신도 {percent}%</translation>
+    </message>
+</context>
+<context>
+    <name>OcrOptions</name>
+    <message>
+        <location filename="../app/ui/options_widgets/ocr.py" line="42"/>
+        <source>OCR plugin</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>OCR 플러그인</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/ocr.py" line="48"/>
+        <source>Open plugin settings</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>플러그인 설정 열기</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/ocr.py" line="51"/>
+        <source>Settings</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>설정</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/ocr.py" line="54"/>
+        <source>Replace existing text</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>기존 텍스트 바꾸기</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/ocr.py" line="57"/>
+        <source>Also recognise pages that have text in their source PDF</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>원본 PDF에 텍스트가 있는 페이지도 인식</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/ocr.py" line="95"/>
+        <source>No OCR</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>OCR 없음</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/ocr.py" line="119"/>
+        <source>Stop</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>중지</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/ocr.py" line="119"/>
+        <source>Recognise this page</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>이 페이지 인식</translation>
+    </message>
+</context>
+<context>
+    <name>OcrPageView</name>
+    <message>
+        <location filename="../app/ui/image_views/ocr.py" line="155"/>
+        <source>Recognised text</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>인식된 텍스트</translation>
+    </message>
+</context>
+<context>
+    <name>OcrPanels</name>
+    <message>
+        <location filename="../app/ui/ocr_panels.py" line="69"/>
+        <source>Choose a plugin to recognise text.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>텍스트를 인식할 플러그인을 선택하세요.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/ocr_panels.py" line="72"/>
+        <source>This page has no output yet. Start the batch to make it.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>이 페이지에는 아직 출력이 없습니다. 일괄 처리를 시작해 만드세요.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/ocr_panels.py" line="77"/>
+        <source>No words were found on this page.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>이 페이지에서 단어를 찾지 못했습니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/ocr_panels.py" line="91"/>
+        <source>Starting {plugin}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{plugin} 시작 중</translation>
+    </message>
+</context>
+<context>
+    <name>PluginForm</name>
+    <message>
+        <location filename="../app/ui/options_widgets/plugin_form.py" line="103"/>
+        <source>Browse...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>찾기...</translation>
+    </message>
+</context>
+<context>
+    <name>PluginsPage</name>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="146"/>
+        <source>Plugins have the same access to your files as ScanTailor. Enable only the ones you trust. Changes on this page apply at once.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>플러그인은 ScanTailor와 똑같이 파일에 접근할 수 있습니다. 신뢰하는 플러그인만 켜세요. 이 페이지의 변경 사항은 바로 적용됩니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="152"/>
+        <source>Plugins</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>플러그인</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="155"/>
+        <source>Add...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>추가...</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="159"/>
+        <source>Remove</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>삭제</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="167"/>
+        <source>Runs these commands:</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>다음 명령을 실행합니다:</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="170"/>
+        <source>Commands</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>명령</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="177"/>
+        <source>Enabled</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>사용</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="243"/>
+        <source>{0} (off)</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{0} (꺼짐)</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="273"/>
+        <source>No plugins added.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>추가된 플러그인이 없습니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="297"/>
+        <source>Stop</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>중지</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="297"/>
+        <source>Test</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>테스트</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="299"/>
+        <source>Testing runs the plugin&apos;s code.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>테스트하면 플러그인 코드가 실행됩니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="344"/>
+        <source>Installing packages...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>패키지 설치 중...</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="344"/>
+        <source>Saving...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>저장 중...</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="353"/>
+        <source>Testing...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>테스트 중...</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="370"/>
+        <source>Add plugin</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>플러그인 추가</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="406"/>
+        <source>Passed</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>통과</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="407"/>
+        <source>Failed</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>실패</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="408"/>
+        <source>Skipped</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>건너뜀</translation>
+    </message>
+</context>
+<context>
+    <name>ProjectOcr</name>
+    <message>
+        <location filename="../app/ui/project_ocr.py" line="117"/>
+        <source>The plugin {plugin} is not installed.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{plugin} 플러그인이 설치되어 있지 않습니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/project_ocr.py" line="120"/>
+        <source>The plugin {plugin} is turned off.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{plugin} 플러그인이 꺼져 있습니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/project_ocr.py" line="204"/>
+        <source>This page has not been recognised.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>이 페이지는 아직 인식되지 않았습니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/project_ocr.py" line="216"/>
+        <source>No text: {error}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>텍스트 없음: {error}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/project_ocr.py" line="221"/>
+        <source>This page keeps the text of its source PDF.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>이 페이지는 원본 PDF의 텍스트를 유지합니다.</translation>
+    </message>
+</context>
+<context>
+    <name>StageListModel</name>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="162"/>
+        <source>Plugins</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>플러그인</translation>
     </message>
 </context>
 </TS>

@@ -113,6 +113,9 @@ Once every page has output, the Export PDF dialog opens:
        can search and select text in the exported PDF. Available only when the
        project holds pages rendered from a PDF and that PDF is still on disk.
        It is then on by default.
+   * - Recognise text with ...
+     - Reads the pages that have no text with the project's plugin. Shown only
+       when the project has one. See :doc:`ocr`.
    * - Output file
      - Where the PDF is written. If the project has pages from exactly one PDF,
        the default is ``<name>_processed.pdf`` next to that PDF. Otherwise it is
@@ -121,7 +124,7 @@ Once every page has output, the Export PDF dialog opens:
 
 The text is carried only for pages that a batch has processed, either in this
 session or in an earlier one whose result was saved with the project. Other pages
-are exported without text.
+are exported without text, unless a plugin reads them.
 
 While the file is written, a progress window shows the work and has a Cancel
 button. When the export finishes, the status bar reports the number of pages
