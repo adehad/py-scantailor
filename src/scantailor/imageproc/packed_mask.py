@@ -35,6 +35,14 @@ class PackedMask:
         bits.flags.writeable = False
         return cls(bits, mask.shape[1])
 
+    def __invert__(self) -> Self:
+        """Return the mask that is set where this one is not."""
+        bits = np.invert(self.bits)
+        # The padding stays 0, as np.packbits leaves it.
+        bits[:, -1:] &= np.uint8(0xFF << -self.width % 8 & 0xFF)
+        bits.flags.writeable = False
+        return type(self)(bits, self.width)
+
     @property
     def shape(self) -> tuple[int, int]:
         """(height, width) of the mask."""
