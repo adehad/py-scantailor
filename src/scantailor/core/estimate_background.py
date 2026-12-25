@@ -48,8 +48,9 @@ _LARGEST_BLOCK = 8
 # Least blocks along the shorter side. The surface is so smooth that
 # interpolating between this many leaves it within about a level.
 _MIN_BLOCKS = 64
-# Rows of blocks interpolated and applied together.
-_BAND_BLOCKS = 32
+# Rows of blocks interpolated and applied together. The two around them are
+# interpolated twice, and more rows no longer fit in a core's L2 cache.
+_BAND_BLOCKS = 8
 
 
 def _fill_dark_holes(image: NDArray[np.uint8]) -> NDArray[np.uint8]:
@@ -395,7 +396,8 @@ def _background_bands(
         shape (tuple[int, int]): (height, width) of the page.
 
     Yields:
-        tuple[slice, NDArray[np.uint8]]: Rows of the page and their background.
+        tuple[slice, NDArray[np.uint8]]: Rows of the page and their background,
+            which the next band overwrites.
     """
     height, width = shape
     block = min(_LARGEST_BLOCK, max(1, min(shape) // _MIN_BLOCKS))
@@ -405,16 +407,27 @@ def _background_bands(
         for size in shape
     )
     centres = levels_at(rows, columns).astype(np.float32)
+    has_negatives = bool(centres.min() < 0)
+    # Every band is written over the one before, so the system has to find and
+    # clear memory for one band only.
+    tallest = (_BAND_BLOCKS + 2) * block
+    levels = np.empty((tallest, len(columns) * block), dtype=np.float32)
+    background = np.empty((_BAND_BLOCKS * block, width), dtype=np.uint8)
     for first in range(0, len(rows) - 2, _BAND_BLOCKS):
         around = centres[first : first + _BAND_BLOCKS + 2]
-        size = (around.shape[1] * block, around.shape[0] * block)
-        levels = cv2.resize(around, size, interpolation=cv2.INTER_LINEAR)
+        rendered = levels[: around.shape[0] * block]
+        cv2.resize(
+            around, rendered.shape[::-1], dst=rendered, interpolation=cv2.INTER_LINEAR
+        )
         top = first * block
         stop = min(height, top + (around.shape[0] - 2) * block)
-        inside = levels[block : block + stop - top, block : block + width]
-        # convertScaleAbs would turn a level below 0 into a positive one.
-        clamped = cv2.convertScaleAbs(np.maximum(inside, 0.0))
-        yield slice(top, stop), np.asarray(clamped, dtype=np.uint8)
+        inside = rendered[block : block + stop - top, block : block + width]
+        if has_negatives:
+            # convertScaleAbs would turn a level below 0 into a positive one.
+            np.maximum(inside, 0.0, out=inside)
+        band = background[: stop - top]
+        cv2.convertScaleAbs(inside, dst=band)
+        yield slice(top, stop), band
 
 
 def normalize_illumination_gray(
@@ -451,7 +464,9 @@ def normalize_illumination_gray(
     levels_at = _background_levels(gray, area_to_consider, dbg, cut)
     if dbg is not None:
         dbg.add(
-            np.vstack([band for _, band in _background_bands(levels_at, gray.shape)]),
+            np.vstack(
+                [band.copy() for _, band in _background_bands(levels_at, gray.shape)]
+            ),
             "background",
         )
     gray = np.ascontiguousarray(gray)
