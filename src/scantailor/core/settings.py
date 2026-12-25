@@ -171,6 +171,9 @@ class ApplicationSettings(BaseModel):
     black_on_white_detection: bool = Field(default=True)
     black_on_white_detection_output: bool = Field(default=True)
 
+    # Batch settings
+    keep_batch_workers: bool = Field(default=True)
+
     # Deviation highlighting
     highlight_deviation: bool = Field(default=True)
     deskew_deviation: DeviationSettings = Field(

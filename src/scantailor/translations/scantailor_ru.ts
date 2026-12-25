@@ -3293,6 +3293,24 @@ You should remove them from the project.</source>
         <source>Deskew:</source>
         <translation>Компенсация наклона:</translation>
     </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="569"/>
+        <source>Batch processing</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Пакетная обработка</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="578"/>
+        <source>Keep worker processes ready for the next batch</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Держать рабочие процессы готовыми к следующей пакетной обработке</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="575"/>
+        <source>The next batch starts sooner. The worker processes end after five minutes without a batch, or earlier when memory runs short.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Следующая пакетная обработка начнётся быстрее. Рабочие процессы завершаются через пять минут без обработки или раньше, если не хватает памяти.</translation>
+    </message>
 </context>
 <context>
     <name>StageListView</name>

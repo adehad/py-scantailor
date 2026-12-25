@@ -8,6 +8,7 @@ import math
 import multiprocessing
 import os
 import sys
+import threading
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import suppress
@@ -50,6 +51,8 @@ _FREE_RAM_SHARE = 0.1
 # Room that every worker must have for its page before ``start_workers`` starts
 # any: about what a black and white A4 page at 600 dpi takes.
 _EARLY_PAGE_BYTES = 1 << 30
+# Share of physical memory that has to be free for workers to stay without work.
+_IDLE_FREE_RAM_SHARE = 0.25
 
 
 def _workers_rss_bytes() -> list[int]:
@@ -98,6 +101,16 @@ def memory_worker_limit(workers: int, page_bytes: int) -> int:
     return limit
 
 
+def room_for_idle_workers() -> bool:
+    """Whether enough memory is free to keep workers that have no work.
+
+    Returns:
+        bool: False also where the system does not say how much is free.
+    """
+    ram, free = total_ram_bytes(), available_ram_bytes()
+    return ram is not None and free is not None and free >= _IDLE_FREE_RAM_SHARE * ram
+
+
 def configure_worker_threads() -> None:
     """Limit OpenCV to one thread in this process.
 
@@ -109,10 +122,20 @@ def configure_worker_threads() -> None:
     cv2.setNumThreads(1)
 
 
+def _exit_with_parent() -> None:
+    parent = multiprocessing.parent_process()
+    if parent is not None:
+        parent.join()
+        os._exit(1)
+
+
 def _init_pool_worker(worker_log: WorkerLogging | None) -> None:
     # Idle OpenBLAS threads spin, taking the CPU from other pages. It reads the
     # count when NumPy loads, so this comes before every import that loads it.
     os.environ[BLAS_THREADS_VARIABLE] = "1"
+    # A worker holds both ends of the pipe its jobs come through, so it never sees
+    # that the parent crashed and would wait for the next job forever.
+    threading.Thread(target=_exit_with_parent, daemon=True).start()
     start_worker_logging(worker_log)
     configure_worker_threads()
     # Loaded here so that a worker started early is ready for its first page.

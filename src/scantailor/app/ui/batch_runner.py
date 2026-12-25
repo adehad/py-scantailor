@@ -1,8 +1,17 @@
-"""Runs a batch on a worker thread and reports progress as signals."""
+"""Runs a batch on a worker thread and reports progress as signals.
 
+The worker processes of a batch stay for a while after it, so that the next one
+need not wait for new ones to start.
+"""
+
+import os
 import threading
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
+from time import monotonic
+from typing import Final
 
 import shiboken6
 from loguru import logger
@@ -19,7 +28,32 @@ from scantailor.core.batch import (
 from scantailor.core.models import PageId
 from scantailor.core.page_source import DpiOverrides
 from scantailor.core.project import LayoutDirection, PageOutputRecord
+from scantailor.core.settings import ApplicationSettings
 from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.core.worker_pool import pool_size, room_for_idle_workers, spawn_pool
+
+IDLE_REVIEW_INTERVAL_MS: Final = 30_000
+# Five minutes: long enough to look through the thumbnails between two batches.
+IDLE_SECONDS: Final = 300
+
+
+def _may_keep_workers() -> bool:
+    return (
+        ApplicationSettings.get_instance().keep_batch_workers
+        and room_for_idle_workers()
+    )
+
+
+def _working_pool(idle: ProcessPoolExecutor | None) -> ProcessPoolExecutor:
+    """Return the idle pool, or a new one if there is none or a worker has died."""
+    if idle is not None:
+        try:
+            idle.submit(os.getpid).result()
+        except BrokenProcessPool:
+            logger.warning("an idle worker process died; starting new ones")
+        else:
+            return idle
+    return spawn_pool(pool_size(None))
 
 
 class _BatchWorker(QtCore.QObject):
@@ -35,7 +69,6 @@ class _BatchWorker(QtCore.QObject):
         pages: Sequence[PageId],
         output_dir: Path,
         layout_direction: LayoutDirection,
-        max_workers: int | None,
         cancel: threading.Event,
         dpi_overrides: DpiOverrides,
         file_labels: Mapping[Path, int] | None,
@@ -43,11 +76,11 @@ class _BatchWorker(QtCore.QObject):
         worker_limit: Callable[[], int | None],
         output_records: Mapping[PageId, PageOutputRecord] | None,
         page_lister: PageLister | None,
+        idle_pool: ProcessPoolExecutor | None,
     ) -> None:
         super().__init__()
         self._arguments = (stages, pages, output_dir)
         self._layout_direction = layout_direction
-        self._max_workers = max_workers
         self._cancel = cancel
         self._dpi_overrides = dpi_overrides
         self._file_labels = file_labels
@@ -55,6 +88,7 @@ class _BatchWorker(QtCore.QObject):
         self._worker_limit = worker_limit
         self._output_records = output_records
         self._page_lister = page_lister
+        self.idle_pool = idle_pool
 
     def _on_event(self, event: BatchEvent) -> None:
         if isinstance(event, PageDetected):
@@ -69,13 +103,15 @@ class _BatchWorker(QtCore.QObject):
         """Run the batch; called on the worker thread."""
         with logger.contextualize(stage="batch"):
             stages, pages, output_dir = self._arguments
+            idle_pool, self.idle_pool = self.idle_pool, None
+            pool: ProcessPoolExecutor | None = None
             try:
+                pool = _working_pool(idle_pool)
                 result = run_batch(
                     stages,
                     pages,
                     output_dir,
                     layout_direction=self._layout_direction,
-                    max_workers=self._max_workers,
                     on_progress=self._on_event,
                     cancel=self._cancel,
                     dpi_overrides=self._dpi_overrides,
@@ -84,11 +120,18 @@ class _BatchWorker(QtCore.QObject):
                     worker_limit=self._worker_limit,
                     output_records=self._output_records,
                     page_lister=self._page_lister,
+                    executor=pool,
                 )
             except Exception as error:
                 logger.exception("Batch processing failed")
+                if pool is not None:
+                    pool.shutdown()
                 self.failed.emit(f"{type(error).__name__}: {error}")
             else:
+                if _may_keep_workers():
+                    self.idle_pool = pool
+                else:
+                    pool.shutdown()
                 self.finished.emit(result)
 
 
@@ -125,6 +168,11 @@ class BatchRunner(QtCore.QObject):
         self._cancel = threading.Event()
         self._outcome: BatchResult | str | None = None
         self._worker_limit: int | None = None
+        self._idle_pool: ProcessPoolExecutor | None = None
+        self._idle_until = 0.0
+        self._idle_timer = QtCore.QTimer(self)
+        self._idle_timer.setInterval(IDLE_REVIEW_INTERVAL_MS)
+        self._idle_timer.timeout.connect(self.review_idle_workers)
 
     @property
     def worker_limit(self) -> int | None:
@@ -151,7 +199,6 @@ class BatchRunner(QtCore.QObject):
         pages: Sequence[PageId],
         output_dir: Path,
         layout_direction: LayoutDirection = "LTR",
-        max_workers: int | None = None,
         dpi_overrides: DpiOverrides | None = None,
         file_labels: Mapping[Path, int] | None = None,
         end_stage: FilterStage = FilterStage.OUTPUT,
@@ -165,7 +212,6 @@ class BatchRunner(QtCore.QObject):
             pages (Sequence[PageId]): Pages to process, in order.
             output_dir (Path): Directory for the output files.
             layout_direction (LayoutDirection): Reading direction, for file names.
-            max_workers (int | None): Worker processes; None for the CPU count.
             dpi_overrides (DpiOverrides | None): Snapshot of the project's
                 resolutions, taken on the calling thread.
             file_labels (Mapping[Path, int] | None): Stored output file labels of
@@ -186,12 +232,13 @@ class BatchRunner(QtCore.QObject):
             raise RuntimeError(msg)
         self._cancel = threading.Event()
         self._outcome = None
+        self._idle_timer.stop()
+        idle_pool, self._idle_pool = self._idle_pool, None
         worker = _BatchWorker(
             stages,
             pages,
             output_dir,
             layout_direction,
-            max_workers,
             self._cancel,
             dpi_overrides or {},
             file_labels,
@@ -199,6 +246,7 @@ class BatchRunner(QtCore.QObject):
             lambda: self._worker_limit,
             output_records,
             page_lister,
+            idle_pool,
         )
         thread = QtCore.QThread(self)
         worker.moveToThread(thread)
@@ -219,6 +267,24 @@ class BatchRunner(QtCore.QObject):
     def cancel(self) -> None:
         """Stop starting further pages; pages already running finish."""
         self._cancel.set()
+
+    def end_idle_workers(self) -> None:
+        """End the worker processes kept from the last batch, without waiting.
+
+        The workers of a running batch are not affected.
+        """
+        self._idle_timer.stop()
+        pool, self._idle_pool = self._idle_pool, None
+        if pool is not None:
+            logger.debug("ending the idle worker processes")
+            pool.shutdown(wait=False)
+
+    def review_idle_workers(self) -> None:
+        """End the idle workers if time, the settings or the free memory say so."""
+        if self._idle_pool is not None and (
+            monotonic() >= self._idle_until or not _may_keep_workers()
+        ):
+            self.end_idle_workers()
 
     def wait(self, timeout_ms: int = -1) -> bool:
         """Block until the batch thread has ended and its signals were delivered.
@@ -251,6 +317,13 @@ class BatchRunner(QtCore.QObject):
             thread.wait()
             thread.deleteLater()
         if worker is not None:
+            self._idle_pool = worker.idle_pool
+            if self._idle_pool is not None:
+                self._idle_until = monotonic() + IDLE_SECONDS
+                self._idle_timer.start()
+                # The user may have turned the option off after the batch thread
+                # read it.
+                self.review_idle_workers()
             shiboken6.delete(worker)
         if isinstance(outcome, BatchResult):
             self.finished.emit(outcome)

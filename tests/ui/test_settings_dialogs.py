@@ -138,6 +138,7 @@ WIRED = (
     ("tiffCompressionColorBox", QtWidgets.QComboBox),
     ("blackOnWhiteDetectionCB", QtWidgets.QCheckBox),
     ("blackOnWhiteDetectionAtOutputCB", QtWidgets.QCheckBox),
+    ("keepBatchWorkersCB", QtWidgets.QCheckBox),
     ("highlightDeviationCB", QtWidgets.QCheckBox),
     ("deskewDeviationCoefSB", QtWidgets.QDoubleSpinBox),
     ("deskewDeviationThresholdSB", QtWidgets.QDoubleSpinBox),
@@ -174,12 +175,14 @@ class TestSettingsDialog:
             tiff.setCurrentIndex(tiff.findData(TiffCompression.LZW))
             language = find(dlg, QtWidgets.QComboBox, "languageBox")
             language.setCurrentIndex(language.findData("de"))
+            find(dlg, QtWidgets.QCheckBox, "keepBatchWorkersCB").click()
             accept(dlg)
 
         assert exec_while(dialog, drive) == QtWidgets.QDialog.DialogCode.Accepted
         saved = ApplicationSettings.load()
         assert saved.units is Units.INCHES
         assert saved.auto_save_project is True
+        assert saved.keep_batch_workers is False
         assert saved.max_thumbnail_width == 300.0
         assert saved.max_thumbnail_height == 192.0
         assert saved.tiff_bw_compression is TiffCompression.LZW

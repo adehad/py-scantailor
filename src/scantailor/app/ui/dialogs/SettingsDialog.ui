@@ -564,6 +564,25 @@
         </widget>
        </item>
        <item>
+        <widget class="QGroupBox" name="batchParams">
+         <property name="title">
+          <string>Batch processing</string>
+         </property>
+         <layout class="QVBoxLayout" name="batchParamsLayout">
+          <item>
+           <widget class="QCheckBox" name="keepBatchWorkersCB">
+            <property name="toolTip">
+             <string>The next batch starts sooner. The worker processes end after five minutes without a batch, or earlier when memory runs short.</string>
+            </property>
+            <property name="text">
+             <string>Keep worker processes ready for the next batch</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
         <spacer name="verticalSpacer">
          <property name="orientation">
           <enum>Qt::Vertical</enum>

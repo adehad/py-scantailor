@@ -3271,6 +3271,24 @@ Należy je usunąć z projektu.</translation>
         <source>Deskew:</source>
         <translation>Prostowanie:</translation>
     </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="569"/>
+        <source>Batch processing</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Przetwarzanie wsadowe</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="578"/>
+        <source>Keep worker processes ready for the next batch</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Utrzymuj procesy robocze w gotowości na następne przetwarzanie wsadowe</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/SettingsDialog.ui" line="575"/>
+        <source>The next batch starts sooner. The worker processes end after five minutes without a batch, or earlier when memory runs short.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Następne przetwarzanie wsadowe zacznie się szybciej. Procesy robocze kończą się po pięciu minutach bez przetwarzania lub wcześniej, gdy brakuje pamięci.</translation>
+    </message>
 </context>
 <context>
     <name>StageListView</name>
