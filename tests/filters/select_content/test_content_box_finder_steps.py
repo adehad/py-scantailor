@@ -367,6 +367,15 @@ class TestTextLines:
         assert sought == [1]
 
 
+def _edge_seeds(garbage: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return the vertical and horizontal seeds of garbage without long runs."""
+    horizontal = np.zeros_like(garbage)
+    horizontal[[0, -1]] = garbage[[0, -1]]
+    vertical = np.zeros_like(garbage)
+    vertical[:, [0, -1]] = garbage[:, [0, -1]]
+    return vertical & ~horizontal, horizontal
+
+
 class TestSegmentGarbage:
     def test_vertical_bar_belongs_to_the_vertical_class(self) -> None:
         garbage = _mask((400, 300), (0, 400, 0, 20))
@@ -414,11 +423,7 @@ class TestSegmentGarbage:
         garbage = cv2.dilate(
             (rng.random((40, 50)) < 0.03).view(np.uint8), np.ones((5, 5), np.uint8)
         ).view(bool)
-        horizontal_seeds = np.zeros_like(garbage)
-        horizontal_seeds[[0, -1]] = garbage[[0, -1]]
-        vertical_seeds = np.zeros_like(garbage)
-        vertical_seeds[:, [0, -1]] = garbage[:, [0, -1]]
-        vertical_seeds &= ~horizontal_seeds
+        vertical_seeds, horizontal_seeds = _edge_seeds(garbage)
 
         vertical, horizontal = finder._segment_garbage(garbage)
 
@@ -441,6 +446,21 @@ class TestSegmentGarbage:
         assert np.array_equal(vertical & reached, reached & ~horizontal)
         assert vertical[clearly_vertical].all()
         assert horizontal[clearly_horizontal].all()
+
+    def test_garbage_in_a_corner_splits_as_distances_over_the_whole_area_say(self):
+        garbage = np.zeros((90, 80), dtype=bool)
+        dots = np.random.default_rng(0).random((45, 40)) < 0.03
+        garbage[45:, 40:] = cv2.dilate(dots.view(np.uint8), np.ones((5, 5), np.uint8))
+        vertical_seeds, horizontal_seeds = _edge_seeds(garbage)
+        reached = seed_fill(vertical_seeds | horizontal_seeds, garbage)
+        nearer_vertical = finder._distance_to_seeds(
+            vertical_seeds
+        ) < finder._distance_to_seeds(horizontal_seeds)
+
+        vertical, horizontal = finder._segment_garbage(garbage)
+
+        assert np.array_equal(vertical, garbage & (nearer_vertical | ~reached))
+        assert np.array_equal(horizontal, garbage & ~(nearer_vertical & reached))
 
 
 class TestTrim:

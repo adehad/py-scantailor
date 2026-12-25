@@ -766,7 +766,11 @@ def _segment_garbage(
     reached = seed_fill(vertical | horizontal, garbage)
 
     vertical &= ~horizontal
-    nearer_vertical = _distance_to_seeds(vertical) < _distance_to_seeds(horizontal)
+    # Every seed is reached, so the box around the reached garbage holds them all.
+    box = _bounding_box(reached).window()
+    in_box = _distance_to_seeds(vertical[box]) < _distance_to_seeds(horizontal[box])
+    nearer_vertical = np.zeros_like(garbage)
+    nearer_vertical[box] = in_box
     unconnected = garbage & ~reached
     return (
         (reached & nearer_vertical) | unconnected,
