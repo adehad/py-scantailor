@@ -10,7 +10,6 @@ import numpy as np
 import pikepdf
 import pytest
 
-from scantailor.core.batch import spawn_pool
 from scantailor.core.image_io import load_image
 from scantailor.core.models import Dpi, ImageId
 from scantailor.core.pdf_book import rebuild_pdf
@@ -22,6 +21,7 @@ from scantailor.core.text_layer import (
     build_text_layers,
 )
 from scantailor.core.transformation import ImageTransformation
+from scantailor.core.worker_pool import spawn_pool
 
 WORKERS = 2
 PAGE_WORDS = ["alpha", "bravo", "charlie", "delta", "echo"]

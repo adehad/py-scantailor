@@ -192,6 +192,25 @@ def test_a_broken_pool_points_at_the_crash_files_when_workers_write_them(
     assert died[0]["message"].endswith("; see crash-worker-*.log")
 
 
+def test_a_pool_broken_before_its_first_page_logs_one_line(records_with_exceptions):
+    pool = _PoolThatBreaks(2)
+    pool.broken = True
+
+    batch.run_pool(
+        lambda page: page,
+        [_page("scan07.tif"), _page("scan08.tif")],
+        lambda page, result, error: None,
+        executor=pool,  # type: ignore[arg-type]
+        name_job=batch.page_name,
+    )
+
+    assert [
+        r["message"]
+        for r in records_with_exceptions
+        if r["message"].startswith("worker process died")
+    ] == ["worker process died before any of 2 jobs started"]
+
+
 def test_a_pool_without_job_names_logs_no_line_when_it_breaks(
     records_with_exceptions: list[dict[str, Any]],
 ) -> None:

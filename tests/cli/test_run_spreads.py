@@ -7,12 +7,13 @@ from pathlib import Path
 import pytest
 
 from scantailor.cli.create import create_project
-from scantailor.cli.operations import project_status, run_project, set_option
+from scantailor.cli.operations import project_status, set_option
 from scantailor.cli.project_file import (
     load_project,
     output_directory_of,
     save_project,
 )
+from scantailor.cli.run import run_project
 from scantailor.core.batch import run_batch
 from scantailor.core.models import SubPage
 from scantailor.core.page_source import dpi_overrides_of

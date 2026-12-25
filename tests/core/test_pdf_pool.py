@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from scantailor.core.batch import spawn_pool
 from scantailor.core.pdf_pool import PdfCancelled, map_pool_progress
+from scantailor.core.worker_pool import spawn_pool
 
 
 def square(job: list[int]) -> int:

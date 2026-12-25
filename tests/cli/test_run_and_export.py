@@ -11,8 +11,8 @@ from scantailor.cli.operations import (
     export_pdf_file,
     export_tiff_files,
     project_status,
-    run_project,
 )
+from scantailor.cli.run import run_project
 from scantailor.core.batch import output_file_names
 from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi, SubPage

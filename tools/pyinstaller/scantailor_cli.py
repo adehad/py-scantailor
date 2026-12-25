@@ -9,6 +9,6 @@ if __name__ == "__main__":
 
     # After freeze_support, which never returns in a worker, so that workers do
     # not load the program's own modules.
-    from scantailor.cli.main import main
+    from scantailor.cli.__main__ import main
 
     raise SystemExit(main())

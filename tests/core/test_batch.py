@@ -1,19 +1,16 @@
 """Tests for the batch runner: naming, process pool behaviour and end-to-end output."""
 
-import multiprocessing
 import os
 import sys
 import time
-from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from threading import Event
 
-import cv2
 import numpy as np
 import pytest
 from PIL import Image
 
-from scantailor.core import batch
+from scantailor.core import batch, worker_pool
 from scantailor.core.batch import (
     BatchResult,
     PageDetected,
@@ -107,10 +104,6 @@ class TestOutputFileNames:
         assert names[second] == "b(1)_page0002_2R.tif"
 
 
-def _thread_counts(_: int) -> int:
-    return cv2.getNumThreads()
-
-
 def _slow_square(value: int) -> int:
     time.sleep(0.4)
     return value * value
@@ -120,17 +113,6 @@ def _fail_on_three(value: int) -> int:
     if value == 3:
         raise ValueError("three is not allowed")
     return value
-
-
-def _worker_marker(value: int) -> int:
-    return value + _WORKER_STATE["offset"]
-
-
-_WORKER_STATE = {"offset": 0}
-
-
-def _set_offset(offset: int) -> None:
-    _WORKER_STATE["offset"] = offset
 
 
 def _threads_around_a_product(size: int) -> tuple[int, int]:
@@ -143,43 +125,27 @@ def _threads_around_a_product(size: int) -> tuple[int, int]:
 
 @pytest.mark.slow
 class TestWorkerThreads:
-    def test_initializer_limits_opencv_to_one_thread(self):
-        context = multiprocessing.get_context("spawn")
-        with ProcessPoolExecutor(
-            max_workers=1,
-            mp_context=context,
-            initializer=batch.configure_worker_threads,
-        ) as executor:
-            cv_threads = executor.submit(_thread_counts, 0).result()
+    def test_a_new_worker_has_the_stages_loaded_and_one_opencv_thread(self):
+        # Built-in ``eval``, because a job from this module would load the stages.
+        with worker_pool.spawn_pool(1) as executor:
+            loaded = executor.submit(
+                eval, "'scantailor.core.batch' in __import__('sys').modules"
+            ).result()
+            threads = executor.submit(
+                eval, "__import__('cv2').getNumThreads()"
+            ).result()
 
-        assert cv_threads == 1
+        assert loaded
+        assert threads == 1
 
     @pytest.mark.skipif(sys.platform != "linux", reason="counts threads in /proc")
     def test_a_worker_multiplies_matrices_on_its_own_thread_only(self, monkeypatch):
         monkeypatch.setenv("OPENBLAS_NUM_THREADS", "4")
 
-        with batch.spawn_pool(1) as executor:
+        with worker_pool.spawn_pool(1) as executor:
             before, after = executor.submit(_threads_around_a_product, 600).result()
 
         assert after == before == 1
-
-    def test_run_pool_applies_thread_limits_and_extra_initializer(self):
-        seen: dict[int, int] = {}
-
-        def record(job, result, error):
-            assert error is None
-            seen[job] = result
-
-        run_pool(
-            _worker_marker,
-            [1, 2],
-            record,
-            max_workers=1,
-            initializer=_set_offset,
-            initargs=(10,),
-        )
-
-        assert seen == {1: 11, 2: 12}
 
 
 class TestRunPool:
