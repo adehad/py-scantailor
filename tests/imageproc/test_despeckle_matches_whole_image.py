@@ -203,6 +203,23 @@ class TestMatchesWholeImageEvaluation:
         )
 
 
+def test_a_heavy_mark_far_below_a_light_one_attaches_to_it():
+    page = np.full((161, 110), 255, dtype=np.uint8)
+    page[10, 20:100] = 0
+    # The light mark, with a speck above and below that hides its neighbours.
+    page[30, 62] = page[31:33, 61:64] = 0
+    page[25, 62] = page[37, 62] = 0
+    # The heavy mark, within its own reach of the light one but not in its reach.
+    page[96:102, 59:66] = 0
+    # A mark with nothing near makes the wide windows smaller than the page.
+    page[98:101, 106:109] = 0
+
+    result = despeckle(page, 400, 1.0)
+
+    assert np.array_equal(result, despeckle_over_whole_image(page, 400, 1.0))
+    assert (result[96:102, 59:66] == 0).all()
+
+
 def _ink_nodes(labels: np.ndarray) -> module._InkNodes:
     """Page whose ink of label n belongs to node n - 1."""
     binary = np.where(labels > 0, np.uint8(0), np.uint8(255))

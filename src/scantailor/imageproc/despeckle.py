@@ -43,7 +43,8 @@ from scantailor.imageproc.row_bands import RowBand, map_row_bands, map_row_strip
 _VERTICAL_SCALE = 2
 
 # How far a window extends beyond a mark, as a multiple of the longest distance
-# over which that mark may attach, in the metric with doubled vertical distances.
+# over which that mark may attach or be attached to, in the metric with doubled
+# vertical distances.
 # A window sees the borders whose sources are within half its reach. Doubling
 # makes a vertical attach distance count twice, and when the mark looks at fixed
 # ink all of it lies on the mark's side of the border, so a reach of 4 is the
@@ -214,7 +215,11 @@ def despeckle(
         # components with only small neighbours look again with the others
         # fixed in place.
         marks = only_small[1:]
-        found = _wide_pairs(page, boxes[marks], attach_distance[marks], only_small)
+        kept = _reachable_from_big(*pairs, node_pixels, thresholds)[1:]
+        reach = _reach_of_attachments(
+            node_pixels[1:], attach_distance, marks, unsettled & ~kept, thresholds
+        )
+        found = _wide_pairs(page, boxes[marks], reach, only_small)
         pairs = _merged([pairs, found], node_pixels.size)
         if dbg is not None:
             cells = _voronoi_cells(page.whole_map(), only_small)
@@ -489,6 +494,38 @@ def _sq_distance_to_box(
     off_y = np.maximum(np.maximum(top - row, row - top - height + 1), 0)
     off_x = np.maximum(np.maximum(left - col, col - left - width + 1), 0)
     return off_y**2 + off_x**2
+
+
+def _reach_of_attachments(
+    pixels: NDArray[np.float64],
+    attach_distance: NDArray[np.float64],
+    marks: NDArray[np.bool_],
+    undecided: NDArray[np.bool_],
+    thresholds: _Thresholds,
+) -> NDArray[np.float64]:
+    """Per mark, the longest distance over which it attaches or is attached to.
+
+    A heavier mark attaches from farther away than a lighter one, so a window
+    sized for the lighter one alone can miss the border between them.
+
+    Args:
+        pixels (NDArray[np.float64]): Pixels of every mark.
+        attach_distance (NDArray[np.float64]): Attach distance of every mark.
+        marks (NDArray[np.bool_]): Per mark, whether its reach is wanted.
+        undecided (NDArray[np.bool_]): Per mark, whether it may yet be kept by
+            attaching to one of ``marks``.
+        thresholds (_Thresholds): Limits of the level.
+
+    Returns:
+        NDArray[np.float64]: One distance for each of ``marks``.
+    """
+    own = attach_distance[marks]
+    weights = np.sort(pixels[undecided])
+    heaviest_held = pixels[marks] / thresholds.min_relative_parent_weight
+    lighter = np.searchsorted(weights, heaviest_held, side="right")
+    # Nothing attaches where no undecided mark is light enough.
+    attaching = np.concatenate([[0.0], weights])[lighter]
+    return np.maximum(own, thresholds.attach_distance(attaching))
 
 
 def _wide_pairs(
