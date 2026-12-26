@@ -189,6 +189,27 @@ def single_page_with_edge_lines(
     return page
 
 
+LID = 255
+
+
+def page_on_a_white_lid(tilt: float = 0.0) -> NDArray[np.uint8]:
+    """A page a little darker than the lid around it, outlined by a thin shadow.
+
+    Upright, its edges are at x = 150 and x = 950, y = 200 and y = 1300.
+
+    Args:
+        tilt (float): Degrees the page is turned by about the middle of the scan.
+    """
+    lid = np.full((1500, 1100), LID, dtype=np.uint8)
+    lid[200:1300, 150:950] = LID - 5
+    cv2.rectangle(lid, (150, 200), (950, 1300), 150, 5)
+    add_text(lid, 180, 920, 240, 1270, seed=3)
+    matrix = cv2.getRotationMatrix2D((550, 750), tilt, 1.0)
+    return np.asarray(
+        cv2.warpAffine(lid, matrix, (1100, 1500), borderValue=LID), dtype=np.uint8
+    )
+
+
 MARGIN_RULE_X = 300
 
 

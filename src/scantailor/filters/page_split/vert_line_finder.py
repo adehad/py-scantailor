@@ -28,9 +28,14 @@ from scantailor.imageproc import debug_drawing as draw
 from scantailor.imageproc.area_scale import transform_scale_to_gray
 from scantailor.imageproc.hough_line_detector import HoughLine, HoughLineDetector
 
+from .print_edges import ends_inside_the_paper
+
 Line = tuple[tuple[float, float], tuple[float, float]]
 
-_WORKING_DPI = 100
+# A fold lies within this share of the half width from the middle of a spread.
+_FOLD_LIMIT = 0.6
+
+WORKING_DPI = 100
 _LINE_THICKNESS = 5.0
 _MAX_ANGLE = 7.0
 _ANGLE_STEP = 0.25
@@ -107,9 +112,14 @@ def find_lines(
     max_lines: int = 8,
     dbg: DebugImages | None = None,
     *,
-    at_valley_bottoms: bool = True,
+    spread: bool = True,
 ) -> list[Line]:
-    """Find nearly vertical dark lines in a page.
+    """Find nearly vertical dark lines between or beside pages.
+
+    Lines that stop inside the paper are in the print and are left out. If that
+    leaves a spread without a line near its middle, the best ``max_lines`` are
+    returned whether they stop there or not, because a real fold can look like
+    one that does.
 
     Args:
         gray (numpy.ndarray of numpy.uint8): (H, W) gray page.
@@ -119,8 +129,9 @@ def find_lines(
         dbg (DebugImages | None): Receives the 100 dpi page, the strokes before
             and after short ones are removed, the Hough space and the lines
             found.
-        at_valley_bottoms (bool): Move each line to the darkest column of the
-            shadow it lies on, instead of leaving it on the flank.
+        spread (bool): The scan holds two pages side by side. Each line is then
+            moved to the darkest column of the shadow it lies on, instead of
+            staying on the flank.
 
     Returns:
         list[tuple[tuple[float, float], tuple[float, float]]]:
@@ -128,7 +139,7 @@ def find_lines(
         running from top to bottom of the page, the point with the smaller x first.
         Two lines that settle in the same valley are reported once.
     """
-    gray100 = _reduce_to_working_dpi(gray, dpi)
+    gray100 = reduce_to_working_dpi(gray, dpi)
     if dbg is not None:
         dbg.add(gray100, "gray100")
     raster_lines = _vertical_raster_lines(gray100, dbg)
@@ -142,7 +153,7 @@ def find_lines(
         _ANGLE_STEP,
         _TOTAL_ANGLE_STEPS,
     )
-    margin = math.floor(0.5 + _MARGIN_MM * (1.0 / _MM_PER_INCH) * _WORKING_DPI)
+    margin = math.floor(0.5 + _MARGIN_MM * (1.0 / _MM_PER_INCH) * WORKING_DPI)
     inner = raster_lines[:, margin : width - margin] > _MIN_WEIGHTED_LEVEL
     # np.nonzero is many times slower on a sparse 2-D mask than on a flat one.
     ys, xs = np.divmod(np.flatnonzero(inner), inner.shape[1])
@@ -154,27 +165,54 @@ def find_lines(
     if dbg is not None:
         dbg.add(detector.visualize_hough_space(min_quality), "hough_space")
     groups = _group_lines(detector.find_lines(min_quality), height)
-    if dbg is not None:
-        leaders = [(g.leader.left, g.leader.right) for g in groups[:max_lines]]
-        canvas = draw.to_bgr(gray100)
-        draw.draw_lines(canvas, leaders, draw.RED, _VECTOR_LINE_WIDTH)
-        dbg.add(canvas, "vector_lines")
-
-    scale = dpi / _WORKING_DPI
-    reach = math.floor(0.5 + _VALLEY_REACH_MM / _MM_PER_INCH * _WORKING_DPI)
+    reach = math.floor(0.5 + _VALLEY_REACH_MM / _MM_PER_INCH * WORKING_DPI)
     lines: list[Line] = []
+    best_lines: list[Line] = []
     centers: list[float] = []
-    for group in groups[:max_lines]:
+    scale = dpi / WORKING_DPI
+    for index, group in enumerate(groups):
+        if len(lines) == max_lines:
+            break
         first, second = group.leader.left, group.leader.right
-        if at_valley_bottoms:
+        if spread:
             first, second = _to_valley_bottom(gray100, first, second, reach)
-        (x1, y1), (x2, y2) = first, second
-        center = 0.5 * (x1 + x2)
+        center = 0.5 * (first[0] + second[0])
         if any(abs(center - other) < _LINE_THICKNESS for other in centers):
             continue
         centers.append(center)
-        lines.append(((x1 * scale, y1 * scale), (x2 * scale, y2 * scale)))
+        line = _scaled((first, second), scale)
+        if index < max_lines:
+            best_lines.append(line)
+        if not ends_inside_the_paper(gray100, first, second, spread=spread):
+            lines.append(line)
+    if spread and not any(may_be_a_fold(line, gray.shape[1]) for line in lines):
+        lines = best_lines
+    if dbg is not None:
+        canvas = draw.to_bgr(gray100)
+        drawn = [_scaled(line, 1.0 / scale) for line in lines]
+        draw.draw_lines(canvas, drawn, draw.RED, _VECTOR_LINE_WIDTH)
+        dbg.add(canvas, "vector_lines")
     return lines
+
+
+def _scaled(line: Line, scale: float) -> Line:
+    (x1, y1), (x2, y2) = line
+    return (x1 * scale, y1 * scale), (x2 * scale, y2 * scale)
+
+
+def may_be_a_fold(line: Line, width: int) -> bool:
+    """Whether the middle of a line lies near enough to the centre of a spread.
+
+    Args:
+        line (tuple[tuple[float, float], tuple[float, float]]): The line, in
+            pixels of the spread.
+        width (int): Width of the spread.
+
+    Returns:
+        bool: True when it is close enough to be the fold.
+    """
+    center = 0.5 * width
+    return abs(0.5 * (line[0][0] + line[1][0]) - center) <= _FOLD_LIMIT * center
 
 
 def _to_valley_bottom(
@@ -340,7 +378,7 @@ def _group_lines(hough_lines: list[HoughLine], height: int) -> list[_LineGroup]:
     return groups
 
 
-def _reduce_to_working_dpi(gray: NDArray[np.uint8], dpi: float) -> NDArray[np.uint8]:
+def reduce_to_working_dpi(gray: NDArray[np.uint8], dpi: float) -> NDArray[np.uint8]:
     """Average the page down to 100 dpi, ignoring what lies outside it.
 
     The smallest averaging box is a fixed size on the page, not in source
@@ -353,7 +391,7 @@ def _reduce_to_working_dpi(gray: NDArray[np.uint8], dpi: float) -> NDArray[np.ui
     Returns:
         numpy.ndarray of numpy.uint8: The page at 100 dpi.
     """
-    scale = _WORKING_DPI / dpi
+    scale = WORKING_DPI / dpi
     height, width = gray.shape
     size = (
         max(1, _round_half_up(width * scale)),

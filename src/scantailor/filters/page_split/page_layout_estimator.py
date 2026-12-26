@@ -51,13 +51,18 @@ from scantailor.imageproc.skew_finder import SkewResult, find_skew_binary
 from .content_span_finder import Span, find_content_spans
 from .layout_type import LayoutType
 from .page_layout import PageLayout, PageLayoutType
-from .vert_line_finder import Line, find_lines
+from .print_edges import has_print_beside
+from .vert_line_finder import (
+    WORKING_DPI,
+    Line,
+    find_lines,
+    may_be_a_fold,
+    reduce_to_working_dpi,
+)
 
 _DEG2RAD = math.pi / 180.0
 _MAX_FOLDING_LINES = 8
 _NEAR_EDGE_FOR_UNCUT = 0.65
-_ONE_SIDED_LINES_THRESHOLD = 0.3
-_TWO_PAGE_EDGE_LIMIT = 0.6
 _TARGET_DPI = 300.0
 _DPI_TOLERANCE = 0.1
 _MIN_COMPONENT_SIZE = 5
@@ -258,39 +263,61 @@ def _try_cut_at_folding_line(
     """Cut at the folding lines found in the image, if there are usable ones."""
     height, width = gray.shape
     num_pages = _num_pages(layout_type, width, height)
-    lines = find_lines(
-        gray, dpi, _MAX_FOLDING_LINES, dbg, at_valley_bottoms=num_pages == 2
-    )
+    lines = find_lines(gray, dpi, _MAX_FOLDING_LINES, dbg, spread=num_pages == 2)
     lines.sort(key=_center_x)
     center = 0.5 * width
 
     if num_pages == 1:
-        lines = _keep_one_sided_lines_apart(lines, center)
+        lines = _reduce_one_sided_lines(lines, gray, dpi)
         lines = _drop_edge_strips(lines, gray, dpi, bw_threshold)
         return _single_page_from_lines(layout_type, lines, width, height)
 
-    limit = _TWO_PAGE_EDGE_LIMIT * center
-    lines = [line for line in lines if abs(_center_x(line) - center) <= limit]
+    lines = [line for line in lines if may_be_a_fold(line, width)]
     return _two_pages_from_lines(lines, center)
 
 
-def _keep_one_sided_lines_apart(lines: list[Line], center: float) -> list[Line]:
-    """Reduce lines that all lie on one side of the centre to the one nearest it.
+def _reduce_one_sided_lines(
+    lines: list[Line], gray: NDArray[np.uint8], dpi: float
+) -> list[Line]:
+    """Reduce lines on one side of the centre to one, unless a page lies between.
 
-    They cannot be the two edges of a page, so at most one of them is real.
+    They are the two edges of a small page when they lie a quarter of the width
+    apart or more and nothing is printed beyond the innermost one. Otherwise the
+    page reaches past that line and has one edge among them, the innermost line
+    that cuts off no more than an offcut may take, also a quarter of the width.
+
+    Args:
+        lines (list[Line]): Lines sorted by their centre column.
+        gray (numpy.ndarray of numpy.uint8): (H, W) gray image the lines were
+            found in.
+        dpi (float): Resolution of ``gray``.
+
+    Returns:
+        list[Line]: One line, or all of them when they lie on both sides of the
+        centre or a small page lies between them.
     """
     if len(lines) <= 1:
         return lines
-    left, right = lines[0], lines[-1]
-    left_dist = center - _center_x(left)
-    right_dist = center - _center_x(right)
-    if (left_dist < 0) != (right_dist < 0):
+    width = gray.shape[1]
+    centers = [_center_x(line) for line in lines]
+    if centers[0] < 0.5 * width <= centers[-1]:
         return lines
-    left_dist, right_dist = abs(left_dist), abs(right_dist)
-    threshold = _ONE_SIDED_LINES_THRESHOLD * center
-    if left_dist < threshold or right_dist < threshold:
-        return lines
-    return [left if left_dist < right_dist else right]
+    max_offcut = width / _OFFCUT_MAX_WIDTH_FRACTION
+    on_left = centers[0] < 0.5 * width
+    innermost = lines[-1] if on_left else lines[0]
+    if centers[-1] - centers[0] >= max_offcut:
+        scale = WORKING_DPI / dpi
+        first, second = ((x * scale, y * scale) for x, y in innermost)
+        gray100 = reduce_to_working_dpi(gray, dpi)
+        if not has_print_beside(gray100, first, second, right=on_left):
+            return lines
+    cut_off = centers if on_left else [width - x for x in centers]
+    offcuts = [
+        line for line, cut in zip(lines, cut_off, strict=True) if cut <= max_offcut
+    ]
+    if not offcuts:
+        return [innermost]
+    return [offcuts[-1] if on_left else offcuts[0]]
 
 
 def _drop_edge_strips(
