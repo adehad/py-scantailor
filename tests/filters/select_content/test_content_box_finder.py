@@ -313,6 +313,23 @@ class TestLonePageNumber:
         assert box.right == pytest.approx(columns.max() + 1, abs=_FOLIO_TOLERANCE_PX)
         assert box.bottom == pytest.approx(rows.max() + 1, abs=_FOLIO_TOLERANCE_PX)
 
+    def test_the_paper_edge_stays_out_beside_a_tiny_number(self, sample_book_tool):
+        """The strips of scanner bed cover far more area than the number does."""
+        rgb, folio = sample_book_tool.render_folio_only_page(7)
+        page = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+        x, y = folio.x, folio.baseline
+        page[y - 30 : y + 10, x - 10 : x + 40] = np.median(page)
+        cv2.putText(
+            page, "17", (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.29, 20, 1, cv2.LINE_AA
+        )
+        rows, columns = np.nonzero(page < 128)
+
+        box = find_content_box(page, dpi=150.0).content_box
+
+        assert box.x == pytest.approx(columns.min(), abs=_FOLIO_TOLERANCE_PX)
+        assert box.right == pytest.approx(columns.max() + 1, abs=_FOLIO_TOLERANCE_PX)
+        assert box.bottom == pytest.approx(rows.max() + 1, abs=_FOLIO_TOLERANCE_PX)
+
 
 def _short_page_with_marks(*marks: tuple[int, int, int, int]) -> np.ndarray:
     """Return three lines of text and dark marks in the space below them.
@@ -365,6 +382,80 @@ class TestMarkFarBelowTheText:
         box = find_content_box(page, dpi=150.0).content_box
 
         assert box.bottom == pytest.approx(text_bottom, abs=2)
+
+
+def _printed_page(last_line: int) -> np.ndarray:
+    """Return a 110 x 169 mm page of printed lines at 300 dpi.
+
+    Args:
+        last_line (int): Row the lines stop at.
+
+    Returns:
+        numpy.ndarray of numpy.uint8: The page.
+    """
+    page = np.full((2000, 1300), PAPER, dtype=np.uint8)
+    text = "The quick brown fox jumps over the lazy dog"
+    for baseline in range(180, last_line, 60):
+        _print(page, text, (110, baseline), 1.4, 3)
+    return page
+
+
+def _print(
+    page: np.ndarray, text: str, at: tuple[int, int], size: float, stroke: int
+) -> None:
+    """Print a line of text on a page.
+
+    Args:
+        page (numpy.ndarray of numpy.uint8): The page; modified.
+        text (str): What to print.
+        at (tuple[int, int]): Left end of the baseline.
+        size (float): Font scale.
+        stroke (int): Thickness of the strokes in pixels.
+    """
+    font = cv2.FONT_HERSHEY_COMPLEX
+    cv2.putText(page, text, at, font, size, INK, stroke, cv2.LINE_AA)
+
+
+def test_a_drawing_close_to_the_page_edges_stays_in_the_box_with_its_caption():
+    """The drawing is nearer to the edges than to the caption, but far larger."""
+    page = np.full((2000, 1300), PAPER, dtype=np.uint8)
+    x = np.arange(60, 1240)
+    for y in range(80, 860, 50):
+        wave = np.column_stack([x, y + 14 * np.sin(x / 17)]).astype(np.int32)
+        cv2.polylines(page, [wave], False, INK, 3)
+    _print(page, "Plate 1", (560, 1160), 1.0, 2)
+
+    box = find_content_box(page, dpi=300.0).content_box
+
+    assert box.x == pytest.approx(60, abs=6)
+    assert box.y == pytest.approx(66, abs=6)
+    assert box.bottom == pytest.approx(1160, abs=6)
+
+
+@pytest.mark.parametrize(
+    "bars",
+    [
+        pytest.param([], id="line_of_small_print"),
+        pytest.param([(200, 24, 200, 16)], id="short_bar"),
+        pytest.param(
+            [(left, 24, 180, 80) for left in range(200, 1100, 190)],
+            id="row_of_dark_pictures",
+        ),
+    ],
+)
+def test_print_unlike_a_paper_edge_is_kept_close_to_the_page_edge(bars):
+    """The page holds little else. A bar is its left, top, width and height."""
+    page = np.full((2000, 1300), PAPER, dtype=np.uint8)
+    if not bars:
+        _print(page, "The quick brown fox jumps over the lazy dog", (200, 36), 0.6, 2)
+    for left, top, width, height in bars:
+        page[top : top + height, left : left + width] = INK
+    printed_top = np.flatnonzero((page < 128).any(axis=1)).min()
+    _print(page, "Plate 1", (300, 500), 1.4, 3)
+
+    box = find_content_box(page, dpi=300.0).content_box
+
+    assert box.y == pytest.approx(printed_top, abs=6)
 
 
 class TestFindContentRect:
