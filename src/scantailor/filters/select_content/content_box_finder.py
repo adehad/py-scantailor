@@ -75,6 +75,8 @@ _MAX_EDGE_THICKNESS = min(_HORIZONTAL_SHADOW_SEED[1], _VERTICAL_SHADOW_SEED[0])
 # has a block a tenth of an inch long, is print such as a page number.
 _MIN_PRINT_CLEARANCE = 50
 _MIN_PRINT_LENGTH = 15
+# Two marks shaped like letters, side by side, may come this close to them.
+_MIN_LINE_CLEARANCE = 15
 # Digits of 6 point type are this tall. The shape of a smaller mark says little.
 _MIN_LETTER_HEIGHT = 8
 # A letter is drawn with strokes thinner than this share of its height. A speck is
@@ -85,6 +87,14 @@ _MAX_STROKE_THICKNESS = 0.42
 _MIN_STROKE_LENGTH = 1.4
 # The same without the corners, where a slanted scratch is as long as that side.
 _MIN_SLANTED_LENGTH = 1.03
+# Small letters that run together meet in at most this many columns with at most
+# this much ink each. The rim of a punch hole has as little ink in more columns.
+_MAX_JOIN_WIDTH = 8
+_MAX_JOIN_INK = 5
+# Marks further apart than a third of an inch are not side by side.
+_MAX_LETTER_GAP = 50
+# Letters compared with all other marks at a time, which bounds the memory.
+_LETTERS_AT_ONCE = 32
 # Print is solid ink. A pencil stroke, a faint stamp or paper texture leaves
 # scattered pixels that fill less of their blocks than this.
 _MIN_PRINT_FILL = 0.1
@@ -1211,8 +1221,9 @@ def _is_print(
             together measure to all four page edges.
 
     Returns:
-        bool: True when the blocks hold solid ink, stay clear of all garbage and
-        page edges, and are long or hold a letter.
+        bool: True when the blocks hold solid ink and either are a line of
+        letters or, further from all garbage and page edges, a long mark or a
+        letter.
     """
     if np.count_nonzero(ink) < _MIN_PRINT_FILL * np.count_nonzero(in_blocks):
         return False
@@ -1220,10 +1231,76 @@ def _is_print(
         float(kind.distances(removed, _MIN_PRINT_CLEARANCE)[in_blocks].min())
         for kind in garbage
     )
-    if clearance < _MIN_PRINT_CLEARANCE:
+    if clearance < _MIN_LINE_CLEARANCE:
         return False
+    if clearance < _MIN_PRINT_CLEARANCE:
+        return _is_line_of_letters(ink)
     long_enough = longest_block_side(in_blocks) >= _MIN_PRINT_LENGTH
     return long_enough or bool(_find_letters(ink)[1].any())
+
+
+def _is_line_of_letters(ink: NDArray[np.bool_]) -> bool:
+    """Check for two letters side by side.
+
+    Args:
+        ink (numpy.ndarray of numpy.bool): The marks.
+
+    Returns:
+        bool: True when two letters, or a letter and a stroke such as an l, share
+        half of their rows. Letters that touch count as two.
+    """
+    # Cutting the joins breaks up thin digits, so whole marks are tried first.
+    joins = np.count_nonzero(ink, axis=0) <= _MAX_JOIN_INK
+    return _has_neighbouring_letters(ink, _MAX_LETTER_GAP) or _has_neighbouring_letters(
+        ink & ~joins, _MAX_JOIN_WIDTH
+    )
+
+
+def _has_neighbouring_letters(ink: NDArray[np.bool_], max_gap: int) -> bool:
+    """Check for two separate marks side by side that look like letters.
+
+    Args:
+        ink (numpy.ndarray of numpy.bool): The marks.
+        max_gap (int): Most columns between them.
+
+    Returns:
+        bool: True when there are two, and one of them is more than a stroke.
+    """
+    boxes, is_letter = _find_letters(ink)
+    letters = boxes[is_letter]
+    return any(
+        _is_any_side_by_side(letters[first : first + _LETTERS_AT_ONCE], boxes, max_gap)
+        for first in range(0, len(letters), _LETTERS_AT_ONCE)
+    )
+
+
+def _is_any_side_by_side(
+    some: NDArray[np.int32],
+    others: NDArray[np.int32],
+    max_gap: int,
+) -> bool:
+    """Check whether a box of one group and a box of the other stand side by side.
+
+    Args:
+        some (numpy.ndarray of numpy.int32): Left, top, width and height of each
+            box of a group.
+        others (numpy.ndarray of numpy.int32): The same for the other group, which
+            may hold the same boxes.
+        max_gap (int): Most columns between the two boxes.
+
+    Returns:
+        bool: True when two boxes share half of the rows of the taller one and
+        have at most ``max_gap`` columns between them.
+    """
+    left, top, width, height = some.T[:, :, np.newaxis]
+    other_left, other_top, other_width, other_height = others.T
+    gap = np.maximum(left, other_left)
+    gap -= np.minimum(left + width, other_left + other_width)
+    shared = np.minimum(top + height, other_top + other_height)
+    shared -= np.maximum(top, other_top)
+    beside = (gap >= 0) & (gap <= max_gap)
+    beside &= 2 * shared >= np.maximum(height, other_height)
+    return bool(beside.any())
 
 
 def _find_letters(
