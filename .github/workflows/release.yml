@@ -143,8 +143,9 @@ jobs:
 
   macos:
     name: Build (macos-arm64)
-    # pikepdf publishes Apple Silicon wheels for macOS 15 and later only.
-    runs-on: macos-15
+    # The app needs macOS 15 because pikepdf's Apple Silicon wheel does, not because
+    # of the macOS that builds it.
+    runs-on: macos-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
