@@ -535,9 +535,9 @@ TRACING_BYTES_PER_TRACED_PIXEL = 20.5
 # the distances and masks of despeckle's bands and, on a page dense with dots,
 # its labels.
 #
-# What needs more than its price, by up to two fifths: a photograph with a
-# plain border or deskewed by hand, scanned at 200 dpi or less, and a page of
-# single dots two pixels apart.
+# What needs more than its price, by up to as much again: a page of single dots
+# two pixels apart, and a scan at 200 dpi or less that is turned far by hand,
+# such as 45 degrees, or is a photograph smaller than A4 deskewed by hand.
 DETECTION_BYTES_PER_SCAN_PIXEL = 6.5
 DETECTION_BYTES_PER_WORKING_PIXEL = 37.0
 # Resampling the scan into the sheet holds the scan and its gray with what

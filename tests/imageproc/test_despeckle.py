@@ -498,6 +498,28 @@ def test_a_dense_page_at_600_dpi_is_despeckled_in_bands_within_11_bytes_a_pixel(
     assert peak - before <= 11 * page.size
 
 
+def test_a_grainy_photograph_at_150_dpi_is_despeckled_within_16_bytes_a_pixel(
+    one_opencv_thread,
+):
+    """Its grain needs one window over the page; in one band that takes 25 bytes."""
+    rng = np.random.default_rng(4)
+    light = cv2.resize(rng.normal(size=(44, 31)), (1240, 1754))
+    grain = rng.normal(size=light.shape)
+    page = np.where(2 * light + grain < 0, np.uint8(0), np.uint8(255))
+    despeckle(page[:200, :200], 150, CAUTIOUS)
+
+    tracemalloc.start()
+    try:
+        before, _ = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        despeckle(page, 150, CAUTIOUS)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak - before <= 16 * page.size
+
+
 def test_marks_in_packed_windows_are_despeckled_within_4_bytes_a_pixel(
     one_opencv_thread, monkeypatch
 ):
