@@ -42,6 +42,22 @@ def text_tint(t: Tokens, alpha: int) -> str:
     return f"rgba({text.red()}, {text.green()}, {text.blue()}, {alpha})"
 
 
+def _radio_dot(dot: str, field: str) -> str:
+    """Fill of a checked radio button.
+
+    Args:
+        dot (str): Colour of the dot in the middle.
+        field (str): Colour between the dot and the ring.
+
+    Returns:
+        str: QSS gradient with a soft edge about a pixel wide.
+    """
+    return (
+        "qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5, "
+        f"stop:0 {dot}, stop:0.5 {dot}, stop:0.6 {field}, stop:1 {field})"
+    )
+
+
 def header_height(font: QtGui.QFont, nested: bool = False) -> int:
     """Return the height of a group header row, which grows with the font.
 
@@ -269,14 +285,14 @@ QCheckBox::indicator:checked:disabled {{
     background: {t.text_disabled}; border-color: {t.text_disabled};
 }}
 QRadioButton::indicator:checked:disabled {{
-    background: {t.text_disabled}; border-color: {t.field_disabled};
+    background: {_radio_dot(t.text_disabled, t.field_disabled)};
+    border-color: {t.text_disabled};
 }}
 QCheckBox::indicator:checked {{
     background: {t.accent}; border-color: {t.accent}; image: url({glyphs["check"]});
 }}
 QRadioButton::indicator:checked {{
-    background: {t.accent}; border: 5px solid {t.field_hover};
-    border-color: {t.field_hover}; width: 8px; height: 8px;
+    background: {_radio_dot(t.accent, t.field)}; border-color: {t.accent};
 }}
 
 QSlider::groove:horizontal {{
@@ -394,7 +410,7 @@ QScrollBar::handle:horizontal {{
     background: {t.scroll_handle}; border-radius: 3px; min-width: 32px; margin: 1px 0;
 }}
 QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {{
-    margin: 0; border-radius: 5px; background: {t.accent};
+    margin: 0; border-radius: 4px; background: {t.accent};
 }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
