@@ -157,6 +157,30 @@ class TestDetectSkewWithShadows:
         assert (seen[0][: len(page) - 45] != WHITE).any()
 
 
+def test_level_streaks_below_the_text_do_not_make_a_turned_page_level():
+    """As the bed of a scanner leaves them under a short page."""
+    page = text_page(1600, 1200)
+    page[600:] = WHITE
+    turn = cv2.getRotationMatrix2D((600, 800), 2.0, 1.0)
+    page = cv2.warpAffine(page, turn, (1200, 1600), borderValue=WHITE)
+    page[[1450, 1453, 1459, 1463, 1468, 1476, 1479, 1486], 100:1100] = INK
+
+    skew = Filter().detect_skew(page, PAGE, dpi=DPI_300)
+
+    assert skew.angle == pytest.approx(-2.0, abs=0.1)
+    assert skew.is_confident()
+
+
+def test_a_turned_page_of_unknown_resolution_is_measured():
+    turn = cv2.getRotationMatrix2D((600, 800), 2.0, 1.0)
+    page = cv2.warpAffine(text_page(1600, 1200), turn, (1200, 1600), borderValue=WHITE)
+
+    skew = Filter().detect_skew(page, PAGE, dpi=Dpi())
+
+    assert skew.angle == pytest.approx(-2.0, abs=0.1)
+    assert skew.is_confident()
+
+
 @pytest.mark.parametrize("shape", [(2, 2), (7, 9), (64, 33), (1, 5), (5, 1)])
 def test_halving_marks_ink_where_two_of_four_sources_are_ink(
     shape: tuple[int, int],

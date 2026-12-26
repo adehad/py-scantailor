@@ -20,7 +20,10 @@ from scantailor.filters.deskew.dependencies import Dependencies
 from scantailor.filters.deskew.oblique import find_oblique
 from scantailor.filters.deskew.params import MAX_OBLIQUE_DEG, Params
 from scantailor.filters.deskew.settings import Detection, Settings
-from scantailor.filters.deskew.shadow_cleanup import remove_horizontal_shadows
+from scantailor.filters.deskew.shadow_cleanup import (
+    ink_between_letters,
+    remove_horizontal_shadows,
+)
 from scantailor.filters.deskew.top_edge import find_skew_from_top_edge
 from scantailor.imageproc.binarize import binarize_otsu
 from scantailor.imageproc.filters import bgr_to_gray
@@ -188,9 +191,11 @@ class Filter:
                 added here.
             dpi: Resolution of ``image``. When given, horizontal scanner
                 shadows are removed from the binarised page before the content
-                based skew and the oblique angle are measured; the top edge is
-                always found on the page as it is. None measures the page
-                uncleaned throughout, and the oblique angle as at 300 dpi.
+                based skew and the oblique angle are measured, and the skew
+                ignores ink above and below the text; the top edge is
+                always found on the page as it is. None or a null resolution
+                measures the page uncleaned throughout, and the oblique
+                angle as at 300 dpi.
             dbg (DebugImages | None): Receives the binarised page and, with
                 ``dpi``, the page after the shadow cleanup.
 
@@ -202,6 +207,8 @@ class Filter:
             max_angle = self.DEFAULT_MAX_ANGLE
         if accuracy is None:
             accuracy = self.DEFAULT_ACCURACY
+        if dpi is not None and dpi.is_null():
+            dpi = None
 
         gray = bgr_to_gray(image)
 
@@ -233,7 +240,7 @@ class Filter:
                 )
             # Pages without a dark surround reaching the top have no usable edge.
             result = find_page_skew(
-                binary == 0,
+                binary == 0 if dpi is None else ink_between_letters(binary, dpi),
                 max_angle=max_angle,
                 accuracy=accuracy,
                 min_angle=self.DEFAULT_MIN_ANGLE,

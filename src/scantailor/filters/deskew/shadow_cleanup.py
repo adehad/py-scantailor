@@ -1,10 +1,12 @@
-"""Removal of horizontal shadows before the skew is measured.
+"""Removal of scanner shadows and streaks before the skew is measured.
 
 Scanner shadows along a page edge are long dark bands that would otherwise
-pull the detected angle towards zero or towards their own edge. Only those are
-removed; other garbage is left in place.
+pull the detected angle towards zero or towards their own edge. The bed can also
+leave thin level streaks above or below the page, so the skew is measured without
+the ink there. Garbage between the lines of text is left in place.
 """
 
+import math
 from functools import partial
 
 import cv2
@@ -21,6 +23,10 @@ _BRICK_DPI = 150
 _BRICK_WIDTH_AT_BRICK_DPI = 200
 _BRICK_HEIGHT_AT_BRICK_DPI = 14
 _MIN_BRICK_PX = 1
+# Less than the height of an x in 6 point type.
+_SHORTEST_LETTER_INCHES = 1 / 40
+# Rows labelled at a time, in heights of the shortest letter.
+_LABELLED_LETTERS = 8
 _INK = 0
 _WHITE = 255
 # Bytes of temporaries per pixel of a strip: the labels under the shadow at
@@ -78,6 +84,65 @@ def remove_horizontal_shadows(binary: NDArray[np.uint8], dpi: Dpi) -> NDArray[np
     whiten = partial(_whiten_touched, cleaned, touched, labels)
     map_row_strips(binary.shape, _WHITEN_BYTES_PER_PIXEL, whiten)
     return cleaned
+
+
+def ink_between_letters(binary: NDArray[np.uint8], dpi: Dpi) -> NDArray[np.bool_]:
+    """Return the ink from the first to the last mark as tall as a letter.
+
+    Ink above and below them is streaks of the scanner bed or specks. A streak is
+    level whatever the slope of the page, and a few long ones outweigh all of its
+    text.
+
+    Args:
+        binary (numpy.ndarray of numpy.uint8): 2-D page with 0 for ink and 255 for
+            background.
+        dpi (Dpi): Resolution of ``binary``; not null.
+
+    Returns:
+        numpy.ndarray of numpy.bool: Mask of the same shape, True for ink. It holds
+            all ink if no mark is that tall.
+    """
+    ink = binary == _INK
+    shortest = math.ceil(_SHORTEST_LETTER_INCHES * dpi.vertical)
+    above = _rows_before_a_letter(ink, shortest)
+    if above is None:
+        return ink
+    below = _rows_before_a_letter(ink[::-1], shortest)
+    ink[:above] = False
+    ink[len(ink) - (below or 0) :] = False
+    return ink
+
+
+def _rows_before_a_letter(ink: NDArray[np.bool_], shortest: int) -> int | None:
+    """Count the rows from the top to the first mark as tall as a letter.
+
+    Labelling a whole page costs more than the search for its skew. So this skips
+    runs of inked rows too short for a letter and labels the others a few rows at a
+    time.
+
+    Args:
+        ink (numpy.ndarray of numpy.bool): 2-D mask, True for ink.
+        shortest (int): Height of the shortest letter in pixels.
+
+    Returns:
+        int | None: The number of rows, or None when there is no such mark.
+    """
+    step = _LABELLED_LETTERS * shortest
+    edges = np.flatnonzero(np.diff(ink.any(axis=1), prepend=False, append=False))
+    for top, bottom in edges.reshape(-1, 2):
+        if bottom - top < shortest:
+            continue
+        for start in range(top, bottom, step):
+            # The parts overlap by a letter, so one that the end of a part cuts too
+            # short is tall enough in the next.
+            part = ink[start : min(start + step + shortest, bottom)]
+            marks = cv2.connectedComponentsWithStats(
+                np.ascontiguousarray(part).view(np.uint8), connectivity=8
+            )[2][1:]
+            letters = marks[marks[:, cv2.CC_STAT_HEIGHT] >= shortest]
+            if len(letters) > 0:
+                return start + int(letters[:, cv2.CC_STAT_TOP].min())
+    return None
 
 
 def _mark_touched(
