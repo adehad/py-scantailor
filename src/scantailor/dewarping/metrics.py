@@ -12,6 +12,7 @@ class ModelOutcome(Enum):
     TOO_FEW_CURVES: fewer than two curves survived the tracers' filters.
     NO_PAIR: no pair of curves gives a workable dewarper.
     SPAN_TOO_SMALL: the chosen curves lie closer together than the minimum.
+    LINES_DISAGREE: the model would not make the other lines visibly more level.
     """
 
     BUILT = "built"
@@ -19,6 +20,7 @@ class ModelOutcome(Enum):
     TOO_FEW_CURVES = "too_few_curves"
     NO_PAIR = "no_pair"
     SPAN_TOO_SMALL = "span_too_small"
+    LINES_DISAGREE = "lines_disagree"
 
 
 @dataclass(frozen=True)
@@ -72,7 +74,12 @@ class DewarpMetrics:
             return (
                 f"{found}. {span}. Below the {self.min_span_percent:.0f}% minimum, "
                 f"so the page is left as is; a minimum of "
-                f"{math.floor(self.span_percent):.0f}% or less would use them."
+                f"{math.floor(self.span_percent):.0f}% or less would try them."
+            )
+        if self.outcome is ModelOutcome.LINES_DISAGREE:
+            return (
+                f"{found}. {span}, but flattening the page by them would not make "
+                "its other text lines more level, so the page is left as is."
             )
         return (
             f"{found}. {span}, top from {_source(self.top_from_edge)}, "

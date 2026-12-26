@@ -5,13 +5,21 @@ import numpy as np
 import pytest
 
 from scantailor.dewarping.auto_model import (
+    _levels_the_lines,
     build_auto_distortion_model,
+    detect_distortion_model,
     straighten_outer_border,
     trivial_distortion_model,
 )
 from scantailor.dewarping.distortion_model import Curve, DistortionModel
+from scantailor.dewarping.metrics import ModelOutcome
 from scantailor.dewarping.page_dewarper import dewarper_from_model
-from tests.dewarping.book_pages import BentPage, bent_book_page
+from tests.dewarping.book_pages import (
+    DEFAULT_PAPER,
+    BentPage,
+    bent_book_page,
+    justified_text_page,
+)
 
 DPI = 200
 CONTENT = (160.0, 200.0, 890.0, 1090.0)
@@ -87,35 +95,149 @@ class TestBentPages:
         )
 
 
+class TestAskingTheOtherLines:
+    XS = np.linspace(0.0, 1000.0, 41)
+    MIN_GAIN = 0.15
+
+    def _line(self, y: float, curl: float) -> np.ndarray:
+        """A line of a page seen from above its middle, which looks straight there."""
+        bow = curl * (600.0 - y) / 500.0
+        return np.column_stack([self.XS, y + bow * np.sin(np.pi * self.XS / 1000)])
+
+    def _model(self, curl: float) -> DistortionModel:
+        """A model of that page, from lines 100 and 1100 pixels down.
+
+        Args:
+            curl (float): How far the line at the top bows, in pixels.
+
+        Returns:
+            DistortionModel: The model.
+        """
+        return DistortionModel(
+            top_curve=Curve.from_polyline(self._line(100.0, curl)),
+            bottom_curve=Curve.from_polyline(self._line(1100.0, curl)),
+        )
+
+    def _agrees(self, curl: float, lines: list[np.ndarray]) -> bool:
+        """Whether the model of a page suits other lines.
+
+        Args:
+            curl (float): Curl of the model, as ``_model`` takes it.
+            lines (list[numpy.ndarray]): The other lines, each of shape ``(n, 2)``.
+
+        Returns:
+            bool: True when the model levels them enough.
+        """
+        return _levels_the_lines(self._model(curl), lines, 1000.0, None, self.MIN_GAIN)
+
+    @pytest.mark.parametrize(("curl", "agrees"), [(40.0, True), (0.0, False)])
+    def test_the_lines_together_outweigh_a_stray_one(self, curl, agrees):
+        lines = [self._line(y, curl) for y in (200.0, 300.0, 900.0, 1000.0)]
+        stray = self._line(400.0, 0.0 if agrees else 40.0)
+
+        assert self._agrees(40.0, [*lines, stray]) is agrees
+
+    @pytest.mark.parametrize(("curl", "worth_it"), [(2.0, True), (0.2, False)])
+    def test_a_curl_nobody_sees_is_not_worth_a_model(self, curl, worth_it):
+        lines = [self._line(y, curl) for y in (200.0, 400.0, 600.0, 800.0, 1000.0)]
+
+        assert self._agrees(curl, lines) is worth_it
+
+    def test_a_curl_most_lines_do_not_show_is_still_worth_a_model(self):
+        lines = [self._line(y, 10.0) for y in (150.0, 200.0, 580.0, 600.0, 620.0)]
+
+        assert self._agrees(10.0, lines)
+
+    @pytest.mark.parametrize(("nodes", "agrees"), [(10, True), (36, False)])
+    def test_one_level_line_overrules_the_model_unless_it_is_a_caption(
+        self, nodes, agrees
+    ):
+        line = self._line(300.0, 0.0)[:nodes]
+
+        assert self._agrees(40.0, [line]) is agrees
+
+    @pytest.mark.parametrize(("count", "agrees"), [(1, False), (10, True)])
+    def test_a_small_gain_needs_more_than_one_line_to_show_it(self, count, agrees):
+        line = self._line(300.0, 2.0)
+
+        assert self._agrees(2.0, [line] * count) is agrees
+
+    def test_a_full_line_outweighs_several_scraps_of_text(self):
+        full = self._line(300.0, 40.0)
+        scraps = [self._line(y, 0.0)[:3] for y in (150.0, 200.0, 250.0, 350.0)]
+
+        assert self._agrees(40.0, [full, *scraps])
+
+    @pytest.mark.parametrize(
+        ("top", "bottom", "line"),
+        [
+            pytest.param(
+                [(x, 500.0 + 20.0 * np.sin(np.pi * x / 1000)) for x in XS],
+                [(0.0, 520.0), (1000.0, 520.0)],
+                [(0.0, 510.0), (500.0, 520.0), (1000.0, 510.0)],
+                id="curves that touch",
+            ),
+            pytest.param(
+                [(200.0, 100.0), (800.0, 100.0)],
+                [(0.0, 900.0), (1000.0, 900.0)],
+                [(0.0, -1100.0), (1000.0, -1100.0)],
+                id="line on the horizon",
+            ),
+        ],
+    )
+    def test_a_model_that_cannot_place_a_line_is_refused(self, top, bottom, line):
+        model = _model(top, bottom)
+        assert model.is_valid()
+
+        assert not _levels_the_lines(model, [np.array(line)], 500.0, None, 0.0)
+
+
 class TestFlatPages:
-    """C++ never rejects a flat page by name; its curves just come out straight."""
+    def test_a_flat_page_is_left_alone_and_says_why(self, flat_page: BentPage) -> None:
+        detected = detect_distortion_model(flat_page.image, DPI, CONTENT)
 
-    def test_the_model_of_a_flat_page_is_flat(self, flat_page: BentPage) -> None:
-        model = build_auto_distortion_model(flat_page.image, DPI, CONTENT)
+        assert detected.model is None
+        assert detected.metrics.outcome is ModelOutcome.LINES_DISAGREE
+        assert "would not make its other text lines more level" in (
+            detected.metrics.describe()
+        )
 
-        assert model is not None
-        assert model.top_curve is not None and model.bottom_curve is not None
-        for curve in (model.top_curve, model.bottom_curve):
-            polyline = curve.polyline
-            assert np.ptp(polyline[:, 1]) < 1.0
+    def test_level_verse_overrules_a_tilted_line_above_it(self):
+        """The lines of verse are too short to shape a model but still count."""
+        page, baselines = justified_text_page()
+        for baseline in baselines[1:-1]:
+            page[baseline - 32 : baseline + 12, :230] = DEFAULT_PAPER
+            page[baseline - 32 : baseline + 12, 770:] = DEFAULT_PAPER
+        end = baselines[0] + 14
+        page[:end] = cv2.warpAffine(
+            page[:end],
+            np.array([[1.0, 0.0, 0.0], [0.01, 1.0, -10.0]]),
+            (page.shape[1], end),
+            borderValue=DEFAULT_PAPER,
+        )
 
-    def test_dewarping_a_flat_page_with_its_model_moves_no_text_line(
-        self, flat_page: BentPage
-    ) -> None:
-        model = build_auto_distortion_model(flat_page.image, DPI, CONTENT)
+        metrics = detect_distortion_model(page, DPI, (0, 0, 1000, 1300)).metrics
 
-        assert model is not None
-        assert _unevenness(flat_page, model).max() < 0.5
+        assert metrics.lines_kept == 2
+        assert metrics.outcome is ModelOutcome.LINES_DISAGREE
 
-    def test_a_flat_page_is_not_sheared(self, flat_page: BentPage) -> None:
-        model = build_auto_distortion_model(flat_page.image, DPI, CONTENT)
+    @pytest.mark.parametrize(
+        ("bow", "outcome"),
+        [(4.0, ModelOutcome.LINES_DISAGREE), (6.0, ModelOutcome.BUILT)],
+    )
+    def test_how_little_curl_is_worth_a_model_does_not_depend_on_the_resolution(
+        self, bow, outcome
+    ):
+        page = bent_book_page(bow, squeeze=0.0).image
+        large = cv2.resize(page, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_LINEAR)
 
-        assert model is not None
-        assert model.top_curve is not None and model.bottom_curve is not None
-        top = model.top_curve.polyline
-        bottom = model.bottom_curve.polyline
-        assert top[0, 1] == pytest.approx(top[-1, 1], abs=1.0)
-        assert bottom[0, 1] == pytest.approx(bottom[-1, 1], abs=1.0)
+        at_200 = detect_distortion_model(page, DPI, CONTENT)
+        at_400 = detect_distortion_model(
+            large, 2 * DPI, tuple(2 * side for side in CONTENT)
+        )
+
+        assert at_200.metrics.outcome is outcome
+        assert at_400.metrics.outcome is outcome
 
 
 class TestPagesWithoutAModel:

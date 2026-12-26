@@ -3,7 +3,9 @@
 Each boundary starts as the convex envelope of the ink seen from one side, kept
 as a path from top to bottom. A line fitted to the path's steep segments with
 RANSAC then stands for the boundary, and is extended to the top and the bottom
-of the image.
+of the image. A segment counts by the rows whose ink ends along it, not by its
+length: the envelope also runs through blank paper, from the corner of a wide
+block to the corner of a narrow one below it.
 """
 
 import math
@@ -24,16 +26,25 @@ _NUM_BEST_SEEDS = 6
 # A path point is kept when dropping it needs a segment longer than this share of
 # the image diagonal.
 _MAX_SEGMENT_SQLEN_DIVISOR = 3
+# Ink ends along a segment when it does so within this many pixels, a twentieth
+# of an inch at the 200 dpi the text line tracer works at.
+_SUPPORT_DISTANCE = 10.0
+# Segments that ink ends along for less than this share of the content's height
+# say nothing about how the side leans.
+_MIN_SUPPORT_FRACTION = 0.1
 
 
 @dataclass(frozen=True)
 class _Segment:
-    """A steep step of the envelope path, from ``top`` down to ``bottom``."""
+    """A steep step of the envelope path, from ``top`` down to ``bottom``.
+
+    ``support`` is the number of rows whose outermost ink lies along it.
+    """
 
     top: tuple[int, int]
     bottom: tuple[int, int]
     unit: tuple[float, float]
-    vertical_extent: int
+    support: int
 
 
 def detect_vert_content_bounds(
@@ -56,11 +67,11 @@ def detect_vert_content_bounds(
     height, width = binary.shape
     tops, bottoms, has_ink = _vertical_ranges(binary)
 
-    left = _SideProcessor(width, height, is_left=True)
+    left = _SideProcessor(binary, is_left=True)
     for x in range(width):
         if has_ink[x]:
             left.process(x, int(tops[x]), int(bottoms[x]))
-    right = _SideProcessor(width, height, is_left=False)
+    right = _SideProcessor(binary, is_left=False)
     for x in range(width - 1, -1, -1):
         if has_ink[x]:
             right.process(x, int(tops[x]), int(bottoms[x]))
@@ -117,6 +128,15 @@ def _vertical_ranges(
     )
 
 
+def _outermost_ink(binary: NDArray[np.bool_], is_left: bool) -> NDArray[np.float64]:
+    """Column of every row's first or last ink, infinite in a row without ink."""
+    if is_left:
+        columns = binary.argmax(axis=1)
+    else:
+        columns = binary.shape[1] - 1 - binary[:, ::-1].argmax(axis=1)
+    return np.where(binary.any(axis=1), columns.astype(np.float64), np.inf)
+
+
 def _translate(line: Line, dx: float) -> Line:
     (x1, y1), (x2, y2) = line
     return ((x1 + dx, y1), (x2 + dx, y2))
@@ -137,8 +157,10 @@ class _SideProcessor:
     from the top to the bottom.
     """
 
-    def __init__(self, width: int, height: int, is_left: bool) -> None:
+    def __init__(self, binary: NDArray[np.bool_], is_left: bool) -> None:
+        height, width = binary.shape
         self._is_left = is_left
+        self._outermost = _outermost_ink(binary, is_left)
         # The sign of the cross product that marks a concave turn.
         self._side_sign = -1 if is_left else 1
         self._max_segment_sqlen = (width * width + height * height) // (
@@ -206,24 +228,26 @@ class _SideProcessor:
         Returns:
             tuple[tuple[float, float], tuple[float, float]]:
                 The fitted line, or a vertical line through the outermost ink
-                column when the envelope has no steep segment.
+                column when too little ink ends along the segments, as beside
+                centred lines or verse.
         """
         segments = self._steep_segments()
         lead_x = self._leading_top[0]
         self.inliers = []
+        upright = (
+            (float(lead_x), float(self._leading_top[1])),
+            (float(lead_x), float(self._leading_top[1]) + 1.0),
+        )
         if not segments:
-            return (
-                (float(lead_x), float(self._leading_top[1])),
-                (float(lead_x), float(self._leading_top[1]) + 1.0),
-            )
+            return upright
 
         units = np.array([segment.unit for segment in segments])
-        extents = np.array([segment.vertical_extent for segment in segments])
+        supports = np.array([segment.support for segment in segments])
 
         def inliers_of(seed: int) -> tuple[NDArray[np.intp], int]:
             close = np.flatnonzero(units @ units[seed] > _COS_THRESHOLD)
             members = np.concatenate(([seed], close))
-            return members, int(extents[members].sum())
+            return members, int(supports[members].sum())
 
         best_members: NDArray[np.intp] = np.empty(0, dtype=np.intp)
         best_total = 0
@@ -248,6 +272,12 @@ class _SideProcessor:
                 best_members, best_total = members, total
 
         self.inliers = [segments[i] for i in best_members]
+        inked = np.flatnonzero(np.isfinite(self._outermost))
+        content_height = int(inked[-1] - inked[0]) + 1
+        if supports[np.unique(best_members)].sum() < (
+            _MIN_SUPPORT_FRACTION * content_height
+        ):
+            return upright
         return self._interpolate(self.inliers)
 
     def visualize_envelope(self, binary: NDArray[np.bool_]) -> NDArray[np.uint8]:
@@ -270,8 +300,22 @@ class _SideProcessor:
             if abs(dx) > abs(dy):
                 continue
             length = math.hypot(dx, dy)
-            segments.append(_Segment(first, second, (dx / length, dy / length), dy))
+            segments.append(
+                _Segment(
+                    first,
+                    second,
+                    (dx / length, dy / length),
+                    self._support(first, second),
+                )
+            )
         return segments
+
+    def _support(self, top: tuple[int, int], bottom: tuple[int, int]) -> int:
+        """Rows from ``top`` to ``bottom`` whose outermost ink lies along them."""
+        rows = np.arange(top[1], bottom[1] + 1)
+        along = np.interp(rows, (top[1], bottom[1]), (top[0], bottom[0]))
+        distances = np.abs(self._outermost[rows] - along)
+        return int(np.count_nonzero(distances <= _SUPPORT_DISTANCE))
 
     def _interpolate(self, segments: list[_Segment]) -> Line:
         """Average the segments' directions and place the line on the envelope."""
@@ -279,7 +323,7 @@ class _SideProcessor:
         accum_y = 0.0
         accum_weight = 0.0
         for segment in segments:
-            weight = math.sqrt(segment.vertical_extent)
+            weight = math.sqrt(segment.support)
             accum_x += weight * segment.unit[0]
             accum_y += weight * segment.unit[1]
             accum_weight += weight

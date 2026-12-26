@@ -2,7 +2,7 @@
 
 Every added curve is trimmed to the vertical bounds and fitted with an X-spline
 that is extended to them. The model's top and bottom curves are the pair of
-extended curves that, once dewarped, leave all the traced curves the straightest.
+extended curves that, once dewarped, leave all the traced curves the most level.
 Candidate pairs are the three topmost with the three bottommost curves, then ten
 random pairs from a generator with a fixed seed.
 """
@@ -29,7 +29,6 @@ from scantailor.dewarping.qt_random import QtRandomGenerator
 from scantailor.dewarping.spline_fit import (
     FittedSpline,
     fit_extended_spline,
-    lu_solve,
 )
 from scantailor.dewarping.text_line_tracer import TextLineResult, VerticalBounds
 from scantailor.imageproc import debug_drawing as draw
@@ -42,9 +41,6 @@ _RANDOM_PAIR_COUNT = 10
 _RANDOM_SEED = 0
 # Only shapes how pairs are ranked; any plausible value ranks alike.
 _SCORING_DEPTH_PERCEPTION = 2.0
-# Charged for a curve that dewarps to a vertical line, which has no fit.
-_VERTICAL_LINE_ERROR = 1000.0
-_DEWARPER_ERRORS = (ValueError, ArithmeticError, np.linalg.LinAlgError, IndexError)
 
 _AffineMatrix = NDArray[np.float64]
 
@@ -380,7 +376,7 @@ class DistortionModelBuilder:
 
 
 class _RansacAssessor:
-    """Scores candidate top and bottom curves by how straight they leave all curves."""
+    """Scores candidate top and bottom curves by how level they leave all curves."""
 
     def __init__(self, curves: Sequence[TracedCurve]) -> None:
         self._curves = curves
@@ -397,39 +393,31 @@ class _RansacAssessor:
         )
         if not model.is_valid():
             return
+        error = 0.0
         try:
             dewarper = CylindricalSurfaceDewarper.from_directrices(
                 top_curve, bottom_curve, _SCORING_DEPTH_PERCEPTION
             )
-            error = 0.0
             for curve in self._curves:
-                error += _straightness_error(
-                    dewarper.map_points_to_dewarped_space(curve.trimmed)
-                )
-        except _DEWARPER_ERRORS:
+                flat = dewarper.map_points_to_dewarped_space(curve.trimmed)
+                error += unevenness(flat[:, 1])
+        except ValueError:  # The curves touch, or a point lies on their horizon.
             return
         if error < self._best_error:
             self._best_error = error
             self.best = (top, bottom)
 
 
-def _straightness_error(points: NDArray[np.float64]) -> float:
-    """Mean absolute residual of the least-squares line ``y = a x + b`` through points.
+def unevenness(heights: NDArray[np.float64]) -> float:
+    """How far a line is from level.
 
-    A line that is vertical, so that the fit is singular, is charged a fixed
-    penalty.
+    Args:
+        heights (numpy.ndarray of numpy.float64): The y of the line's points.
+
+    Returns:
+        float: Mean distance of the points from their mean height.
     """
-    x = points[:, 0]
-    y = points[:, 1]
-    count = len(points)
-    # Normal equations of the fit, solved with the C++ solver's singularity rule.
-    gram = np.array([[np.dot(x, x), x.sum()], [x.sum(), float(count)]])
-    rhs = np.array([np.dot(x, y), y.sum()])
-    solution = lu_solve(gram, rhs)
-    if solution is None:
-        return _VERTICAL_LINE_ERROR
-    residual = y - (solution[0] * x + solution[1])
-    return float(np.abs(residual).sum() / count)
+    return float(np.abs(heights - heights.mean()).mean())
 
 
 def _reverse_runs(polyline: NDArray[np.float64]) -> list[NDArray[np.float64]]:

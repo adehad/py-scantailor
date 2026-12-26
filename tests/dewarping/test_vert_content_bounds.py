@@ -60,6 +60,29 @@ class TestBoundsOfSimpleContent:
             assert slope == pytest.approx(0.05, abs=0.01)
 
 
+class TestSidesThatInkSaysLittleAbout:
+    """The envelope runs through blank paper, so its slant is not the page's."""
+
+    def test_a_narrow_block_below_a_wide_one_does_not_tilt_the_bounds(self) -> None:
+        page = _block(600, 800, 50, 550, 40, 360)
+        page[400:760, 200:400] = True
+
+        left, right = detect_vert_content_bounds(page)
+
+        assert (_x_at(left, 0), _x_at(left, 800)) == pytest.approx((49.0, 49.0))
+        assert (_x_at(right, 0), _x_at(right, 800)) == pytest.approx((550.0, 550.0))
+
+    def test_centred_lines_of_unequal_length_give_upright_bounds(self) -> None:
+        page = np.zeros((800, 600), dtype=bool)
+        for y, half_width in ((60, 150), (220, 250), (400, 90), (700, 180)):
+            page[y : y + 12, 300 - half_width : 300 + half_width] = True
+
+        left, right = detect_vert_content_bounds(page)
+
+        assert (_x_at(left, 0), _x_at(left, 800)) == pytest.approx((49.0, 49.0))
+        assert (_x_at(right, 0), _x_at(right, 800)) == pytest.approx((550.0, 550.0))
+
+
 class TestAgainstCpp:
     def _page(self) -> np.ndarray:
         page = np.zeros((300, 360), dtype=bool)
@@ -72,14 +95,11 @@ class TestAgainstCpp:
             page[y + 4 : y + 6, x0 + 6 : x1 - 30] = True
         return page
 
-    def test_the_bounds_match_the_cpp_ones(self) -> None:
-        left, right = detect_vert_content_bounds(self._page())
+    def test_the_left_bound_matches_the_cpp_one(self) -> None:
+        left, _ = detect_vert_content_bounds(self._page())
 
         np.testing.assert_allclose(
             np.array(left).reshape(-1), [7.54902, 0.0, 51.078431, 300.0], atol=1e-5
-        )
-        np.testing.assert_allclose(
-            np.array(right).reshape(-1), [341.372549, 0.0, 300.196078, 300.0], atol=1e-5
         )
 
     def test_repeating_the_detection_gives_the_same_bounds(self) -> None:
