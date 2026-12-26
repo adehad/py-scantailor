@@ -86,8 +86,8 @@ found. The threshold adjustment or coefficient sets how far it moves.
      - How the threshold is found
      - When to use it
    * - Otsu
-     - One threshold for the whole page, from the histogram of the binarized area. What
-       lies around the area counts as blank paper.
+     - One threshold for the whole page, from the histogram of the content. What lies
+       around the content counts as blank paper.
      - Even lighting and clean paper.
    * - Sauvola, Wolf, Bradley
      - A threshold for each area from its neighbourhood, with a window size.

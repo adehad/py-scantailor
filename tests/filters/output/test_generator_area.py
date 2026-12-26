@@ -97,24 +97,18 @@ def test_a_threshold_free_of_page_wide_levels_gives_the_ink_of_the_whole_sheet(p
 
 
 @pytest.mark.parametrize(
-    ("method", "outline", "page_ends_at"),
-    [
-        pytest.param(BinarizationMethod.OTSU, "page_outline", SHEET[1], id="paper"),
-        pytest.param(
-            BinarizationMethod.EDGEDIV, "page_outline", SHEET[1], id="paper-edge-div"
-        ),
-        pytest.param(BinarizationMethod.OTSU, "page_outline", 520, id="past-the-page"),
-        pytest.param(
-            BinarizationMethod.OTSU, "source_outline", 520, id="past-the-source"
-        ),
-    ],
+    "method", [BinarizationMethod.OTSU, BinarizationMethod.EDGEDIV]
 )
-def test_the_paper_and_the_white_around_the_area_count_in_the_level(
-    method, outline, page_ends_at
+@pytest.mark.parametrize("bed", [10, 255], ids=["dark-bed", "white-bed"])
+def test_a_bed_beside_the_content_counts_as_paper_on_the_area_and_the_sheet(
+    method, bed
 ):
+    """The bed starts 20 pixels from the content, inside the area's margin."""
     params = Params(
         binarization=BinarizationOptions(
             method=method,
+            # Too small to reach the bed from the content.
+            window_size=21,
             normalize_illumination=False,
             savitzky_golay_smoothing=False,
         ),
@@ -122,54 +116,17 @@ def test_the_paper_and_the_white_around_the_area_count_in_the_level(
     sheet = np.full(SHEET, 232, dtype=np.uint8)
     # A step wedge, so that every level gives another edge to the ink.
     sheet[250:430, 210:430] = np.linspace(20, 231, 220).astype(np.uint8)
-    sheet[:, page_ends_at + 1 :] = 255
-    right = page_ends_at
-    places = {
-        "content_polygon": CONTENT,
-        outline: [(0, 0), (right, 0), (right, SHEET[0]), (0, SHEET[0])],
-    }
+    beside_bed = sheet.copy()
+    beside_bed[:180] = bed
+    beside_bed[:, 470:] = bed
 
-    pixels, cut = _cut(sheet, params)
-    from_area = generate_output(pixels, params, cut=cut, **places)
+    clean = generate_output(sheet, params, content_polygon=CONTENT).image
+    pixels, cut = _cut(beside_bed, params)
+    from_area = generate_output(pixels, params, content_polygon=CONTENT, cut=cut)
+    from_sheet = generate_output(beside_bed, params, content_polygon=CONTENT)
 
-    from_sheet = generate_output(sheet, params, **places)
-    np.testing.assert_array_equal(from_area.image, from_sheet.image)
-
-
-def test_what_lies_past_a_page_of_light_text_on_dark_counts_as_its_paper():
-    params = Params(
-        black_on_white=False,
-        binarization=BinarizationOptions(normalize_illumination=False),
-    )
-    sheet = np.full(SHEET, 55, dtype=np.uint8)
-    sheet[250:430, 210:430] = np.linspace(235, 56, 220).astype(np.uint8)
-    narrow_page = [(140, 0), (500, 0), (500, SHEET[0]), (140, SHEET[0])]
-
-    pixels, cut = _cut(sheet, params)
-    renders = [
-        generate_output(
-            pixels, params, content_polygon=CONTENT, page_outline=outline, cut=cut
-        ).image
-        for outline in (narrow_page, None)
-    ]
-
-    np.testing.assert_array_equal(*renders)
-
-
-def test_a_dark_border_outside_the_area_does_not_move_the_level():
-    params = Params(binarization=BinarizationOptions(normalize_illumination=False))
-    bordered = _sheet()
-    clean = bordered.copy()
-    clean[:, :50] = 225
-
-    renders = [
-        generate_output(pixels, params, content_polygon=CONTENT, cut=cut).image
-        for pixels, cut in (_cut(bordered, params), _cut(clean, params))
-    ]
-
-    np.testing.assert_array_equal(*renders)
-    whole = generate_output(bordered, params, content_polygon=CONTENT).image
-    assert not np.array_equal(renders[0], whole)
+    np.testing.assert_array_equal(from_sheet.image, clean)
+    np.testing.assert_array_equal(from_area.image, clean)
 
 
 def test_light_text_on_dark_gives_the_ink_of_its_negative():

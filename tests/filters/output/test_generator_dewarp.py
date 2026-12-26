@@ -14,6 +14,7 @@ from scantailor.core.zones import (
 )
 from scantailor.dewarping.dewarper import CylindricalSurfaceDewarper
 from scantailor.filters.output import generator
+from scantailor.filters.output.binarization import BinarizationOptions
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.output.color_options import ColorCommonOptions, FillingColor
 from scantailor.filters.output.dewarping_options import DewarpingMode, DewarpingOptions
@@ -167,6 +168,34 @@ class TestMasksFollowTheDewarp:
         assert result.image[60, 80] == 100
         assert result.image[5, 5] == 255
         assert result.image[60, 10] == 255
+
+    @pytest.mark.parametrize("mode", [ColorMode.BLACK_AND_WHITE, ColorMode.MIXED])
+    @pytest.mark.parametrize("surroundings", [10, 255], ids=["dark bed", "white"])
+    def test_what_lies_around_the_content_does_not_change_its_ink(
+        self, mode, surroundings
+    ):
+        """The black and white level of tan paper with faint strokes."""
+        page = np.full((HEIGHT, WIDTH), 150, dtype=np.uint8)
+        page[50:53, 60:100] = 40
+        page[60:63, 60:100] = 85
+        framed = np.full_like(page, surroundings)
+        framed[35:85, 45:115] = page[35:85, 45:115]
+        params = Params(
+            color_mode=mode,
+            dewarping=DewarpingOptions(mode=DewarpingMode.AUTO, post_deskew=False),
+            binarization=BinarizationOptions(normalize_illumination=False),
+        )
+        content = [(50.0, 40.0), (110.0, 40.0), (110.0, 80.0), (50.0, 80.0)]
+
+        plain, surrounded = (
+            generate_output(
+                image, params, _identity_dewarper(), content_polygon=content
+            )
+            for image in (page, framed)
+        )
+
+        assert (plain.image[61, 65:95] == 0).all()
+        np.testing.assert_array_equal(surrounded.image, plain.image)
 
     def test_fill_zone_is_painted_where_the_dewarped_page_shows_it(self) -> None:
         page = np.full((HEIGHT, WIDTH), 100, dtype=np.uint8)

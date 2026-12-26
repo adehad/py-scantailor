@@ -550,23 +550,31 @@ _HISTOGRAM_CHUNK_PIXELS = 1 << 23
 _HISTOGRAM_LEVELS = 256
 
 
-def gray_histogram(image: NDArray[np.uint8]) -> NDArray[np.int64]:
+def gray_histogram(
+    image: NDArray[np.uint8], outside: NDArray[np.bool_] | None = None
+) -> NDArray[np.int64]:
     """Count the pixels at each gray level.
 
     Args:
         image (NDArray[np.uint8]): Gray image, or any array of 8-bit values.
+        outside (NDArray[np.bool_] | None): Mask of the pixels to leave out; None
+            counts them all.
 
     Returns:
-        NDArray[np.int64]: 256 counts that add up to ``image.size``.
+        NDArray[np.int64]: 256 counts that add up to the pixels counted.
     """
     if image.dtype != np.uint8 or image.ndim != 2 or image.size == 0:
-        return np.bincount(image.ravel(), minlength=_HISTOGRAM_LEVELS).astype(np.int64)
+        values = image.ravel() if outside is None else image[~outside]
+        return np.bincount(values, minlength=_HISTOGRAM_LEVELS).astype(np.int64)
     contiguous = np.ascontiguousarray(image)
     rows = max(1, _HISTOGRAM_CHUNK_PIXELS // contiguous.shape[1])
     counts = np.zeros(_HISTOGRAM_LEVELS, dtype=np.int64)
     for first in range(0, contiguous.shape[0], rows):
-        chunk = contiguous[first : first + rows]
-        histogram = cv2.calcHist([chunk], [0], None, [_HISTOGRAM_LEVELS], [0, 256])
+        band = slice(first, first + rows)
+        counted = None if outside is None else (~outside[band]).view(np.uint8)
+        histogram = cv2.calcHist(
+            [contiguous[band]], [0], counted, [_HISTOGRAM_LEVELS], [0, 256]
+        )
         counts += histogram.ravel().astype(np.int64)
     return counts
 
