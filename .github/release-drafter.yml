@@ -3,8 +3,7 @@
 # main. The release workflow publishes that draft when a v* tag is pushed.
 name-template: "v$RESOLVED_VERSION"
 tag-template: "v$RESOLVED_VERSION"
-# Every release so far is an rc pre-release; without this the draft finds no
-# earlier release and lists no changes.
+# An rc counts as the previous release, so the draft lists what changed since it.
 include-pre-releases: true
 change-template: "- $TITLE (#$NUMBER) by @$AUTHOR"
 change-title-escapes: '\<*_&'
