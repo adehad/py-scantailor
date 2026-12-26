@@ -2,10 +2,10 @@
 
 A shear that lines the text up makes row counts jump between text lines and
 gaps, which shows as a large sum of squared differences between nearby rows.
-Both searches score a coarse scan over the angles and refine the best one
-by bisection. ``find_page_skew`` is for whole pages, which may hold columns or
-only a few lines, and compares rows further apart in enlarged scans.
-``find_skew_binary`` scores whole rows only and compares neighbours.
+Both searches score a coarse scan over the angles, refine the best one by
+bisection, and compare rows further apart in enlarged scans. ``find_page_skew``
+is for whole pages, which may hold columns or only a few lines.
+``find_skew_binary`` scores whole rows only.
 """
 
 import math
@@ -144,7 +144,7 @@ def find_skew_binary(
     min_angle: float = 0.1,
     accuracy: float = 0.1,
 ) -> SkewResult:
-    """Find the skew of a small image whose text lines are roughly horizontal.
+    """Find the skew of an image whose text lines are roughly horizontal.
 
     Args:
         image (numpy.ndarray of numpy.bool): (H, W) page, True for black.
@@ -162,7 +162,7 @@ def find_skew_binary(
     if image.size == 0:
         raise ValueError("image is empty")
 
-    scorer = _ShearScorer(image)
+    scorer = _ShearScorer(image, pixel_height(image))
     scores: list[float] = []
     best_coarse_score = 0.0
     best_coarse_angle = -max_angle
@@ -266,13 +266,19 @@ def _flat_top_edge(
 
 
 class _ShearScorer:
-    """Scores how sharply a vertical shear of one image separates its rows."""
+    """Scores how sharply a vertical shear of one image separates its rows.
 
-    def __init__(self, image: NDArray[np.bool_]) -> None:
+    Args:
+        image (numpy.ndarray of numpy.bool): (H, W) page, True for black.
+        rows_apart (int): The height of the page's pixels, see ``pixel_height``.
+    """
+
+    def __init__(self, image: NDArray[np.bool_], rows_apart: int) -> None:
         self._running = _running_columns(image.view(np.int8), np.int32)
+        self._rows_apart = rows_apart
 
     def score(self, angle: float) -> float:
-        """Sum of squared differences between neighbouring rows after the shear.
+        """Sum of squared differences between rows ``rows_apart`` apart after the shear.
 
         Args:
             angle (float): Shear angle in degrees.
@@ -281,9 +287,8 @@ class _ShearScorer:
             float: The score; larger means better aligned rows.
         """
         shear = math.tan(angle * _DEG2RAD)
-        diffs = np.diff(_sheared_row_sums(self._running, shear, 1)[0]).astype(
-            np.float64
-        )
+        rows = _sheared_row_sums(self._running, shear, 1)[0].astype(np.float64)
+        diffs = rows[self._rows_apart :] - rows[: -self._rows_apart]
         return float(np.dot(diffs, diffs))
 
 
