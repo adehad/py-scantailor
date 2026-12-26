@@ -3,8 +3,20 @@
 import argparse
 from pathlib import Path
 
+from scantailor.core.worker_pool import automatic_workers
+
 PROGRAM = "scantailor-cli"
 DEFAULT_PDF_DPI = 300
+_AUTOMATIC = "auto"
+
+
+def _worker_count(text: str) -> int:
+    if text == _AUTOMATIC:
+        return automatic_workers()
+    if text.isdecimal() and int(text) > 0:
+        return int(text)
+    msg = f"expected a whole number from 1 up, or {_AUTOMATIC}, not {text!r}"
+    raise argparse.ArgumentTypeError(msg)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -77,7 +89,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument("project", type=Path)
     run.add_argument(
-        "--workers", type=int, help="worker processes (default: CPU count)"
+        "--workers",
+        type=_worker_count,
+        default=_AUTOMATIC,
+        metavar=f"N|{_AUTOMATIC}",
+        help=f"worker processes (default: {_AUTOMATIC}, "
+        f"{automatic_workers()} on this computer)",
     )
     run.add_argument(
         "--no-temp-scans",

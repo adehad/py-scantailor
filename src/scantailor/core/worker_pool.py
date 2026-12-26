@@ -27,6 +27,9 @@ from scantailor.core.worker_log import (
 
 # ProcessPoolExecutor refuses more workers than WaitForMultipleObjects can wait on.
 _MAX_WINDOWS_WORKERS = 61
+# On 8 cores with 16 threads, more than 8 workers took no less time and up to 70 %
+# more memory. On 4 cores, 8 workers were faster than 4.
+_FULL_USE_PROCESSORS = 8
 
 
 def pool_size(max_workers: int | None) -> int:
@@ -35,6 +38,17 @@ def pool_size(max_workers: int | None) -> int:
     if sys.platform == "win32":
         workers = min(workers, _MAX_WINDOWS_WORKERS)
     return workers
+
+
+def automatic_workers() -> int:
+    """Pages a batch runs at once when the user has not chosen a number.
+
+    Returns:
+        int: Half the logical processors this process may use, but all of them
+            up to ``_FULL_USE_PROCESSORS``, within platform limits.
+    """
+    logical = os.process_cpu_count() or 1
+    return pool_size(max(min(logical, _FULL_USE_PROCESSORS), logical // 2))
 
 
 # Resident memory of a spawned worker besides its page. With the pipeline

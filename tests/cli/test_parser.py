@@ -51,9 +51,21 @@ def test_create_rejects_unknown_layout_direction(
     assert "invalid choice" in capsys.readouterr().err
 
 
-def test_run_reads_worker_count_and_defaults_to_none() -> None:
-    assert parse("run", "p.json").workers is None
+def test_run_takes_a_worker_count_or_the_automatic_one(monkeypatch):
+    monkeypatch.setattr("os.process_cpu_count", lambda: 32)
+
+    assert parse("run", "p.json").workers == 16
+    assert parse("run", "p.json", "--workers", "auto").workers == 16
     assert parse("run", "p.json", "--workers", "3").workers == 3
+
+
+@pytest.mark.parametrize("count", ["0", "-2", "many"])
+def test_run_refuses_a_worker_count_below_one_or_another_word(count, capsys):
+    with pytest.raises(SystemExit) as raised:
+        parse("run", "p.json", "--workers", count)
+
+    assert raised.value.code == 2
+    assert "expected a whole number from 1 up, or auto" in capsys.readouterr().err
 
 
 def test_run_leaves_keeping_scans_to_the_settings_unless_told_not_to():

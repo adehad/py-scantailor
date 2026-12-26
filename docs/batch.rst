@@ -63,7 +63,7 @@ The window also has these parts:
    * - Result list
      - One line per page, with the file written or the error that stopped it. A
        failed page does not stop the rest of the batch.
-   * - System load slider
+   * - System load
      - How many pages run at once. See `How many pages run at once`_.
    * - Beep when finished
      - Beeps when the batch completes. Off by default; the program keeps the
@@ -81,19 +81,27 @@ The window also has these parts:
 How many pages run at once
 --------------------------
 
-Worker processes handle the pages in parallel. The system load slider in the
-Batch processing window sets how many pages run at once, from one up to the
-number of CPU cores, with **-** and **+** for one step. Dragging it shows the
-count as ``n/N``. Set it lower to keep the computer responsive while a batch
-runs.
+Worker processes handle the pages in parallel. While **Automatic** is ticked
+under **System load** in the Batch processing window, as it is by default, the
+program sets how many pages run at once and shows the number beside the tick box.
+It counts the logical processors the program is allowed to use. With up to eight
+it uses all of them. With more, it uses half, and never fewer than eight. Running
+more pages than that at once needs more memory for little or no gain in speed.
 
-The slider works while the batch runs: a lower count takes effect as running
-pages finish, and a higher one the next time a page starts. The program saves
-the count and uses it for every later batch. At the full core count it saves
-nothing, so a later move to a computer with more cores uses them all.
+To choose the number yourself, clear **Automatic**. The slider then sets it, from
+one up to the number of logical processors, with **-** and **+** for one step. Set
+it lower to keep the computer responsive while a batch runs.
+
+Both work while the batch runs: a lower count takes effect as running pages
+finish, and a higher one the next time a page starts. The program saves the number
+you choose and uses it for every later batch, until you tick **Automatic** again.
+
+``scantailor-cli run`` uses the automatic number too. ``--workers 4`` runs four
+pages at once instead, and ``scantailor-cli run --help`` shows the automatic number
+for your computer. The command line does not use the number saved in the window.
 
 The batch also runs no more pages at once than fit in three quarters of the
-computer's memory, whatever the slider says. On Windows and Linux it also counts
+computer's memory, whatever number is set. On Windows and Linux it also counts
 the memory other programs hold, and leaves a tenth of the computer's memory
 free. It checks again before each page, so it slows down while another program
 needs the memory and picks up again afterwards.
@@ -101,7 +109,8 @@ needs the memory and picks up again afterwards.
 It prices each page by its colour mode and its pixel count at the output
 resolution, and sizes the count for the costliest page. Mixed mode costs the
 most. One page always runs, even when it needs more memory than that. If the
-program cannot read the computer's memory size, the slider alone sets the count.
+program cannot read the computer's memory size, only the number you or the program
+chose applies.
 The log's ``batch start`` line gives the count memory allows at that moment.
 
 On Windows at most 61 pages run at once, the most worker processes one pool can

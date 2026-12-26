@@ -1,4 +1,4 @@
-"""The batch window's system load slider, and what a completed batch does."""
+"""The batch window's system load control, and what a completed batch does."""
 
 from typing import Any
 
@@ -39,12 +39,6 @@ def announcements(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return made
 
 
-@pytest.fixture
-def eight_cores(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give the system load slider a range of 1 to 8 on any machine."""
-    monkeypatch.setattr(system_load.os, "cpu_count", lambda: 8)
-
-
 def _set_active_window(
     monkeypatch: pytest.MonkeyPatch, window: QtWidgets.QWidget | None
 ) -> None:
@@ -59,13 +53,17 @@ def _start(window: MainWindow.MainWindowManager) -> BatchProgressDialog:
     return dialog
 
 
-def _slider(dialog: BatchProgressDialog) -> QtWidgets.QSlider:
+def _manual_slider(dialog: BatchProgressDialog) -> QtWidgets.QSlider:
+    """Clear the automatic choice and return the slider this frees."""
+    automatic = dialog.findChild(QtWidgets.QCheckBox, "automaticBox")
+    assert automatic is not None
+    automatic.setChecked(False)
     slider = dialog.findChild(QtWidgets.QSlider, "slider")
     assert slider is not None
     return slider
 
 
-@pytest.mark.usefixtures("eight_cores")
+@pytest.mark.usefixtures("sixteen_processors")
 class TestSystemLoadInTheBatchWindow:
     def test_the_window_holds_the_slider_and_an_unchecked_beep_checkbox(
         self, qtbot: QtBot
@@ -78,14 +76,6 @@ class TestSystemLoadInTheBatchWindow:
         assert beep is not None
         assert not beep.isChecked()
 
-    def test_the_slider_starts_at_the_saved_page_count(self, qtbot: QtBot):
-        QtCore.QSettings().setValue(system_load._SETTINGS_KEY, 3)
-
-        dialog = BatchProgressDialog(2)
-        qtbot.addWidget(dialog)
-
-        assert dialog.load == 3
-
     def test_moving_the_slider_is_announced_and_saved_for_the_next_batch(
         self, qtbot: QtBot
     ):
@@ -93,7 +83,7 @@ class TestSystemLoadInTheBatchWindow:
         qtbot.addWidget(dialog)
 
         with qtbot.waitSignal(dialog.load_changed) as blocker:
-            _slider(dialog).setValue(2)
+            _manual_slider(dialog).setValue(2)
 
         assert blocker.args == [2]
         assert QtCore.QSettings().value(system_load._SETTINGS_KEY, type=int) == 2
@@ -102,9 +92,9 @@ class TestSystemLoadInTheBatchWindow:
         assert later.load == 2
 
 
-@pytest.mark.usefixtures("eight_cores")
+@pytest.mark.usefixtures("sixteen_processors")
 class TestWorkerLimit:
-    def test_a_batch_starts_with_the_saved_page_count_on_a_full_size_pool(
+    def test_a_batch_starts_with_the_saved_page_count(
         self,
         project_window: MainWindow.MainWindowManager,
         started: list[dict[str, Any]],
@@ -115,7 +105,6 @@ class TestWorkerLimit:
 
         assert project_window.batch_runner.worker_limit == 2
         assert len(started) == 1
-        assert started[0].get("max_workers") is None
 
     @pytest.mark.usefixtures("started")
     def test_moving_the_slider_during_a_batch_changes_the_running_limit(
@@ -123,9 +112,9 @@ class TestWorkerLimit:
     ):
         dialog = _start(project_window)
 
-        _slider(dialog).setValue(5)
+        _manual_slider(dialog).setValue(12)
 
-        assert project_window.batch_runner.worker_limit == 5
+        assert project_window.batch_runner.worker_limit == 12
 
 
 @pytest.mark.usefixtures("started")

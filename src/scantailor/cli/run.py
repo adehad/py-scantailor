@@ -17,7 +17,7 @@ from scantailor.core.worker_pool import pool_size, spawn_pool, start_workers
 
 
 def run_project(
-    project_path: Path, max_workers: int | None, keep_scans: bool | None = None
+    project_path: Path, max_workers: int, keep_scans: bool | None = None
 ) -> BatchReport:
     """Process every page of a project through all stages and save the result.
 
@@ -30,7 +30,7 @@ def run_project(
 
     Args:
         project_path (pathlib.Path): The project JSON file.
-        max_workers (int | None): Worker processes; the CPU count when None.
+        max_workers (int): Worker processes.
         keep_scans (bool | None): As for ``run_batch``.
 
     Returns:

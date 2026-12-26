@@ -37,6 +37,13 @@ SCAN_DOTS_PER_METER = 11811
 RENDER_TIMEOUT_MS = 60_000
 
 
+@pytest.fixture
+def sixteen_processors(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make any machine one with 16 processors, for 8 automatic workers."""
+    monkeypatch.setattr("os.cpu_count", lambda: 16)
+    monkeypatch.setattr("os.process_cpu_count", lambda: 16)
+
+
 def flush_events() -> None:
     """Deliver every posted event and queued signal now, without waiting."""
     QtCore.QCoreApplication.sendPostedEvents()
