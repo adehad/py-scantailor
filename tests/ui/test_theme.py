@@ -262,6 +262,35 @@ def test_spin_boxes_use_tabular_figures(qapp, qtbot):
     assert spin.font().featureValue(QtGui.QFont.Tag("tnum")) == 1
 
 
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_a_checked_radio_button_keeps_its_round_ring(qapp, qtbot, scheme):
+    theme.apply_theme(qapp, scheme)
+    button = QtWidgets.QRadioButton("Auto")
+    qtbot.addWidget(button)
+    button.setChecked(True)
+    button.show()
+    option = QtWidgets.QStyleOptionButton()
+    button.initStyleOption(option)
+    ring = button.style().subElementRect(
+        QtWidgets.QStyle.SubElement.SE_RadioButtonIndicator, option, button
+    )
+    image = QtGui.QImage(button.size(), QtGui.QImage.Format.Format_ARGB32)
+    image.fill(QtCore.Qt.GlobalColor.transparent)
+    button.render(
+        image,
+        QtCore.QPoint(),
+        QtGui.QRegion(),
+        QtWidgets.QWidget.RenderFlag.DrawChildren,
+    )
+    tokens = LIGHT if scheme == "light" else DARK
+    accent = QtGui.QColor(tokens.accent)
+
+    left_edge = image.pixelColor(ring.left(), ring.center().y())
+    assert abs(left_edge.blue() - accent.blue()) < 40
+    assert image.pixelColor(ring.center()) == accent
+    assert image.pixelColor(ring.topLeft()).alpha() == 0
+
+
 def test_spin_box_text_starts_inside_the_field_padding(qapp, qtbot):
     theme.apply_theme(qapp, "light")
     spin = QtWidgets.QDoubleSpinBox()
