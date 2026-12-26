@@ -44,6 +44,13 @@ _HORIZONTAL_SHADOW_SEED = (200, 14)
 _VERTICAL_SHADOW_SEED = (14, 300)
 _GARBAGE_SEGMENT_LENGTH = 200
 
+# The shadow of a gutter or of a page edge is a strip. A picture is an inch thick
+# at least, and not much longer than that in proportion.
+_MIN_PICTURE_THICKNESS = 150
+_MAX_PICTURE_ASPECT = 4
+# The middle gray level of a dark picture, as a share of that of the paper.
+_MAX_PICTURE_LEVEL = 0.5
+
 _NORMAL_DESPECKLE_LEVEL = 2.0
 
 _MAX_HORIZONTAL_BLOCKS = 80
@@ -175,7 +182,7 @@ def find_content_rect(
     if not ink.any():
         return None
 
-    garbage = _find_shadows(ink, dbg)
+    garbage = _find_shadows(ink, gray, dbg)
     content = ink & ~garbage
     del ink
     if dbg is not None:
@@ -251,7 +258,9 @@ def _open(
 
 
 def _find_shadows(
-    ink: NDArray[np.bool_], dbg: DebugImages | None = None
+    ink: NDArray[np.bool_],
+    gray: NDArray[np.uint8],
+    dbg: DebugImages | None = None,
 ) -> NDArray[np.bool_]:
     """Return the long dark structures of a page, which are not content."""
     horizontal_seeds = _open(ink, _HORIZONTAL_SHADOW_SEED, True)
@@ -269,16 +278,19 @@ def _find_shadows(
         dbg.add(dilated, "dilated")
         dbg.add(reached, "shadowsDilated")
         dbg.add(shadows, "shadows")
-    filtered = _filter_shadows(shadows, dbg)
+    filtered = _filter_shadows(shadows, ink, gray, dbg)
     if dbg is not None:
         dbg.add(filtered, "filtered_shadows")
     return filtered
 
 
 def _filter_shadows(
-    shadows: NDArray[np.bool_], dbg: DebugImages | None = None
+    shadows: NDArray[np.bool_],
+    ink: NDArray[np.bool_],
+    gray: NDArray[np.uint8],
+    dbg: DebugImages | None = None,
 ) -> NDArray[np.bool_]:
-    """Give back shadows that are really text, such as white letters on black.
+    """Give back shadows that are really pictures or white letters on black.
 
     Shadows touching the border of the page are genuine and always kept.
     """
@@ -293,11 +305,47 @@ def _filter_shadows(
         if dbg is not None:
             dbg.add(solid, "shadows_no_holes")
         text = _estimate_text_mask(inverse, solid, dbg)
-        misclassified = seed_fill(text, inner)
+        misclassified = seed_fill(text | _pictures(solid, ink, gray), inner)
         if dbg is not None:
             dbg.add(misclassified, "misclassified_shadows")
         inner &= ~misclassified
     return inner | touching
+
+
+def _pictures(
+    solid: NDArray[np.bool_], ink: NDArray[np.bool_], gray: NDArray[np.uint8]
+) -> NDArray[np.bool_]:
+    """Mark the dark pictures, such as a photo of a night scene.
+
+    A picture is thick, where a shadow is a strip, and most of it is dark, where
+    an outline drawn around part of a page has paper inside.
+
+    Args:
+        solid (numpy.ndarray of numpy.bool): Marks away from the border, with
+            their holes filled.
+        ink (numpy.ndarray of numpy.bool): Ink of the whole page.
+        gray (numpy.ndarray of numpy.uint8): The page.
+
+    Returns:
+        numpy.ndarray of numpy.bool: Mask of the marks that are pictures.
+    """
+    pictures = np.zeros_like(solid)
+    thick = [(box, own) for box, own in blocks_of(solid) if _is_thick(own)]
+    if thick:
+        paper = np.median(gray[~ink])
+        for box, own in thick:
+            if np.median(gray[box][own]) < _MAX_PICTURE_LEVEL * paper:
+                pictures[box] |= own
+    return pictures
+
+
+def _is_thick(mark: NDArray[np.bool_]) -> bool:
+    """Check that a circle as wide as a picture must be fits inside a mark."""
+    narrow, long = sorted(mark.shape)
+    needed = max(_MIN_PICTURE_THICKNESS, long / _MAX_PICTURE_ASPECT)
+    if narrow < needed:
+        return False
+    return 2.0 * float(_distance_to_zero(np.pad(mark, 1)).max()) >= needed
 
 
 def _despeckle(
