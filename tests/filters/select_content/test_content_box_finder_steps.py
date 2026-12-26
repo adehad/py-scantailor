@@ -21,6 +21,11 @@ def _mask(shape: tuple[int, int], *boxes: tuple[int, int, int, int]) -> np.ndarr
     return mask
 
 
+def _gray(ink: np.ndarray) -> np.ndarray:
+    """Return a page with dark ink on light paper."""
+    return np.where(ink, np.uint8(30), np.uint8(240))
+
+
 class TestRect:
     def test_size_counts_both_edges(self) -> None:
         rect = Rect(left=2, top=3, right=5, bottom=9)
@@ -69,7 +74,7 @@ class TestFindShadows:
     def test_long_bar_touching_the_border_is_a_shadow(self) -> None:
         ink = _mask((400, 300), (0, 400, 0, 20))
 
-        shadows = finder._find_shadows(ink)
+        shadows = finder._find_shadows(ink, _gray(ink))
 
         assert np.array_equal(shadows, ink)
 
@@ -77,21 +82,39 @@ class TestFindShadows:
         touching = _mask((400, 300), (0, 400, 0, 10))
         detached = _mask((400, 300), (0, 400, 3, 13))
 
-        assert finder._find_shadows(touching).all(axis=0)[:10].all()
-        assert not finder._find_shadows(detached).any()
+        assert finder._find_shadows(touching, _gray(touching)).all(axis=0)[:10].all()
+        assert not finder._find_shadows(detached, _gray(detached)).any()
 
     def test_text_sized_marks_are_not_shadows(self) -> None:
         ink = _mask((400, 300), (100, 112, 50, 90), (140, 152, 50, 120))
 
-        assert not finder._find_shadows(ink).any()
+        assert not finder._find_shadows(ink, _gray(ink)).any()
 
     def test_border_shadow_keeps_small_marks_beside_it_out(self) -> None:
         ink = _mask((400, 300), (0, 400, 0, 20), (100, 112, 100, 140))
 
-        shadows = finder._find_shadows(ink)
+        shadows = finder._find_shadows(ink, _gray(ink))
 
         assert shadows[:, :20].all()
         assert not shadows[100:112, 100:140].any()
+
+    def test_dark_picture_away_from_the_border_is_not_a_shadow(self) -> None:
+        ink = _mask((800, 600), (100, 300, 100, 500))
+
+        assert not finder._find_shadows(ink, _gray(ink)).any()
+
+    @pytest.mark.parametrize(
+        "ink",
+        [
+            _mask((800, 600), (100, 700, 500, 520)),
+            _mask((1200, 900), (4, 1196, 3, 160)),
+            _mask((800, 600), (100, 700, 100, 500))
+            & ~_mask((800, 600), (120, 680, 120, 480)),
+        ],
+        ids=["thin", "wide-beside-the-border", "outline-around-paper"],
+    )
+    def test_dark_strip_away_from_the_border_is_a_shadow(self, ink) -> None:
+        assert np.array_equal(finder._find_shadows(ink, _gray(ink)), ink)
 
 
 class TestTrimBlocksToContent:

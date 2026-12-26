@@ -95,6 +95,21 @@ class TestTextOnly:
         assert result.confidence == 1.0
 
 
+class TestDarkPhoto:
+    """A dark photo is long and dark like a shadow, and is content all the same."""
+
+    def test_box_holds_a_dark_photo_above_the_text(self) -> None:
+        """A bright spot in the photo, such as the moon, does not hide the photo."""
+        page = np.roll(_text_page(), 200, axis=0)
+        photo = page[120:330, TEXT_LEFT:TEXT_RIGHT_LIMIT]
+        photo[:] = 35
+        cv2.circle(photo, (220, 110), 40, 200, -1)
+
+        box = find_content_box(page, dpi=150.0).content_box
+
+        assert box.y == pytest.approx(120, abs=3)
+
+
 class TestGutterShadow:
     """A dark wedge along one edge must stay out of the content box."""
 
