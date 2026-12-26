@@ -45,8 +45,9 @@ down to the image.
        number as its content. A solid mark at least 2.5 mm long that stays 8.5 mm
        clear of the page edges and shadows stays in the box however far it is from
        the text. So does a single letter or digit from 1.4 mm tall, unless it is
-       a plain stroke like an l or a 1 without serifs. That keeps most page numbers,
-       and other marks that look like them.
+       a plain stroke like an l or a 1 without serifs. Two letters or digits side by
+       side stay from 2.5 mm off the edge on, if at least one is more than a plain
+       stroke. That keeps most page numbers, and other marks that look like them.
    * - **Manual**
      - Uses the box you drew by hand.
 

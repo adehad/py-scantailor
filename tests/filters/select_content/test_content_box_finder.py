@@ -480,6 +480,50 @@ class TestLoneMarkFarBelowPrintedLines:
         assert box.bottom == pytest.approx(text_bottom, abs=6)
 
 
+class TestMarkNearTheEdge:
+    """Marks near the lower edge of a tightly cropped page, far below its text."""
+
+    @pytest.mark.parametrize("number", ["128", "20"], ids=["apart", "touching"])
+    def test_a_page_number_3_mm_from_the_edge_is_kept(self, number):
+        page = _printed_page(1700)
+        _print(page, number, (630, 1964), 0.8, 2)
+
+        box = find_content_box(page, dpi=300.0).content_box
+
+        assert box.bottom == pytest.approx(1964, abs=6)
+
+    @pytest.mark.parametrize(
+        "marks",
+        [
+            pytest.param([(630, 1940, 24, 24)], id="blob"),
+            pytest.param([(630, 1940, 24, 24), (664, 1940, 24, 24)], id="two_blobs"),
+            pytest.param([(630, 1940, 6, 24), (642, 1940, 6, 24)], id="staple_legs"),
+            pytest.param([(200, 1894, 70, 70), (1000, 1894, 70, 70)], id="punch_holes"),
+            pytest.param([(0, 1948, 1300, 16)], id="paper_edge"),
+        ],
+    )
+    def test_dirt_3_mm_from_the_edge_is_dropped(self, marks):
+        """A mark is its left, top, width and height."""
+        page = _printed_page(1700)
+        text_bottom = np.flatnonzero((page < 128).any(axis=1)).max()
+        for left, top, width, height in marks:
+            page[top : top + height, left : left + width] = INK
+
+        box = find_content_box(page, dpi=300.0).content_box
+
+        assert box.bottom == pytest.approx(text_bottom, abs=6)
+
+    def test_letters_2_mm_from_the_edge_are_dropped(self):
+        """So close to the edge, letters are the cut end of something else."""
+        page = _printed_page(1700)
+        text_bottom = np.flatnonzero((page < 128).any(axis=1)).max()
+        _print(page, "128", (630, 1976), 0.8, 2)
+
+        box = find_content_box(page, dpi=300.0).content_box
+
+        assert box.bottom == pytest.approx(text_bottom, abs=6)
+
+
 class TestFindContentRect:
     """The 150 dpi core returns an inclusive rectangle with a pixel of slack."""
 

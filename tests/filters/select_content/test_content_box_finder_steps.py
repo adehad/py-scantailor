@@ -516,12 +516,81 @@ class TestTrim:
         assert trimmed == area or trimmed.right == 209
 
 
+def _letters(*boxes: tuple[int, int, int, int], stroke: int = 2) -> np.ndarray:
+    """Draw letters O.
+
+    Args:
+        *boxes (tuple[int, int, int, int]): Left, top, width and height of each.
+        stroke (int): Thickness of the strokes in pixels.
+
+    Returns:
+        numpy.ndarray of numpy.bool: Mask of 60 x 80 px.
+    """
+    ink = np.zeros((60, 80), dtype=bool)
+    for left, top, width, height in boxes:
+        ink[top : top + height, left : left + width] = True
+        ink[
+            top + stroke : top + height - stroke, left + stroke : left + width - stroke
+        ] = False
+    return ink
+
+
 class TestLetterShapes:
+    @pytest.mark.parametrize(
+        "ink",
+        [
+            pytest.param(_letters((5, 5, 9, 12), (64, 5, 9, 12)), id="50_px_apart"),
+            pytest.param(
+                _letters((5, 5, 9, 12), (15, 5, 9, 12), stroke=3)
+                | _mask((60, 80), (9, 12, 13, 16)),
+                id="joined_over_3_rows",
+            ),
+        ],
+    )
+    def test_two_letters_side_by_side_are_a_line(self, ink):
+        assert finder._is_line_of_letters(ink)
+
+    @pytest.mark.parametrize(
+        "ink",
+        [
+            pytest.param(_letters((5, 5, 9, 12), (65, 5, 9, 12)), id="51_px_apart"),
+            pytest.param(_letters((5, 5, 9, 12), (17, 14, 9, 12)), id="on_two_levels"),
+            pytest.param(_letters((5, 5, 7, 7), (14, 5, 7, 7), stroke=1), id="7_px"),
+            pytest.param(
+                _mask((60, 80), (5, 17, 5, 8), (5, 17, 11, 14)), id="strokes_only"
+            ),
+        ],
+    )
+    def test_other_marks_are_no_line(self, ink):
+        assert not finder._is_line_of_letters(ink)
+
+    def test_the_rim_of_a_punch_hole_is_no_line(self):
+        """It is 6 mm wide, drawn at 300 dpi and scaled to the 150 of the finder."""
+        page = np.full((160, 160), 235, np.uint8)
+        cv2.circle(page, (80, 80), 35, 40, 2, cv2.LINE_AA)
+        page = cv2.resize(page, (80, 80), interpolation=cv2.INTER_AREA)
+
+        assert not finder._is_line_of_letters(finder._binarize(page))
+
     @pytest.mark.parametrize("end", [(31, 38), (27, 33), (22, 29), (10, 26)])
     def test_a_straight_scratch_is_no_letter_at_any_angle(self, end):
         ink = cv2.line(np.zeros((60, 80), np.uint8), (10, 50), end, 1, 2) > 0
 
         assert not finder._find_letters(ink)[1].any()
+
+    def test_a_dense_column_of_letters_takes_little_memory(self):
+        """A table with an entry for each pair of its 7,000 letters takes 50 MB."""
+        letter = np.pad(_letters((0, 0, 7, 9), stroke=1)[:9, :7], ((0, 3), (0, 1)))
+        ink = np.tile(letter, (200, 35))
+
+        tracemalloc.start()
+        try:
+            assert finder._is_line_of_letters(ink)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+        assert peak < 20_000_000
 
 
 class TestBinarize:
