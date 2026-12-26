@@ -44,8 +44,9 @@ down to the image.
        Output leaves it white. A page that holds only its page number keeps the
        number as its content. A solid mark at least 2.5 mm long that stays 8.5 mm
        clear of the page edges and shadows stays in the box however far it is from
-       the text. That keeps a page number under a short page, and any other mark
-       of that size.
+       the text. So does a single letter or digit from 1.4 mm tall, unless it is
+       a plain stroke like an l or a 1 without serifs. That keeps most page numbers,
+       and other marks that look like them.
    * - **Manual**
      - Uses the box you drew by hand.
 
