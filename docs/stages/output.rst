@@ -430,11 +430,11 @@ Automatic dewarping
 
 **Auto** traces the text lines of the page and the top and bottom edges of the
 paper, and takes as the model the pair of curves that leaves all the lines
-straightest. The fitting code is in :mod:`scantailor.dewarping.auto_model`.
+most level. The fitting code is in :mod:`scantailor.dewarping.auto_model`.
 
 Once the page has rendered, the **Dewarping** panel reports what **Auto** found in
 one line, for example "2 of 33 lines kept, no page edge. Curves span 7% of the text.
-Below the 40% minimum, so the page is left as is; a minimum of 7% or less would use
+Below the 40% minimum, so the page is left as is; a minimum of 7% or less would try
 them." The line gives:
 
 * how many text lines were traced, and how many survived the filters that drop
@@ -463,7 +463,7 @@ These behaviours differ from ScanTailor Advanced 1.2.1 on purpose.
      - Accepts any pair of curves.
      - Refuses a model whose two curves lie closer together than this share of the
        content height, and leaves the page as it is. The default is 40%, a tuned
-       value. Set it to 0 to accept every model, as upstream does. **Apply to ...**
+       value. Set it to 0 to turn this check off. **Apply to ...**
        copies it with the other dewarping options.
      - ScanTailor stretches the model over the whole page from the two curves. When
        only two neighbouring lines survive, as on a page of short centred lines, a
@@ -475,6 +475,16 @@ These behaviours differ from ScanTailor Advanced 1.2.1 on purpose.
      - Looks about two words ahead, and crosses gaps of up to a quarter of an inch.
      - Upstream keeps a few short pieces of the lines on a strongly curled page, so a
        change in the white around the page decides whether it is straightened.
+   * - Left and right bounds
+     - Lean along the longest step of the content's outline, even through blank paper.
+     - Lean only where the lines of text end along them, and stand upright otherwise.
+     - Narrow verses below wide staves pull upstream's bounds inwards, which skews a
+       flat page.
+   * - Other text lines
+     - Not asked.
+     - Leaves the page as it is unless the model makes its other text lines visibly
+       more level.
+     - A model made from two badly traced lines bends all the others.
    * - Scanner border
      - Accepts a straight edge on the first or the last row of the scan as the page
        edge, and often prefers it to the last text line.

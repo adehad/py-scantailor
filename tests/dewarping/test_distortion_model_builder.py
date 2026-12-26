@@ -12,10 +12,12 @@ import pytest
 
 from scantailor.dewarping.distortion_model_builder import (
     DistortionModelBuilder,
+    TracedCurve,
     _centroid,
     _maybe_trim_polyline,
-    _straightness_error,
+    _RansacAssessor,
     build_distortion_model,
+    unevenness,
 )
 from scantailor.dewarping.text_line_tracer import TextLineResult, VerticalBounds
 
@@ -239,25 +241,39 @@ class TestTrimming:
 
 
 class TestScoring:
-    def test_a_straight_dewarped_line_scores_zero(self) -> None:
-        xs = np.linspace(0, 1, 20)
+    def test_a_sloping_line_is_charged_although_it_is_straight(self) -> None:
+        assert unevenness(np.linspace(0.3, 0.3, 21)) == pytest.approx(0.0)
+        assert unevenness(np.linspace(0.2, 0.4, 21)) == pytest.approx(0.052, abs=1e-3)
 
-        assert _straightness_error(
-            np.column_stack([xs, 0.3 + 0.1 * xs])
-        ) == pytest.approx(0.0, abs=1e-12)
+    def test_a_pair_that_touches_is_skipped(self):
+        xs = np.linspace(0.0, 1000.0, 41)
+        sagging = np.column_stack([xs, 500 + 20 * np.sin(np.pi * xs / 1000)])
+        level = np.array([[0.0, 520.0], [1000.0, 520.0]])
 
-    def test_a_bowed_line_is_charged_its_mean_distance_from_the_best_fit_line(
-        self,
-    ) -> None:
-        xs = np.linspace(0, 1, 21)
-        points = np.column_stack([xs, 0.1 * np.sin(np.pi * xs)])
+        assert self._best_pair(sagging, level) is None
 
-        assert 0.01 < _straightness_error(points) < 0.1
+    def test_a_pair_with_a_curve_on_its_horizon_is_skipped(self):
+        top = np.array([[200.0, 100.0], [800.0, 100.0]])
+        bottom = np.array([[0.0, 900.0], [1000.0, 900.0]])
+        horizon = np.array([[0.0, -1100.0], [1000.0, -1100.0]])
 
-    def test_a_vertical_line_is_charged_a_fixed_penalty(self) -> None:
-        ys = np.linspace(0, 1, 10)
+        assert self._best_pair(top, bottom) == (0, 1)
+        assert self._best_pair(top, bottom, horizon) is None
 
-        assert _straightness_error(np.column_stack([np.full(10, 0.5), ys])) == 1000.0
+    def _best_pair(self, *curves: np.ndarray) -> tuple[int, int] | None:
+        """The first two curves, or None when they make no usable model.
+
+        Args:
+            *curves (numpy.ndarray): The traced curves, each of shape ``(n, 2)``.
+
+        Returns:
+            tuple[int, int] | None: Positions of the top and bottom curve.
+        """
+        assessor = _RansacAssessor(
+            [TracedCurve(curve, curve, float(i), i) for i, curve in enumerate(curves)]
+        )
+        assessor.assess(0, 1)
+        return assessor.best
 
     def test_the_centroid_weights_segments_by_length(self) -> None:
         polyline = np.array([[0.0, 0.0], [10.0, 0.0], [10.0, 2.0]])

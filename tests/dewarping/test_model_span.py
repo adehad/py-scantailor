@@ -246,7 +246,7 @@ class TestDescribing:
         assert text == (
             "2 of 33 lines kept, no page edge. Curves span 7% of the text. Below "
             "the 40% minimum, so the page is left as is; a minimum of 7% or less "
-            "would use them."
+            "would try them."
         )
 
     def test_a_built_model_names_where_its_curves_came_from(self) -> None:

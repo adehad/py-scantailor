@@ -14,10 +14,12 @@ builds that model for callers that need it.
 Unlike upstream, a model whose two curves lie close together is refused: the
 builder extends the pair over the whole page, so two neighbouring lines turn a
 wobble of a pixel into an error of dozens of pixels at the far end of the page.
+So is a model that does not make the page's other text lines visibly more level.
 ``DewarpMetrics`` records what the tracing found and why a page got no model.
 """
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -26,17 +28,30 @@ from numpy.typing import NDArray
 from scantailor.core.debug_images import DebugImages
 from scantailor.core.models import Dpi
 from scantailor.dewarping import DEFAULT_MIN_SPAN_PERCENT
+from scantailor.dewarping.dewarper import CylindricalSurfaceDewarper
 from scantailor.dewarping.distortion_model import Curve, DistortionModel
-from scantailor.dewarping.distortion_model_builder import DistortionModelBuilder
+from scantailor.dewarping.distortion_model_builder import (
+    DistortionModelBuilder,
+    unevenness,
+)
 from scantailor.dewarping.line_geometry import q_round
 from scantailor.dewarping.metrics import DewarpMetrics, ModelOutcome
-from scantailor.dewarping.text_line_tracer import trace_text_lines
+from scantailor.dewarping.text_line_tracer import (
+    trace_text_lines,
+    whole_dpi,
+)
 from scantailor.dewarping.top_bottom_edge_tracer import trace_top_bottom_edges
 
 ContentRect = tuple[float, float, float, float]
 
 # The outer border may lean this many degrees before a curve is extended.
 _MAX_BORDER_SKEW_DEG = 2.75
+# How much more level a model must make the other lines on average, in inches: 0.15
+# pixels at 200 dpi. The wobble of the traces alone gives some flat pages 0.1.
+_MIN_LEVEL_GAIN = 0.15 / 200
+# The average counts this many more lines across the page that gain nothing, so
+# that one line cannot carry a model unless it gains three times the minimum.
+_LINES_WITHOUT_GAIN = 2
 
 
 @dataclass(frozen=True)
@@ -210,9 +225,71 @@ def detect_distortion_model(
         return result(
             ModelOutcome.NO_PAIR, None, span_percent, top_from_edge, bottom_from_edge
         )
+    chosen = (built.top_index, built.bottom_index)
+    others = [line for i, line in enumerate(traced.lines) if i not in chosen]
+    others += traced.short_lines
+    min_gain = _MIN_LEVEL_GAIN * whole_dpi(dpi)[1]
+    if not _levels_the_lines(model, others, built.span, to_edge_image, min_gain):
+        return result(
+            ModelOutcome.LINES_DISAGREE,
+            None,
+            span_percent,
+            top_from_edge,
+            bottom_from_edge,
+        )
     return result(
         ModelOutcome.BUILT, model, span_percent, top_from_edge, bottom_from_edge
     )
+
+
+def _levels_the_lines(
+    model: DistortionModel,
+    lines: Sequence[NDArray[np.float64]],
+    span: float,
+    to_edge_image: NDArray[np.float64] | None,
+    min_gain: float,
+) -> bool:
+    """Whether dewarping makes the text lines more level than the page has them.
+
+    Args:
+        model (DistortionModel): A valid model.
+        lines (Sequence[numpy.ndarray of numpy.float64]): The traced lines the
+            model was not made of, in the pixels of the page, each of shape
+            ``(n, 2)``. The two it was made of come out level whatever they are.
+        span (float): Distance between the model's curves in those pixels.
+        to_edge_image (numpy.ndarray of numpy.float64 | None): Affine matrix
+            from those pixels to the model's.
+        min_gain (float): How much more level they must get on average, in those
+            pixels.
+
+    Returns:
+        bool: True as well when the lines together are shorter than half a line
+            across the page, such as a caption, which says little about it. False
+            when the model cannot place one of the lines.
+    """
+    assert model.top_curve is not None and model.bottom_curve is not None
+    lengths, gains = [], []
+    try:
+        dewarper = CylindricalSurfaceDewarper.from_directrices(
+            model.top_curve.polyline, model.bottom_curve.polyline
+        )
+        for line in lines:
+            points = line
+            if to_edge_image is not None:
+                points = line @ to_edge_image[:2, :2].T + to_edge_image[:2, 2]
+            flat = dewarper.map_points_to_dewarped_space(points)
+            lengths.append(float(np.ptp(points[:, 0])))
+            gains.append(unevenness(line[:, 1]) - unevenness(flat[:, 1]) * span)
+    except ValueError:  # The curves touch, or a point lies on their horizon.
+        return False
+    total = sum(lengths)
+    width = float(np.ptp(np.asarray(model.top_curve.polyline)[:, 0]))
+    if total < width / 2:
+        return True
+    # Curl often sits at one side of the page or at its top and bottom, so half of
+    # the lines may have nothing to gain and a median would miss the other half.
+    average = np.dot(gains, lengths) / (total + _LINES_WITHOUT_GAIN * width)
+    return bool(average >= min_gain)
 
 
 def straighten_outer_border(

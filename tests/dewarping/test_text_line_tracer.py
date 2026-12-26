@@ -228,14 +228,14 @@ class TestCurvatureFilter:
 class TestBoundFilters:
     BOUNDS = (((100.0, 0.0), (100.0, 1000.0)), ((900.0, 0.0), (900.0, 1000.0)))
 
-    def test_a_line_that_stops_far_short_of_the_bounds_is_dropped(self) -> None:
+    def test_a_line_that_stops_far_short_of_the_bounds_does_not_reach_them(
+        self,
+    ) -> None:
         short = np.array([[400.0, 300.0], [800.0, 300.0]])
         long = np.array([[110.0, 300.0], [890.0, 300.0]])
 
-        kept = tracer._filter_short_curves([short, long], self.BOUNDS)
-
-        assert len(kept) == 1
-        np.testing.assert_array_equal(kept[0], long)
+        assert not tracer._reaches_bounds(short, self.BOUNDS)
+        assert tracer._reaches_bounds(long, self.BOUNDS)
 
     def test_a_line_outside_the_bounds_at_both_ends_is_dropped(self) -> None:
         outside = np.array([[10.0, 300.0], [60.0, 300.0]])

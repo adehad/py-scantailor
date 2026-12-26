@@ -39,11 +39,11 @@ def _page(name: str = "page") -> PageId:
     )
 
 
-def _rotated_text_page(degrees: float) -> np.ndarray:
+def _rotated(image: np.ndarray, degrees: float) -> np.ndarray:
     matrix = cv2.getRotationMatrix2D((PAGE_WIDTH / 2, PAGE_HEIGHT / 2), degrees, 1.0)
     return np.asarray(
         cv2.warpAffine(
-            straight_text_page(),
+            image,
             matrix,
             (PAGE_WIDTH, PAGE_HEIGHT),
             borderValue=BACKGROUND,
@@ -83,7 +83,7 @@ class TestPostDewarpSkew:
         self, degrees: float
     ):
         page = _page()
-        warped = _rotated_text_page(degrees)
+        warped = _rotated(straight_text_page(), degrees)
         measured = _run(warped, page, _dewarp_sequence(page, DewarpingMode.MANUAL))
         unmeasured = _run(
             warped,
@@ -101,7 +101,7 @@ class TestPostDewarpSkew:
         page = _page()
         sequence = _dewarp_sequence(page, DewarpingMode.MANUAL)
 
-        result = _run(_rotated_text_page(degrees), page, sequence)
+        result = _run(_rotated(straight_text_page(), degrees), page, sequence)
 
         # cv2 turns counter-clockwise for positive angles; the output turns the
         # page clockwise for positive ones.
@@ -113,7 +113,7 @@ class TestPostDewarpSkew:
         page = _page()
         sequence = _dewarp_sequence(page, DewarpingMode.MANUAL)
 
-        result = _run(_rotated_text_page(2.0), page, sequence)
+        result = _run(_rotated(straight_text_page(), 2.0), page, sequence)
 
         stored = sequence.output_filter.get_params(page).dewarping.post_deskew_angle
         assert stored == result.metadata["OUTPUT"]["post_deskew_angle"] != 0.0
@@ -146,7 +146,7 @@ class TestPostDewarpSkew:
         page = _page()
         sequence = _dewarp_sequence(page, DewarpingMode.MANUAL, post_deskew=False)
 
-        result = _run(_rotated_text_page(2.0), page, sequence)
+        result = _run(_rotated(straight_text_page(), 2.0), page, sequence)
 
         assert result.metadata["OUTPUT"]["post_deskew_angle"] == 0.0
 
@@ -154,7 +154,7 @@ class TestPostDewarpSkew:
         page = _page()
         sequence = _dewarp_sequence(page, DewarpingMode.AUTO)
 
-        result = _run(_rotated_text_page(2.0), page, sequence)
+        result = _run(_rotated(straight_text_page(), 2.0), page, sequence)
 
         assert result.metadata["OUTPUT"]["post_deskew_angle"] == 0.0
         assert (
@@ -166,7 +166,7 @@ class TestPostDewarpSkew:
         sequence = _dewarp_sequence(page, DewarpingMode.OFF)
         before = sequence.output_filter.get_params(page)
 
-        _run(_rotated_text_page(2.0), page, sequence)
+        _run(_rotated(straight_text_page(), 2.0), page, sequence)
 
         assert sequence.output_filter.get_params(page) == before
 
@@ -193,13 +193,16 @@ class TestAutoDewarpAcceptance:
         assert result.distortion_model is None
 
     def test_three_text_lines_give_the_two_traced_lines_a_model_needs(self):
-        """Three neighbouring lines span little, so the minimum span must allow them."""
+        """Three neighbouring lines span little, so the minimum span must allow them.
+
+        They are tilted, since a page that is level already gets no model.
+        """
         page = _page()
         sequence = _dewarp_sequence(page, DewarpingMode.AUTO)
         output = sequence.output_filter
         output.set_params(page, output.get_params(page).with_dewarp_min_span_percent(0))
 
-        result = _run(self._first_lines(3), page, sequence)
+        result = _run(_rotated(self._first_lines(3), 1.0), page, sequence)
 
         assert result.distortion_model is not None
 

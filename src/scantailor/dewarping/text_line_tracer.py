@@ -73,8 +73,8 @@ _VALLEY_WEIGHT = 20.0
 _SLANT_COST = 0.1
 _GAP_SLANT_COST = 6.0
 _SNAKE_ITERATIONS = 100
-# A line is dropped when its ends are further than this share of its chord from
-# the bounds.
+# A line shapes no model when its ends are further than this share of its chord
+# from the bounds.
 _MAX_END_GAP_FRACTION = 0.3
 # A turn of at least this many degrees between neighbouring segments is a bend.
 _CURVATURE_ANGLE_DEG = 6.0
@@ -107,6 +107,10 @@ class TextLineResult:
             Traced lines, each of shape ``(n, 2)``,
             running from the left bound to the right one, in the input image's
             pixels.
+        short_lines (list[numpy.ndarray of numpy.float64]):
+            Lines that end too far from the bounds to shape a model, such as
+            verse and the last line of a paragraph. They still tell whether a
+            model levels the page, for which their traces need no refining.
         vertical_bounds (VerticalBounds | None): The content bounds in the input
             image's pixels.
         traced_count (int): Lines the ridge tracing found before the filters
@@ -115,6 +119,7 @@ class TextLineResult:
     """
 
     lines: list[NDArray[np.float64]] = field(default_factory=list)
+    short_lines: list[NDArray[np.float64]] = field(default_factory=list)
     vertical_bounds: VerticalBounds | None = None
     traced_count: int = 0
 
@@ -143,7 +148,7 @@ def trace_text_lines(
         TextLineResult: The traced lines and the vertical content bounds, in
             ``image`` pixels.
     """
-    dpi_h, dpi_v = _resolution(dpi)
+    dpi_h, dpi_v = whole_dpi(dpi)
     gray = np.asarray(bgr_to_gray(image) if image.ndim == 3 else image, dtype=np.uint8)
     height, width = gray.shape
 
@@ -174,8 +179,11 @@ def trace_text_lines(
     )
     if dbg is not None:
         dbg.add(_visualize_polylines(downscaled, polylines), "traced")
-    lines = _filter_short_curves(polylines, bounds)
-    lines = _filter_out_of_bounds_curves(lines, bounds)
+    polylines = _filter_out_of_bounds_curves(polylines, bounds)
+    lines: list[NDArray[np.float64]] = []
+    short_lines: list[NDArray[np.float64]] = []
+    for polyline in polylines:
+        (lines if _reaches_bounds(polyline, bounds) else short_lines).append(polyline)
     if dbg is not None:
         dbg.add(_visualize_polylines(downscaled, lines), "filtered1")
 
@@ -192,6 +200,7 @@ def trace_text_lines(
     to_original = np.array([1.0 / factor_x, 1.0 / factor_y])
     return TextLineResult(
         lines=[line * to_original for line in lines],
+        short_lines=[line * to_original for line in short_lines],
         vertical_bounds=VerticalBounds(
             first=_scale_line(bounds[0], to_original),
             second=_scale_line(bounds[1], to_original),
@@ -210,14 +219,21 @@ def traced_pixels_per_pixel(dpi: Dpi | tuple[float, float] | float) -> float:
         float: Pixels of the page as ``trace_text_lines`` resamples it, over
             the page's own; above 1 for a page coarser than the tracer works at.
     """
-    dpi_h, dpi_v = _resolution(dpi)
+    dpi_h, dpi_v = whole_dpi(dpi)
     if all(_KEEP_DPI_MIN <= value <= _KEEP_DPI_MAX for value in (dpi_h, dpi_v)):
         return 1.0
     return (_WORKING_DPI / dpi_h) * (_WORKING_DPI / dpi_v)
 
 
-def _resolution(dpi: Dpi | tuple[float, float] | float) -> tuple[int, int]:
-    """Horizontal and vertical resolution as whole numbers, as C++ holds them."""
+def whole_dpi(dpi: Dpi | tuple[float, float] | float) -> tuple[int, int]:
+    """Horizontal and vertical resolution as whole numbers, as C++ holds them.
+
+    Args:
+        dpi (Dpi | tuple[float, float] | float): Resolution of the page.
+
+    Returns:
+        tuple[int, int]: Dots per inch across and down, at least 1 each.
+    """
     if isinstance(dpi, tuple):
         dpi_h, dpi_v = dpi
     elif isinstance(dpi, int | float):
@@ -786,19 +802,13 @@ def _visualize_mid_line_seeds(
     return canvas
 
 
-def _filter_short_curves(
-    polylines: list[NDArray[np.float64]], bounds: tuple[Line, Line]
-) -> list[NDArray[np.float64]]:
-    """Drop lines whose ends stay far from the bounds compared with their length."""
-    kept = []
-    for polyline in polylines:
-        front = (float(polyline[0, 0]), float(polyline[0, 1]))
-        back = (float(polyline[-1, 0]), float(polyline[-1, 1]))
-        gap = projection_dist(bounds[0], front) + projection_dist(bounds[1], back)
-        chord = math.hypot(back[0] - front[0], back[1] - front[1])
-        if gap <= _MAX_END_GAP_FRACTION * chord:
-            kept.append(polyline)
-    return kept
+def _reaches_bounds(polyline: NDArray[np.float64], bounds: tuple[Line, Line]) -> bool:
+    """Whether a line's ends lie near the bounds compared with its length."""
+    front = (float(polyline[0, 0]), float(polyline[0, 1]))
+    back = (float(polyline[-1, 0]), float(polyline[-1, 1]))
+    gap = projection_dist(bounds[0], front) + projection_dist(bounds[1], back)
+    chord = math.hypot(back[0] - front[0], back[1] - front[1])
+    return gap <= _MAX_END_GAP_FRACTION * chord
 
 
 def _is_inside_bounds(point: Point, left: Line, right: Line) -> bool:
