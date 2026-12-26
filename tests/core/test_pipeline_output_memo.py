@@ -59,6 +59,7 @@ _RECTANGULAR = _MIXED | {
 _SPLIT = _MIXED | {"splitting.split_output": True}
 _COLOR_FOREGROUND = _SPLIT | {"splitting.color_foreground": True}
 _SEGMENTED: _Values = {"binarization.color_segmenter.enabled": True}
+_UNEVEN: _Values = {"binarization.normalize_illumination": False}
 # What settings need before they do anything, by the start of their names. The
 # first match counts.
 _NEEDS: dict[str, _Values] = {
@@ -68,15 +69,17 @@ _NEEDS: dict[str, _Values] = {
     "binarization.bradley": {"binarization.method": "bradley"},
     "binarization.edge_div": {"binarization.method": "edgediv"},
     "binarization.color_segmenter": _SEGMENTED,
-    "binarization.normalize_illumination": {"black_on_white": False},
     "black_on_white_set_manually": {"black_on_white": False},
-    "color_common.fill_outside_page_box": {"black_on_white": False},
     "color_common.normalize_illumination": _COLOR_FOREGROUND
     | {"picture_zones": (_ZONE | {"properties": {"layer": "background"}},)},
     "color_common.posterization": _SEGMENTED
     | {"color_common.posterization.enabled": True},
     # The lines found in the gray of this page's colours span less than all of it.
     "dewarp_min_span_percent": _MIXED | {"dewarping.mode": "auto"},
+    # On evened-out paper no speck is of a size that only one factor removes, and
+    # the photograph is too fine to be told from text.
+    "despeckle_factor": _UNEVEN,
+    "picture_shape.shape": _MIXED | _UNEVEN,
     "picture_shape.sensitivity": _RECTANGULAR,
     "picture_shape": _MIXED,
     "picture_zones": _MIXED,
@@ -103,17 +106,15 @@ _OTHER_VALUES: _Values = {
 # Output measures this angle itself.
 _MEASURED = "dewarping.post_deskew_angle"
 _AUTO: _Values = {"dewarping.mode": "auto"}
-# Evening out the light changes this page only when it is light on dark.
-_MARGINAL: _Values = {"dewarping.mode": "marginal", "black_on_white": False}
+_MARGINAL: _Values = {"dewarping.mode": "marginal"}
 _NOT_LEVELLED = _MARGINAL | {"dewarping.post_deskew": False}
-_NOT_NORMALIZED: _Values = {"binarization.normalize_illumination": False}
 # More settings to change, with others that let a stale result show.
 _MORE_CASES: list[tuple[str, _Values]] = [
     ("output_dpi.horizontal", _AUTO),
     ("black_on_white", _AUTO),
     ("dewarping.mode", _AUTO),
     ("binarization.normalize_illumination", _MARGINAL),
-    ("color_common.normalize_illumination", _MARGINAL | _NOT_NORMALIZED),
+    ("color_common.normalize_illumination", _MARGINAL | _UNEVEN),
     ("color_common.fill_outside_page_box", _NOT_LEVELLED),
     ("color_mode", _MARGINAL | {"color_mode": "colorOrGray"}),
     ("splitting.color_foreground", _MARGINAL | _SPLIT),
@@ -121,7 +122,7 @@ _MORE_CASES: list[tuple[str, _Values]] = [
         "dewarping.post_deskew",
         _MARGINAL | {"color_common.fill_outside_page_box": True},
     ),
-    ("depth_perception", _MARGINAL),
+    ("depth_perception", _MARGINAL | {"black_on_white": False}),
     ("despeckle_level", _SEGMENTED),
 ]
 

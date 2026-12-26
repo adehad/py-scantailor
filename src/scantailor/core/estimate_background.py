@@ -6,14 +6,13 @@ version of the page after text and shadows have been suppressed morphologically.
 
 import math
 from collections.abc import Callable, Iterator, Sequence
-from functools import partial
 
 import cv2
 import numpy as np
 from numpy.typing import NDArray
 
 from scantailor.core.debug_images import DebugImages
-from scantailor.core.sheet_area import SheetCut
+from scantailor.core.sheet_area import SheetArea, SheetCut
 from scantailor.imageproc.polynomial_line import fit_polynomial_lines
 from scantailor.imageproc.polynomial_surface import PolynomialSurface
 from scantailor.imageproc.reconstruction import reconstruction
@@ -127,6 +126,44 @@ def _suppress_text_and_shadow(
     return method2
 
 
+def _without_light_surroundings(
+    small: NDArray[np.uint8],
+    inside: NDArray[np.uint8],
+    goes_on: tuple[bool, bool, bool, bool],
+) -> NDArray[np.uint8]:
+    """Darken what lies outside the page to the nearest level on the page.
+
+    Text is told from paper as a dark region with lighter pixels all around it,
+    so a gray page with white on every side would count as text. Darker
+    surroundings stay, since a shadow may run into the page from them.
+
+    Args:
+        small (NDArray[np.uint8]): Downscaled grayscale page. Not modified.
+        inside (NDArray[np.uint8]): 1 on the page, 0 around it.
+        goes_on (tuple[bool, bool, bool, bool]): Whether the sheet goes on beyond
+            the top, bottom, left and right edge of ``small``.
+    """
+    # Shrinking blends the outermost pixel of the page with its surroundings, and
+    # rounding can put the outline one pixel too far out.
+    trim = 2
+    framed = np.pad(inside, trim, constant_values=1)
+    sides = np.s_[:trim, :], np.s_[-trim:, :], np.s_[:, :trim], np.s_[:, -trim:]
+    for side, beyond in zip(sides, goes_on, strict=True):
+        if beyond:
+            framed[side] = 0
+    trimmed = cv2.erode(framed, np.ones((2 * trim + 1, 2 * trim + 1), np.uint8))
+    page = np.ascontiguousarray(trimmed[trim:-trim, trim:-trim])
+    if page.all() or not page.any():
+        return small
+    _, labels = cv2.distanceTransformWithLabels(
+        1 - page, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL
+    )
+    on_page = page == 1
+    level_of_label = np.zeros(int(labels.max()) + 1, dtype=np.uint8)
+    level_of_label[labels[on_page]] = small[on_page]
+    return np.where(on_page, small, np.minimum(small, level_of_label[labels]))
+
+
 def _mask_outliers(
     background: NDArray[np.uint8],
     mask: NDArray[np.bool_],
@@ -199,7 +236,8 @@ def estimate_background(
     gray: NDArray[np.uint8],
     area_to_consider: Sequence[tuple[float, float]] | None = None,
     dbg: DebugImages | None = None,
-) -> PolynomialSurface:
+    goes_on: tuple[bool, bool, bool, bool] = (False, False, False, False),
+) -> tuple[PolynomialSurface, NDArray[np.uint8]]:
     """Estimate the paper background of a page as a polynomial surface.
 
     The page is scaled to ``_WORKING_SIZE`` on its longer side, text and
@@ -216,33 +254,16 @@ def estimate_background(
         dbg (DebugImages | None): Receives the downscaled page, the text
             suppression steps and the mask of pixels the fit uses after each
             refinement; True, drawn black, takes part.
+        goes_on (tuple[bool, bool, bool, bool]): Whether ``gray`` was cut from a
+            sheet that goes on beyond its top, bottom, left and right edge.
 
     Returns:
-        PolynomialSurface: Background model. ``render(gray.shape)`` gives a
-        uint8 image of the same size as the input.
+        tuple[PolynomialSurface, NDArray[np.uint8]]: The surface, whose
+        ``render(gray.shape)`` gives a uint8 image of the size of the input, and
+        the downscaled page without its text that it was fitted to.
 
     Raises:
         ValueError: If ``gray`` is not a non-empty 2-D array.
-    """
-    return _fitted_background(gray, area_to_consider, dbg)[0]
-
-
-def _fitted_background(
-    gray: NDArray[np.uint8],
-    area_to_consider: Sequence[tuple[float, float]] | None,
-    dbg: DebugImages | None,
-) -> tuple[PolynomialSurface, NDArray[np.uint8]]:
-    """Fit the surface of ``estimate_background``.
-
-    Args:
-        gray (NDArray[np.uint8]): 2-D grayscale page.
-        area_to_consider (Sequence[tuple[float, float]] | None): Polygon limiting
-            the pixels that take part in the fit; None for all of them.
-        dbg (DebugImages | None): Receives the images of the estimation.
-
-    Returns:
-        tuple[PolynomialSurface, NDArray[np.uint8]]: The surface, and the
-        downscaled page without its text that it was fitted to.
     """
     if gray.ndim != 2 or gray.size == 0:
         raise ValueError("gray must be a non-empty 2-D array")
@@ -252,22 +273,22 @@ def _fitted_background(
     small = _resized(gray, small_size)
     if dbg is not None:
         dbg.add(small, "downscaled")
-    background = _suppress_text_and_shadow(small, dbg)
-
-    mask = np.ones(background.shape, dtype=bool)
+    page = np.ones(small.shape, dtype=bool)
     if area_to_consider is not None and len(area_to_consider) > 0:
         scale = np.array([small_size[0] / width, small_size[1] / height])
         polygon = np.round(
             np.asarray(area_to_consider, dtype=np.float64) * scale
         ).astype(np.int32)
-        inside = np.zeros(background.shape, dtype=np.uint8)
+        inside = np.zeros(small.shape, dtype=np.uint8)
         cv2.fillPoly(inside, [polygon], 1)
         if inside.any():
-            mask = inside.astype(bool)
+            page = inside.astype(bool)
+            small = _without_light_surroundings(small, inside, goes_on)
+    background = _suppress_text_and_shadow(small, dbg)
     if dbg is not None:
-        dbg.add(mask, "areaToConsider")
+        dbg.add(page, "areaToConsider")
 
-    mask = _mask_outliers(background, mask)
+    mask = _mask_outliers(background, page)
     if dbg is not None:
         dbg.add(mask, "mask")
     mask = cv2.erode(mask.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
@@ -350,6 +371,68 @@ def _shares_of_pixels(
     return np.maximum(1 - np.abs(centres[:, None] - np.arange(pixels)), 0)
 
 
+def _levels_of_page(
+    gray: NDArray[np.uint8],
+    outline: Sequence[tuple[float, float]] | None,
+    dbg: DebugImages | None = None,
+) -> tuple[_Levels, _Levels]:
+    """Estimate the background of a page from the rectangle around its outline.
+
+    What lies beyond the rectangle is left out, so that a page gets the same
+    estimate whatever the size of the image around it.
+
+    Args:
+        gray (NDArray[np.uint8]): 2-D grayscale image that holds the page.
+        outline (Sequence[tuple[float, float]] | None): The page's polygon; None,
+            or one that lies off the image, for the whole image.
+        dbg (DebugImages | None): Receives the images of the estimation.
+
+    Returns:
+        tuple[_Levels, _Levels]: The fitted surface, and the paper seen once the
+            text is removed. Beyond the rectangle both go on as at its edge.
+    """
+    height, width = gray.shape
+    area = SheetArea(gray.shape, slice(0, height), slice(0, width))
+    if outline is not None and len(outline) > 0:
+        around = SheetArea.around(outline, 0, gray.shape)
+        if 0 not in around.shape:
+            area, outline = around, around.localized(outline)
+    rows_used, columns_used = area.rows, area.columns
+    goes_on = (
+        rows_used.start > 0,
+        rows_used.stop < height,
+        columns_used.start > 0,
+        columns_used.stop < width,
+    )
+    surface, seen = estimate_background(
+        gray[rows_used, columns_used], outline, dbg, goes_on
+    )
+    left, top = area.origin
+
+    def fitted(
+        rows: NDArray[np.float64], columns: NDArray[np.float64]
+    ) -> NDArray[np.float64]:
+        # A polynomial runs away beyond the pixels it was fitted to.
+        return surface.levels_at(
+            area.shape,
+            np.clip(rows - top, 0, area.shape[0] - 1),
+            np.clip(columns - left, 0, area.shape[1] - 1),
+        )
+
+    def seen_there(
+        rows: NDArray[np.float64], columns: NDArray[np.float64]
+    ) -> NDArray[np.float64]:
+        down, across = (
+            _shares_of_pixels(at, length, pixels)
+            for at, length, pixels in zip(
+                (rows - top, columns - left), area.shape, seen.shape, strict=True
+            )
+        )
+        return down @ seen @ across.T
+
+    return fitted, seen_there
+
+
 def _background_levels(
     gray: NDArray[np.uint8],
     area_to_consider: Sequence[tuple[float, float]] | None,
@@ -357,31 +440,29 @@ def _background_levels(
     cut: SheetCut | None,
 ) -> _Levels:
     """Estimate the background as ``normalize_illumination_gray`` describes."""
-    surface, seen = _fitted_background(gray, area_to_consider, dbg)
-    fitted = partial(surface.levels_at, gray.shape)
+    fitted, seen_there = _levels_of_page(gray, area_to_consider, dbg)
     if cut is None:
         return fitted
 
-    sheet, (left, top) = cut.area.sheet, cut.area.origin
+    left, top = cut.area.origin
+    down, across = (
+        small / full
+        for small, full in zip(cut.small_sheet.shape, cut.area.sheet, strict=True)
+    )
     if area_to_consider is not None:
-        small_height, small_width = cut.small_sheet.shape
-        shrink = (small_width / sheet[1], small_height / sheet[0])
         on_sheet = np.asarray(area_to_consider, dtype=np.float64) + cut.area.origin
-        area_to_consider = [(x, y) for x, y in on_sheet * shrink]
-    sheet_surface = estimate_background(cut.small_sheet, area_to_consider)
+        area_to_consider = [(x, y) for x, y in on_sheet * (across, down)]
+    of_sheet, _ = _levels_of_page(cut.small_sheet, area_to_consider)
 
     def of_page_and_sheet(
         rows: NDArray[np.float64], columns: NDArray[np.float64]
     ) -> NDArray[np.float64]:
-        down, across = (
-            _shares_of_pixels(at, length, pixels)
-            for at, length, pixels in zip(
-                (rows, columns), gray.shape, seen.shape, strict=True
-            )
+        sheets = of_sheet(
+            (rows + top + 0.5) * down - 0.5, (columns + left + 0.5) * across - 0.5
         )
-        seen_there = down @ seen @ across.T
-        of_sheet = sheet_surface.levels_at(sheet, rows + top, columns + left)
-        return np.minimum(fitted(rows, columns), np.maximum(of_sheet, seen_there))
+        return np.minimum(
+            fitted(rows, columns), np.maximum(sheets, seen_there(rows, columns))
+        )
 
     return of_page_and_sheet
 
@@ -439,12 +520,12 @@ def normalize_illumination_gray(
     """Flatten uneven lighting in a grayscale page.
 
     When the page was cut from a sheet, the background is estimated from the
-    page and from the whole sheet, and the darker one counts at each place. The
-    page's own follows stains and gradients more closely. The sheet's knows what
-    lies around the page, which keeps a shadow along the page's edge from
-    printing as a wider black bar. It is a smooth surface that a scanner's dark
-    border bends far into the page, so it never counts for less than the paper
-    seen at a place once the text is removed.
+    page and from its place on the whole sheet, and the darker one counts at
+    each place. The page's own follows stains and gradients more closely. The
+    sheet's knows what lies around the page, which keeps a shadow along the
+    page's edge from printing as a wider black bar. It is a smooth surface that
+    a scanner's dark border bends far into the page, so it never counts for
+    less than the paper seen at a place once the text is removed.
 
     Args:
         gray (NDArray[np.uint8]): 2-D grayscale page. Not modified.
