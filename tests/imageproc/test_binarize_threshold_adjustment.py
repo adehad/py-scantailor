@@ -194,30 +194,28 @@ def test_paper_counted_around_a_cut_gives_the_ink_of_the_whole_page(binarize):
     cut = np.s_[250:450, 250:450]
     outside = page.size - page[cut].size
 
-    ink = binarize(page[cut], around=(outside, 0))
+    ink = binarize(page[cut], around=outside)
 
     np.testing.assert_array_equal(ink, binarize(page)[cut])
     assert not np.array_equal(ink, binarize(page[cut]))
 
 
+@pytest.mark.parametrize("bed", [0, 255])
 @pytest.mark.parametrize(
     "binarize",
     [
         pytest.param(binarize_otsu, id="otsu"),
-        # A window of one pixel keeps the seam between paper and white sharp.
-        pytest.param(
-            partial(binarize_edge_div, window_size=1, kep=1.0, kbd=1.0), id="edge-div"
-        ),
+        pytest.param(partial(binarize_edge_div, window_size=1), id="edge-div"),
     ],
 )
-def test_white_counted_around_a_cut_gives_the_ink_of_the_whole_page(binarize):
-    page = np.full((4, 460), 255, dtype=np.uint8)
-    page[:, :200] = np.linspace(20, 180, 200).astype(np.uint8)
-    page[:, 200:260] = 180
-    cut = np.s_[:, :260]
-    outside = page.size - page[cut].size
+def test_pixels_outside_the_page_count_as_blank_paper(binarize, bed):
+    paper = np.full((40, 300), 150, dtype=np.uint8)
+    paper[10:20, 60:240] = np.linspace(20, 149, 180).astype(np.uint8)
+    outside = np.ones(paper.shape, dtype=bool)
+    outside[5:35, 50:250] = False
+    framed = np.where(outside, np.uint8(bed), paper)
 
-    ink = binarize(page[cut], around=(0, outside))
+    ink = binarize(framed, outside=outside)
 
-    np.testing.assert_array_equal(ink, binarize(page)[cut])
-    assert not np.array_equal(ink, binarize(page[cut], around=(outside, 0)))
+    np.testing.assert_array_equal(ink[~outside], binarize(paper)[~outside])
+    assert not np.array_equal(ink, binarize(framed))

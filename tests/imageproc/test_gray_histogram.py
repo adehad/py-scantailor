@@ -42,6 +42,14 @@ class TestGrayHistogram:
         assert not channel.flags.c_contiguous
         assert np.array_equal(gray_histogram(channel), _expected(channel.copy()))
 
+    def test_masked_pixels_of_a_strided_view_are_left_out(self):
+        image = np.random.default_rng(3).integers(0, 256, (50, 60, 3), dtype=np.uint8)
+        outside = np.random.default_rng(4).random((50, 60)) < 0.3
+
+        counts = gray_histogram(image[..., 1], outside)
+
+        assert np.array_equal(counts, _expected(image[..., 1][~outside]))
+
     def test_an_empty_image_has_no_counts(self) -> None:
         counts = gray_histogram(np.empty((0, 5), dtype=np.uint8))
 

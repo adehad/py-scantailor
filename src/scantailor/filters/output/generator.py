@@ -549,12 +549,7 @@ def generate_output(
         del page
         if ink is None:
             area = None if cut is None else cut.area
-            # Equalised paper is as white as what lies past the outlines, and in
-            # light text on dark that is black, which must not move the level.
-            white = params.black_on_white and not render.normalize_illumination
-            outlines = (page_outline, source_outline) if white else ()
-            around = _pixels_around(area, [o for o in outlines if o is not None])
-            binary = _binarized_and_cropped(gray, keep, params, dbg, area, around)
+            binary = _binarized_and_cropped(gray, keep, params, dbg, area)
             del gray, keep
             if render.morphological_smoothing:
                 binary = _morphological_smooth(binary, dbg)
@@ -1023,25 +1018,12 @@ def _binarization_gray(
     return gray, None if color_page is None else _InkColors(color_page, layout)
 
 
-def _pixels_around(
-    area: SheetArea | None, outlines: Sequence[Polygon]
-) -> tuple[int, int]:
-    """Count a sheet's pixels around an area, inside all outlines and past them."""
-    if area is None or not outlines:
-        return (0 if area is None else area.pixels_around), 0
-    page = draw_area(PolygonArea(area.sheet, tuple(outlines)))
-    within = page[area.rows, area.columns]
-    paper = int(np.count_nonzero(page) - np.count_nonzero(within))
-    return paper, area.pixels_around - paper
-
-
 def _binarized_and_cropped(
     gray: NDArray[np.uint8],
     keep: Area | None,
     params: Params,
     dbg: DebugImages | None = None,
     area: SheetArea | None = None,
-    around: tuple[int, int] = (0, 0),
 ) -> NDArray[np.uint8]:
     """Binarise a gray page and fill what lies outside the kept area.
 
@@ -1053,12 +1035,12 @@ def _binarized_and_cropped(
         dbg (DebugImages | None): Receives the binary page.
         area (SheetArea | None): Where ``gray`` lies on the sheet; None when it
             is all of it.
-        around (tuple[int, int]): As for ``_binarize``.
 
     Returns:
         numpy.ndarray of numpy.uint8: Binary sheet, 0 is ink and 255 background.
     """
-    binary = _binarize(gray, params.binarization, around)
+    around = 0 if area is None else area.pixels_around
+    binary = _binarize(gray, params.binarization, keep, around)
     margin = 0 if params.color_common.filling_color == FillingColor.BLACK else 255
     if keep is not None:
         paint_masked(binary, draw_outside(keep), margin)
@@ -1339,7 +1321,7 @@ def _binary_and_pictures(
         text_gray = _wiener_gray(gray, params.color_common)
         if binary is None:
             smoothed = _smoothed(text_gray, params, render, dbg)
-            binary = _binarize(smoothed, params.binarization)
+            binary = _binarize(smoothed, params.binarization, layout.keep)
             del smoothed
             if layout.keep is not None:
                 paint_masked(binary, draw_outside(layout.keep), 255)
@@ -1663,7 +1645,8 @@ _WOLF_FAMILY = {
 def _binarize(
     gray: NDArray[np.uint8],
     options: BinarizationOptions,
-    around: tuple[int, int] = (0, 0),
+    keep: Area | None = None,
+    around: int = 0,
 ) -> NDArray[np.uint8]:
     """Apply binarization to a grayscale image.
 
@@ -1674,16 +1657,17 @@ def _binarize(
     Args:
         gray (numpy.ndarray of numpy.uint8): 2-D gray image. Not modified.
         options (BinarizationOptions): Binarization options.
-        around (tuple[int, int]): Pixels of paper and of plain white around
-            ``gray``, for the methods that take one level from a histogram.
+        keep (PolygonArea | PackedMask | None): The methods that take one level
+            from a histogram count what lies outside this as blank paper; None
+            keeps all of ``gray``.
+        around (int): Pixels of the sheet around ``gray``, which those methods
+            count as blank paper too.
 
     Returns:
         numpy.ndarray of numpy.uint8:
             New binary image, 0 for ink and 255 for background.
     """
     adjustment = options.threshold_adjustment
-    if options.method == BinarizationMethod.OTSU:
-        return binarize_otsu(gray, adjustment, _OTSU_BOUNDS, around)
     if options.method == BinarizationMethod.SAUVOLA:
         return binarize_sauvola(
             gray,
@@ -1708,6 +1692,9 @@ def _binarize(
             k=options.bradley_coef,
             delta=adjustment,
         )
+    outside = None if keep is None else draw_outside(keep)
+    if options.method == BinarizationMethod.OTSU:
+        return binarize_otsu(gray, adjustment, _OTSU_BOUNDS, around, outside)
     kep = 0.0 if options.method == BinarizationMethod.BLURDIV else options.edge_div_kep
     kbd = 0.0 if options.method == BinarizationMethod.EDGEPLUS else options.edge_div_kbd
     return binarize_edge_div(
@@ -1717,6 +1704,7 @@ def _binarize(
         kbd=kbd,
         delta=adjustment,
         around=around,
+        outside=outside,
     )
 
 

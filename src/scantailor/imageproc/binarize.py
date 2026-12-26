@@ -180,7 +180,8 @@ def binarize_otsu(
     image: NDArray[np.uint8],
     adjustment: int = 0,
     bounds: tuple[int, int] = (0, _GRAY_LEVELS),
-    around: tuple[int, int] = (0, 0),
+    around: int = 0,
+    outside: NDArray[np.bool_] | None = None,
 ) -> NDArray[np.uint8]:
     """Binarize an image with Otsu's global threshold.
 
@@ -193,14 +194,16 @@ def binarize_otsu(
         adjustment (int): Added to the Otsu threshold; positive means more ink.
         bounds (tuple[int, int]): Lowest and highest threshold allowed after
             the adjustment. A pixel is black when it is below the threshold.
-        around (tuple[int, int]): Pixels of blank paper and of plain white to
-            count along with the image, for an image cut from a larger page.
+        around (int): Pixels of blank paper to count along with the image, for
+            an image cut from a larger page.
+        outside (NDArray[np.bool_] | None): True for pixels that count as blank
+            paper whatever their level, such as a scanner bed beside the page.
 
     Returns:
         NDArray[np.uint8]: New array of the same shape, 0 for ink and 255 for
             background.
     """
-    threshold = _adjusted_otsu_threshold(image, adjustment, bounds, around)
+    threshold = _adjusted_otsu_threshold(image, adjustment, bounds, around, outside)
     return _ink_below_level(image, threshold)
 
 
@@ -222,13 +225,13 @@ def _adjusted_otsu_threshold(
     image: NDArray[np.uint8],
     adjustment: int,
     bounds: tuple[int, int],
-    around: tuple[int, int] = (0, 0),
+    around: int = 0,
+    outside: NDArray[np.bool_] | None = None,
 ) -> int:
     """Otsu threshold of ``image`` plus ``adjustment``, clamped to ``bounds``."""
-    histogram = gray_histogram(image)
-    if any(around):
-        histogram[_paper_level(histogram)] += around[0]
-        histogram[-1] += around[1]
+    histogram = gray_histogram(image, outside)
+    if blank := around + image.size - int(histogram.sum()):
+        histogram[_paper_level(histogram)] += blank
     low, high = bounds
     return int(np.clip(otsu_threshold(histogram) + adjustment, low, high))
 
@@ -341,7 +344,8 @@ def binarize_edge_div(
     kep: float = 0.5,
     kbd: float = 0.5,
     delta: float = 0.0,
-    around: tuple[int, int] = (0, 0),
+    around: int = 0,
+    outside: NDArray[np.bool_] | None = None,
 ) -> NDArray[np.uint8]:
     """Binarize an image using edge division preprocessing with Otsu.
 
@@ -361,8 +365,9 @@ def binarize_edge_div(
         delta (float): Added to the Otsu threshold of the normalised image
             without clamping; positive means more ink. The sum is truncated
             to an integer.
-        around (tuple[int, int]): Pixels of blank paper and of plain white to
-            count along with the image, for an image cut from a larger page.
+        around (int): Pixels of blank paper to count along with the image, for
+            an image cut from a larger page.
+        outside (NDArray[np.bool_] | None): As for ``binarize_otsu``.
 
     Returns:
         NDArray[np.uint8]: New array, 0 for ink and 255 for background.
@@ -370,12 +375,11 @@ def binarize_edge_div(
     if image.size == 0:
         return image.copy()
     normalised = _edge_normalised(image, window_size, kep, kbd)
-    histogram = gray_histogram(normalised)
-    if any(around):
-        paper = _paper_level(gray_histogram(image))
-        for level, count in zip((paper, 255), around, strict=True):
-            flat = np.full((1, 1), level, dtype=np.uint8)
-            histogram[_edge_normalised(flat, window_size, kep, kbd)[0, 0]] += count
+    histogram = gray_histogram(normalised, outside)
+    if blank := around + image.size - int(histogram.sum()):
+        paper = _paper_level(gray_histogram(image, outside))
+        flat = np.full((1, 1), paper, dtype=np.uint8)
+        histogram[_edge_normalised(flat, window_size, kep, kbd)[0, 0]] += blank
     threshold = int(np.clip(int(otsu_threshold(histogram) + delta), 0, _GRAY_LEVELS))
     return _ink_below_level(normalised, threshold)
 
