@@ -20,7 +20,7 @@ def carry_outline_and_labels(source_path: Path, target: pikepdf.Pdf) -> bool:
     """Copy the bookmarks and page labels of a PDF into ``target``.
 
     Args:
-        source_path (Path): The source PDF.
+        source_path (pathlib.Path): The source PDF.
         target (pikepdf.Pdf): The exported document, all pages already added.
             Nothing is copied unless it has as many pages as the source.
 

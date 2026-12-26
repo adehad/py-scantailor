@@ -1,13 +1,14 @@
 API reference
 =============
 
-These pages are generated from the docstrings in the source code. Each page covers
-the code behind one step of the user guide: what the step detects, the thresholds it
-uses and where it departs from ScanTailor Advanced 1.2.1.
+These pages are generated from the docstrings in the source code. Each stage page
+covers the code behind one stage of the user guide: what it detects and the
+thresholds it uses.
 
 .. toctree::
    :maxdepth: 1
 
+   fix_orientation
    deskew
    page_split
    select_content

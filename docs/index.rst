@@ -22,5 +22,4 @@ PDF.
    :maxdepth: 2
    :caption: Reference
 
-   performance
    api/index
