@@ -251,7 +251,7 @@ class TestMasksFollowTheDewarp:
     ) -> None:
         monkeypatch.setattr(
             CylindricalSurfaceDewarper,
-            "directrix_bounding_box",
+            "levelled_box",
             lambda self: (0.0, 0.0, 0.0, 0.0),
         )
         page = _page()

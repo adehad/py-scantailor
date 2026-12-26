@@ -42,9 +42,7 @@ class TestManual:
         assert dewarper is not None
         reference = dewarper_from_polylines(TOP, BOTTOM, 2.0)
         assert reference is not None
-        assert dewarper.directrix_bounding_box() == pytest.approx(
-            reference.directrix_bounding_box()
-        )
+        assert dewarper.levelled_box() == pytest.approx(reference.levelled_box())
 
 
 class TestDetected:
@@ -56,7 +54,7 @@ class TestDetected:
         dewarper = auto_dewarper(page.image, DPI, CONTENT, 2.0)
 
         assert dewarper is not None
-        left, top, right, bottom = dewarper.directrix_bounding_box()
+        left, top, right, bottom = dewarper.levelled_box()
         assert 90.0 < left < 200.0
         assert right > 1000.0
         assert top < bottom

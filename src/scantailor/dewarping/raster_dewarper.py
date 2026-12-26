@@ -197,13 +197,13 @@ def output_model_domain(
     dewarper: CylindricalSurfaceDewarper,
     dst_size: tuple[int, int],
 ) -> tuple[float, float, float, float]:
-    """Place the model's bounding box inside an output of a given size.
+    """Place the flattened model inside an output of a given size.
 
-    The model's bounding box is where the flattened page content lands, so
-    margins around it stay margins. Unrolling a curved page stretches the lines,
-    so the box is shrunk vertically, about the output's centre, by the arc
-    length factor; stretching it horizontally instead would push content out of
-    the page.
+    Each curve of the model lands at its own mean height, so the page stays
+    where it is and what lies above the top curve and below the bottom one stays
+    on the sheet. Unrolling a curved page stretches the lines, so the page is
+    shrunk vertically, about the output's centre, by the arc length factor;
+    stretching it horizontally instead would push content out of the page.
 
     Args:
         dewarper (CylindricalSurfaceDewarper): The dewarping model.
@@ -215,10 +215,10 @@ def output_model_domain(
             covered by the output, for ``compute_dewarp_maps``.
 
     Raises:
-        ValueError: If the model's bounding box has no extent.
+        ValueError: If the model has no extent.
     """
     width, height = dst_size
-    box_left, box_top, box_right, box_bottom = dewarper.directrix_bounding_box()
+    box_left, box_top, box_right, box_bottom = dewarper.levelled_box()
     box_width = box_right - box_left
     box_height = box_bottom - box_top
     if box_width <= 0 or box_height <= 0:
