@@ -11,6 +11,7 @@ from scantailor.imageproc.skew_finder import (
     _ShearScorer,
     find_page_skew,
     find_skew_binary,
+    pixel_height,
 )
 
 
@@ -160,6 +161,17 @@ def test_a_turned_page_enlarged_in_level_blocks_of_pixels_is_not_level(
     assert skew.is_confident()
 
 
+@pytest.mark.parametrize(("angle", "factor"), [(0.5, 3), (-0.8, 4)])
+def test_the_whole_row_search_finds_the_turn_of_an_enlarged_page(angle, factor):
+    page = _text_page(angle, width=350)
+    enlarged = page.repeat(factor, axis=0).repeat(factor, axis=1)
+
+    skew = find_skew_binary(enlarged)
+
+    assert skew.angle == pytest.approx(-angle, abs=0.15)
+    assert skew.is_confident()
+
+
 def test_ink_that_runs_off_the_sheet_is_not_taken_for_a_line():
     assert not find_page_skew(np.ones((700, 500), dtype=bool)).is_confident()
 
@@ -192,7 +204,7 @@ def test_a_flat_top_the_bisection_narrows_onto_one_side_of_is_centred() -> None:
     centre of the whole flat stretch, not of that bracket.
     """
     page = _aligned_bars(np.random.default_rng(5))
-    scorer = _ShearScorer(page)
+    scorer = _ShearScorer(page, pixel_height(page))
     assert scorer.score(-0.5) < scorer.score(0.5) < scorer.score(0.0)
     assert scorer.score(-0.25) == scorer.score(0.0) == scorer.score(0.25)
 
@@ -227,7 +239,7 @@ def test_a_near_tie_at_the_bracket_ends_still_gives_the_centre_of_the_peak() -> 
     """
     page = _mirrored_bars()
     page[19, 10:60] = True
-    scorer = _ShearScorer(page)
+    scorer = _ShearScorer(page, pixel_height(page))
     assert scorer.score(0.5) < scorer.score(-0.5) < 1.02 * scorer.score(0.5)
     assert scorer.score(-0.25) == scorer.score(0.0) == scorer.score(0.25)
 
