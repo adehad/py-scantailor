@@ -516,6 +516,14 @@ class TestTrim:
         assert trimmed == area or trimmed.right == 209
 
 
+class TestLetterShapes:
+    @pytest.mark.parametrize("end", [(31, 38), (27, 33), (22, 29), (10, 26)])
+    def test_a_straight_scratch_is_no_letter_at_any_angle(self, end):
+        ink = cv2.line(np.zeros((60, 80), np.uint8), (10, 50), end, 1, 2) > 0
+
+        assert not finder._find_letters(ink)[1].any()
+
+
 class TestBinarize:
     def test_uses_the_wolf_defaults_of_the_c_plus_plus_finder(self) -> None:
         """Window 51, bounds 50 and 254 and coefficient 0.3."""

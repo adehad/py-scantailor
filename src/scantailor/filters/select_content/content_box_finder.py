@@ -75,6 +75,16 @@ _MAX_EDGE_THICKNESS = min(_HORIZONTAL_SHADOW_SEED[1], _VERTICAL_SHADOW_SEED[0])
 # has a block a tenth of an inch long, is print such as a page number.
 _MIN_PRINT_CLEARANCE = 50
 _MIN_PRINT_LENGTH = 15
+# Digits of 6 point type are this tall. The shape of a smaller mark says little.
+_MIN_LETTER_HEIGHT = 8
+# A letter is drawn with strokes thinner than this share of its height. A speck is
+# as thick as it is wide.
+_MAX_STROKE_THICKNESS = 0.42
+# The strokes of a letter are together this many times as long as its longer side,
+# measured along an outline that counts its corners. An upright stroke is shorter.
+_MIN_STROKE_LENGTH = 1.4
+# The same without the corners, where a slanted scratch is as long as that side.
+_MIN_SLANTED_LENGTH = 1.03
 # Print is solid ink. A pencil stroke, a faint stamp or paper texture leaves
 # scattered pixels that fill less of their blocks than this.
 _MIN_PRINT_FILL = 0.1
@@ -1119,7 +1129,7 @@ def _trim(
             )
         return area, False
 
-    if _is_print_clear_of_garbage(ink, in_blocks, removed, garbage):
+    if _is_print(ink, in_blocks, removed, garbage):
         if dbg is not None:
             dbg.add(_trim_visualized(blocks, area, (removed, kept), ()), "not_trimmed")
         return area, False
@@ -1184,7 +1194,7 @@ def _is_edge_strip(ink: NDArray[np.bool_]) -> bool:
     )
 
 
-def _is_print_clear_of_garbage(
+def _is_print(
     ink: NDArray[np.bool_],
     in_blocks: NDArray[np.bool_],
     removed: Rect,
@@ -1201,19 +1211,74 @@ def _is_print_clear_of_garbage(
             together measure to all four page edges.
 
     Returns:
-        bool: True when one block is as long as a short page number, the blocks
-        hold solid ink, and none of their pixels comes near any garbage or page
-        edge.
+        bool: True when the blocks hold solid ink, stay clear of all garbage and
+        page edges, and are long or hold a letter.
     """
-    if longest_block_side(in_blocks) < _MIN_PRINT_LENGTH:
-        return False
     if np.count_nonzero(ink) < _MIN_PRINT_FILL * np.count_nonzero(in_blocks):
         return False
-    return all(
+    clearance = min(
         float(kind.distances(removed, _MIN_PRINT_CLEARANCE)[in_blocks].min())
-        >= _MIN_PRINT_CLEARANCE
         for kind in garbage
     )
+    if clearance < _MIN_PRINT_CLEARANCE:
+        return False
+    long_enough = longest_block_side(in_blocks) >= _MIN_PRINT_LENGTH
+    return long_enough or bool(_find_letters(ink)[1].any())
+
+
+def _find_letters(
+    ink: NDArray[np.bool_],
+) -> tuple[NDArray[np.int32], NDArray[np.bool_]]:
+    """Find the marks as tall as a letter that are drawn with thin strokes.
+
+    A stroke has two sides, so half of the pixels along the outline of a mark
+    are the length of its strokes, and its ink over that length their thickness.
+
+    Args:
+        ink (numpy.ndarray of numpy.bool): Ink around the marks.
+
+    Returns:
+        tuple[numpy.ndarray of numpy.int32, numpy.ndarray of numpy.bool]: Left,
+        top, width and height of each mark, and whether it is a letter and not
+        a single stroke.
+    """
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(ink.view(np.uint8))
+    labels, stats = (table.astype(np.int32, copy=False) for table in (labels, stats))
+    boxes, area = stats[1:, :4], stats[1:, cv2.CC_STAT_AREA]
+    height, longer = boxes[:, cv2.CC_STAT_HEIGHT], boxes[:, 2:].max(axis=1)
+    with_corners, without_corners = (
+        (area - _count_inside(ink, labels, count, shape)[1:]) / 2
+        for shape in (cv2.MORPH_RECT, cv2.MORPH_CROSS)
+    )
+    thin = area < _MAX_STROKE_THICKNESS * height * without_corners
+    thin &= height >= _MIN_LETTER_HEIGHT
+    is_letter = with_corners >= _MIN_STROKE_LENGTH * longer
+    is_letter &= without_corners >= _MIN_SLANTED_LENGTH * longer
+    return boxes[thin], is_letter[thin]
+
+
+def _count_inside(
+    ink: NDArray[np.bool_], labels: NDArray[np.int32], count: int, shape: int
+) -> NDArray[np.int64]:
+    """Count the pixels of each mark that have only ink around them.
+
+    Args:
+        ink (numpy.ndarray of numpy.bool): Ink around the marks.
+        labels (numpy.ndarray of numpy.int32): Number of the mark at each pixel.
+        count (int): How many numbers there are.
+        shape (int): ``cv2.MORPH_RECT`` to look at all eight neighbours, or
+            ``cv2.MORPH_CROSS`` to leave out those at the corners.
+
+    Returns:
+        numpy.ndarray of numpy.int64: The count for each number.
+    """
+    inside = cv2.erode(
+        ink.view(np.uint8),
+        cv2.getStructuringElement(shape, (3, 3)),
+        borderType=cv2.BORDER_CONSTANT,
+        borderValue=0,
+    )
+    return np.bincount(labels[inside.view(bool)], minlength=count)
 
 
 def _shade(

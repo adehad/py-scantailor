@@ -458,6 +458,28 @@ def test_print_unlike_a_paper_edge_is_kept_close_to_the_page_edge(bars):
     assert box.y == pytest.approx(printed_top, abs=6)
 
 
+class TestLoneMarkFarBelowPrintedLines:
+    """The mark is 200 px above the foot at 300 dpi and 900 px below the text."""
+
+    def test_a_one_digit_page_number_in_6_point_type_is_kept(self):
+        page = _printed_page(900)
+        _print(page, "4", (640, 1800), 0.7, 2)
+
+        box = find_content_box(page, dpi=300.0).content_box
+
+        assert box.bottom == pytest.approx(1800, abs=6)
+
+    @pytest.mark.parametrize("width", [20, 5], ids=["blob", "upright_scratch"])
+    def test_dirt_as_tall_as_a_digit_is_dropped(self, width):
+        page = _printed_page(900)
+        text_bottom = np.flatnonzero((page < 128).any(axis=1)).max()
+        page[1780:1800, 640 : 640 + width] = INK
+
+        box = find_content_box(page, dpi=300.0).content_box
+
+        assert box.bottom == pytest.approx(text_bottom, abs=6)
+
+
 class TestFindContentRect:
     """The 150 dpi core returns an inclusive rectangle with a pixel of slack."""
 
