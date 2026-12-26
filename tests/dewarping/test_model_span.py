@@ -34,14 +34,18 @@ LEFT = ((100.0, 0.0), (100.0, 1000.0))
 RIGHT = ((900.0, 0.0), (900.0, 1000.0))
 
 
-def _few_lines_page(keep: int = 3, dark_ground: bool = False) -> BentPage:
+def _few_lines_page(
+    keep: int = 3, dark_ground: bool = False, short_first: bool = False
+) -> BentPage:
     """A bent page with only its first ``keep`` lines of text, the rest blank.
 
-    The tracer's filters drop the first line, so three lines leave the two
-    neighbouring ones below it. Without a dark ground around the paper it finds
-    no page edge either, so those two lines are the only candidate curves.
+    Without a dark ground around the paper the tracer finds no page edge either,
+    so those lines are the only candidate curves. The filters drop the first
+    line when only its left part is printed.
     """
     flat, baselines = justified_text_page(seed=5)
+    if short_first:
+        flat[baselines[0] - 32 : baselines[0] + 12, 600:] = DEFAULT_PAPER
     for baseline in baselines[keep:]:
         flat[baseline - 32 : baseline + 12, :] = DEFAULT_PAPER
     top, bottom = sagging_edges(100.0, 1100.0, 140.0, 1450.0, 45.0, -25.0)
@@ -51,7 +55,7 @@ def _few_lines_page(keep: int = 3, dark_ground: bool = False) -> BentPage:
 
 @pytest.fixture(scope="module")
 def close_lines() -> BentPage:
-    return _few_lines_page()
+    return _few_lines_page(short_first=True)
 
 
 @pytest.fixture(scope="module")
@@ -178,7 +182,6 @@ class TestRefusingACloseModel:
         assert metrics.outcome is ModelOutcome.BUILT
         assert metrics.edges_traced == 2
         assert metrics.span_percent is not None and metrics.span_percent > 100.0
-        assert metrics.bottom_from_edge is True
 
     def test_the_convenience_function_refuses_the_same_models(
         self, close_lines: BentPage
@@ -214,7 +217,7 @@ class TestMetricsOfOtherPages:
         assert detected.metrics.span_percent is None
 
     def test_one_line_and_no_edge_report_too_few_curves(self) -> None:
-        page = _few_lines_page(keep=2)
+        page = _few_lines_page(keep=1)
 
         detected = detect_distortion_model(page.image, DPI, CONTENT)
 

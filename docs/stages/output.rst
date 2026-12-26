@@ -449,7 +449,7 @@ The Dewarping tab shows the same line along its bottom edge.
 .. screenshot:: stage6_dewarping_metrics
    :alt: The Dewarping panel with the minimum span and what auto dewarping found
 
-Two behaviours differ from ScanTailor Advanced 1.2.1 on purpose.
+These behaviours differ from ScanTailor Advanced 1.2.1 on purpose.
 
 .. list-table::
    :header-rows: 1
@@ -469,6 +469,12 @@ Two behaviours differ from ScanTailor Advanced 1.2.1 on purpose.
        only two neighbouring lines survive, as on a page of short centred lines, a
        wobble of one pixel in one of them becomes an error of dozens of pixels at the
        far end of the page.
+   * - Following a line
+     - Steps to the best neighbouring pixel, and stops where that leads into the tail
+       of a comma or the gap between two words.
+     - Looks about two words ahead, and crosses gaps of up to a quarter of an inch.
+     - Upstream keeps a few short pieces of the lines on a strongly curled page, so a
+       change in the white around the page decides whether it is straightened.
    * - Scanner border
      - Accepts a straight edge on the first or the last row of the scan as the page
        edge, and often prefers it to the last text line.
