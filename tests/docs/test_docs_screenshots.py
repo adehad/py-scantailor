@@ -1,10 +1,10 @@
-"""Whole-window screenshots of the application for the user manual.
+"""Screenshots of the application for the user manual.
 
 Each test drives the real main window on the sample book from ``tools/sample_book.py``
-and saves the window, or one dialog or menu, under ``SCANTAILOR_DOCS_SCREENSHOTS``
-(default ``docs/_generated/screenshots``). Every shot is taken on the page that shows
-its feature. The light and dark schemes are separate tests so that they can run on
-two workers.
+and saves the window, a part of it, a page image, a dialog or a menu, under
+``SCANTAILOR_DOCS_SCREENSHOTS`` (default ``docs/_generated/screenshots``). Every shot is
+taken on the page that shows its feature. The light and dark schemes are separate tests
+so that they can run on two workers.
 
 Run with ``pytest -m docs_screenshot``, or ``tools/docs_screenshots.py``.
 """
@@ -22,13 +22,13 @@ import numpy as np
 import pytest
 import shiboken6
 from PIL import Image
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from scantailor.app.ui.dialogs.project_files import ProjectFilesDialog
+from scantailor.app.ui.image_views.deskew import DeskewImageView
 from scantailor.app.ui.image_views.output import ImageViewTab, OutputImageView
 from scantailor.app.ui.MainWindow import MainWindowManager
 from scantailor.app.ui.theme import apply_theme
-from scantailor.app.ui.widgets.collapsible_group_box import CollapsibleGroupBox
 from scantailor.core.models import PageId, SubPage
 from scantailor.core.stage_sequence import FilterStage
 from scantailor.core.zones import (
@@ -45,6 +45,14 @@ _TOOLS = REPO_ROOT / "tools"
 _WINDOW_SIZE = (1440, 1100)
 _RENDER_TIMEOUT_S = 90.0
 _BATCH_TIMEOUT_S = 600.0
+# Panels are narrow; drawn at twice the size, their text stays sharp on a phone.
+_PART_SCALE = 2
+_PAGE_SHOT_WIDTH = 900
+# Parts of a page image that the page shots show, as fractions of its size.
+_FIRST_PARAGRAPH = QtCore.QRectF(0.04, 0.04, 0.92, 0.323)
+_CURVED_LINES = QtCore.QRectF(0.03, 0.08, 0.94, 0.42)
+_TEXT_AND_PICTURE = QtCore.QRectF(0.1, 0.1, 0.8, 0.445)
+_SPECKED_HEADING = QtCore.QRectF(0.05, 0.03, 0.82, 0.205)
 
 
 def _load_tool(name: str) -> ModuleType:
@@ -235,9 +243,19 @@ def test_manual_screenshots_capture_every_named_shot(
         area = QtCore.QRect(origin, widget.size()).adjusted(
             -margin, -margin, margin, margin
         )
-        manager.ui.grab(area.intersected(manager.ui.rect())).save(
-            str(shots / f"{name}.png")
-        )
+        area = area.intersected(manager.ui.rect())
+        shot = QtGui.QPixmap(area.size() * _PART_SCALE)
+        shot.setDevicePixelRatio(_PART_SCALE)
+        manager.ui.render(shot, QtCore.QPoint(), QtGui.QRegion(area))
+        shot.save(str(shots / f"{name}.png"))
+
+    def save_page(image: QtGui.QImage | None, name: str, part: QtCore.QRectF) -> None:
+        """Save a part of a page image, without the window or its overlays."""
+        assert image is not None
+        pixels = QtGui.QTransform.fromScale(image.width(), image.height())
+        image.copy(pixels.mapRect(part).toRect()).scaledToWidth(
+            _PAGE_SHOT_WIDTH, QtCore.Qt.TransformationMode.SmoothTransformation
+        ).save(str(shots / f"{name}.png"))
 
     def output_view() -> OutputImageView:
         view = manager.imageFrameLayout.currentWidget()
@@ -252,6 +270,12 @@ def test_manual_screenshots_capture_every_named_shot(
         if area is not None:
             area.ensureWidgetVisible(widget)
         pump(0.3)
+
+    def save_panel(group: str, name: str) -> None:
+        """Save one group of the options panel."""
+        panel = options_child(QtWidgets.QWidget, group)
+        reveal(panel)
+        save_part(panel, name, margin=2)
 
     manager = MainWindowManager(project_files_dialog_factory=project_files_dialog)
     manager.ui.resize(*_WINDOW_SIZE)
@@ -284,7 +308,14 @@ def test_manual_screenshots_capture_every_named_shot(
     )
 
     show(2, SPREAD_LIGHT, "stage2_split_pages")
+    in_modal(
+        "split_mode_dialog", options_child(QtWidgets.QAbstractButton, "changeBtn").click
+    )
     show(3, SKEWED, "stage3_deskew")
+    deskew_view = manager.imageFrameLayout.currentWidget()
+    assert isinstance(deskew_view, DeskewImageView)
+    save_page(deskew_view.image, "deskew_before", _FIRST_PARAGRAPH)
+    save_page(straightened(deskew_view), "deskew_after", _FIRST_PARAGRAPH)
     save_sorting_panel("thumbnails_incomplete")
     show(4, OFFCUT, "stage4_select_content")
     save_part(manager.filterList, "stage_play_button")
@@ -294,11 +325,15 @@ def test_manual_screenshots_capture_every_named_shot(
         lambda: save(manager.ui, "stage4_select_content_page_box_auto"),
     )
     show(5, SINGLE, "stage5_margins")
+    save_part(
+        options_child(QtWidgets.QWidget, "alignmentGroup"), "stage5_margins_alignment"
+    )
     in_modal(
         "stage5_margins_apply",
         lambda: manager.show_apply_dialog(FilterStage.PAGE_LAYOUT, "margins"),
     )
 
+    in_modal("export_pdf", manager.exportPdf)
     manager._select_stage_row(int(FilterStage.OUTPUT))
     manager.startBatchProcessing()
     pump_until(
@@ -308,53 +343,43 @@ def test_manual_screenshots_capture_every_named_shot(
     if manager.batch_dialog is not None:
         save(manager.batch_dialog, "batch_progress")
         manager.batch_dialog.close()
+    in_modal("export_pdf_options", manager.exportPdf, prepare=shorten_output_path)
 
     show(6, SINGLE, "stage6_output")
-    method = options_child(QtWidgets.QComboBox, "methodCombo")
     fill_outside = options_child(QtWidgets.QCheckBox, "fillOutsidePageBoxCB")
-    previous_method = method.currentIndex()
-    method.setCurrentIndex(method.findText("Window"))
     fill_outside.setChecked(True)
-    folded = [
-        options_child(CollapsibleGroupBox, name) for name in ("dpiGroup", "modeGroup")
-    ]
-    for group in folded:
-        group.set_collapsed(True)
     finish_render()
-    save(manager.ui, "stage6_output_options")
-    for group in folded:
-        group.set_collapsed(False)
+    save_panel("commonGroup", "stage6_output_options")
     fill_outside.setChecked(False)
-    method.setCurrentIndex(previous_method)
-    finish_render()
 
-    output_view().set_guides_shown(True)
-    pump(0.5)
-    save(manager.ui, "stage6_output_guides")
-    output_view().set_guides_shown(False)
-
+    method = options_child(QtWidgets.QComboBox, "methodCombo")
+    previous_method = method.currentIndex()
     method.setCurrentIndex(method.findText("EdgePlus"))
     finish_render()
-    reveal(options_child(QtWidgets.QWidget, "binarizationGroup"))
-    save(manager.ui, "stage6_output_edge_methods")
+    save_panel("binarizationGroup", "stage6_output_edge_methods")
     method.setCurrentIndex(previous_method)
     finish_render()
 
     manager.current_page = page_named(manager, PICTURES)
     visit_stage(6)
-    options_child(QtWidgets.QAbstractButton, "mixedBtn").click()
-    finish_render()
-    reveal(options_child(QtWidgets.QWidget, "pictureShapeOptions"))
-    save(manager.ui, "stage6_output_picture_shape")
+    assert options_child(QtWidgets.QAbstractButton, "bwBtn").isChecked()
+    save_page(output_view().image, "mode_black_and_white", _TEXT_AND_PICTURE)
+    for button, shot in (("grayBtn", "mode_color"), ("mixedBtn", "mode_mixed")):
+        options_child(QtWidgets.QAbstractButton, button).click()
+        finish_render()
+        save_page(output_view().image, shot, _TEXT_AND_PICTURE)
+    save_panel("pictureShapeOptions", "stage6_output_picture_shape")
     options_child(QtWidgets.QAbstractButton, "bwBtn").click()
     finish_render()
 
     manager.current_page = page_named(manager, CURVED)
     visit_stage(6)
+    assert options_child(QtWidgets.QAbstractButton, "dewarpOffBtn").isChecked()
+    save_page(output_view().image, "dewarp_before", _CURVED_LINES)
     options_child(QtWidgets.QAbstractButton, "dewarpAutoBtn").click()
     finish_render()
-    reveal(options_child(QtWidgets.QWidget, "dewarpingGroup"))
-    save(manager.ui, "stage6_dewarping_metrics")
+    save_page(output_view().image, "dewarp_after", _CURVED_LINES)
+    save_panel("dewarpingGroup", "stage6_dewarping_metrics")
     output_view().set_current_tab(ImageViewTab.DEWARPING)
     pump(3.0)
     save(manager.ui, "stage6_tab_dewarping")
@@ -367,34 +392,31 @@ def test_manual_screenshots_capture_every_named_shot(
     visit_stage(6)
     options_child(QtWidgets.QAbstractButton, "mixedBtn").click()
     finish_render()
-    view = output_view()
-    for tab_name, shot in (
-        ("PICTURE_ZONES", "stage6_tab_picture_zones"),
-        ("FILL_ZONES", "stage6_tab_fill_zones"),
-    ):
-        view.set_current_tab(ImageViewTab[tab_name])
-        pump(3.0)
-        save(manager.ui, shot)
+    output_view().set_current_tab(ImageViewTab.FILL_ZONES)
+    pump(3.0)
+    save(manager.ui, "stage6_tab_fill_zones")
 
     manager.current_page = page_named(manager, SPECKS)
     visit_stage(6)
     output_view().set_current_tab(ImageViewTab.DESPECKLING)
-    pump_until(
-        lambda: QtCore.QThreadPool.globalInstance().activeThreadCount() == 0,
-        _RENDER_TIMEOUT_S,
-        "the despeckling preview",
-    )
-    pump(0.5)
-    save(manager.ui, "stage6_tab_despeckling")
     despeckle = options_child(QtWidgets.QSlider, "despeckleSlider")
     previous_level = despeckle.value()
-    despeckle.setValue(despeckle.maximum())
-    reveal(options_child(QtWidgets.QWidget, "despeckleGroup"))
+    # Step 0 is Off.
+    for level, shot in (
+        (1, "despeckle_cautious"),
+        (despeckle.maximum(), "despeckle_aggressive"),
+    ):
+        despeckle.setValue(level)
+        pump_until(
+            lambda: QtCore.QThreadPool.globalInstance().activeThreadCount() == 0,
+            _RENDER_TIMEOUT_S,
+            "the despeckling preview",
+        )
+        pump(0.5)
+        save_page(output_view().image, shot, _SPECKED_HEADING)
+    despeckle.setValue(previous_level)
     # The despeckling tab delays the render until the slider has rested.
     pump(2.0)
-    finish_render()
-    save(manager.ui, "stage6_output_despeckle_levels")
-    despeckle.setValue(previous_level)
     finish_render()
     output_view().set_current_tab(ImageViewTab.OUTPUT)
 
@@ -411,10 +433,6 @@ def test_manual_screenshots_capture_every_named_shot(
     save(menu, "stage6_zone_menu")
     menu.hide()
     in_modal("stage6_zone_properties", lambda: view.edit_zone_properties(0))
-
-    QtTest.QTest.mouseMove(view.viewport(), zone_pos.toPoint())
-    pump(0.5)
-    save(manager.ui, "status_tip")
 
     view.set_current_tab(ImageViewTab.PICTURE_ZONES)
     pump(1.0)
@@ -457,7 +475,6 @@ def test_manual_screenshots_capture_every_named_shot(
 
     in_modal("settings", manager.actionSettings.trigger)
     in_modal("default_parameters", manager.actionDefaults.trigger)
-    in_modal("export_pdf", manager.exportPdf)
     in_modal("fix_dpi", manager.actionFixDpi.trigger, prepare=show_all_pages_tab)
     in_modal("relinking", manager.actionRelinking.trigger, prepare=select_first_row)
 
@@ -471,6 +488,26 @@ def test_manual_screenshots_capture_every_named_shot(
     _assert_complete(shots)
 
 
+def straightened(view: DeskewImageView) -> QtGui.QImage:
+    """Turn the page of a Deskew view by its angle, about its centre.
+
+    Args:
+        view (DeskewImageView): A view that shows a page.
+
+    Returns:
+        QtGui.QImage: The turned page, cut to the size of the page image.
+    """
+    image = view.image
+    assert image is not None
+    turned = image.transformed(
+        QtGui.QTransform().rotate(view.deskew_angle),
+        QtCore.Qt.TransformationMode.SmoothTransformation,
+    )
+    page = image.rect()
+    page.moveCenter(turned.rect().center())
+    return turned.copy(page)
+
+
 def select_first_row(dialog: QtWidgets.QWidget) -> None:
     """Select the first row of the dialog's list, so its details show.
 
@@ -480,6 +517,20 @@ def select_first_row(dialog: QtWidgets.QWidget) -> None:
     view = dialog.findChild(QtWidgets.QAbstractItemView)
     assert view is not None
     view.setCurrentIndex(view.model().index(0, 0))
+
+
+def shorten_output_path(dialog: QtWidgets.QWidget) -> None:
+    """Give the Export PDF dialog a path that fits its field.
+
+    Args:
+        dialog (QtWidgets.QWidget): The Export PDF dialog.
+    """
+    path = dialog.findChild(
+        QtWidgets.QLineEdit,
+        options=QtCore.Qt.FindChildOption.FindDirectChildrenOnly,
+    )
+    assert path is not None
+    path.setText("book/output.pdf")
 
 
 def show_all_pages_tab(dialog: QtWidgets.QWidget) -> None:

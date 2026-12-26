@@ -44,8 +44,9 @@ _SEED: Final = 20260613
 _SKEW_DEGREES: Final = 3.0
 # Inside the 5 degree limit of the oblique correction, so it can be undone in full.
 _OBLIQUE_DEGREES: Final = 4.0
-_CURL_DIP: Final = 26.0
-_CURL_DECAY: Final = 0.42
+# A gentler curl looks like a tilt to Deskew, which leaves dewarping little to do.
+_CURL_DIP: Final = 120.0
+_CURL_DECAY: Final = 0.25
 _SPECK_COUNT: Final = 420
 _OFFCUT_MAIN_WIDTH: Final = 720
 _OFFCUT_GAP: Final = 22
