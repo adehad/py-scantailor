@@ -1,11 +1,8 @@
-"""Text line tracing on generated pages, and the steps it is made of.
-
-Reference traces marked "C++" come from compiling the upstream
-``TowardsLineTracer`` with g++ 12 and running it on the same maps.
-"""
+"""Text line tracing on generated pages, and the steps it is made of."""
 
 import tracemalloc
 
+import cv2
 import numpy as np
 import pytest
 
@@ -15,7 +12,14 @@ from scantailor.dewarping.text_line_tracer import (
     TextLineResult,
     trace_text_lines,
 )
-from tests.dewarping.book_pages import BentPage, bent_book_page
+from tests.dewarping.book_pages import (
+    DEFAULT_PAPER,
+    BentPage,
+    bend_page,
+    bent_book_page,
+    justified_text_page,
+    sagging_edges,
+)
 from tests.dewarping.kernel_reference import recorded
 
 DPI = 200
@@ -62,6 +66,20 @@ class TestTracedLines:
             heights = bent_page.warped_to_flat_height(line)
 
             assert np.ptp(heights) < 4.0
+
+    def test_punctuation_that_hangs_below_the_line_does_not_end_a_trace(self) -> None:
+        flat, baselines = justified_text_page(seed=3)
+        for index, baseline in enumerate(baselines):
+            for x in range(120 + 37 * index % 90, 900, 140):
+                cv2.putText(
+                    flat, ";", (x, baseline), cv2.FONT_HERSHEY_SIMPLEX, 1.4, 25, 3
+                )
+        top, bottom = sagging_edges(100.0, 1100.0, 140.0, 1450.0, 110.0, 20.0)
+        page = bend_page(flat, baselines, 70, top, bottom, (1200, 1600), DEFAULT_PAPER)
+
+        result = trace_text_lines(page.image, float(DPI), (100, 180, 1000, 1300))
+
+        assert len(result.lines) >= 0.9 * len(baselines)
 
     def test_traced_lines_run_through_distinct_text_lines(
         self, bent_page: BentPage, bent_result: TextLineResult
@@ -344,71 +362,6 @@ class TestHelpers:
         assert all(5 <= x <= 35 for x, _ in seeds)
 
 
-class TestTowardsLineTracer:
-    """Compared with the C++ tracer on a ridge map built from formulas."""
-
-    @staticmethod
-    def _maps() -> tuple[np.ndarray, np.ndarray]:
-        height, width = 60, 160
-        yy, xx = np.mgrid[0:height, 0:width].astype(float)
-        mask = np.abs(yy - (height / 2 + 6 * np.sin(2 * np.pi * xx / width * 1.5))) < (
-            5 + 2 * np.cos(xx / 17)
-        )
-        ridge = (3.0 + 2.0 * np.sin(xx / 9) * np.cos(yy / 7)).astype(np.float32)
-        return tracer._squared_distance_map(mask), ridge
-
-    @pytest.mark.parametrize(
-        ("seed", "expected"),
-        [
-            ((40, 30), [(31, 36), (20, 37), (10, 35), (3, 34)]),
-            (
-                (100, 31),
-                [
-                    (92, 24),
-                    (82, 23),
-                    (72, 25),
-                    (62, 28),
-                    (52, 30),
-                    (42, 34),
-                    (32, 36),
-                    (22, 37),
-                    (12, 34),
-                    (3, 34),
-                ],
-            ),
-            ((150, 29), []),
-            ((80, 12), []),
-        ],
-    )
-    def test_trace_matches_the_cpp_one(
-        self, seed: tuple[int, int], expected: list
-    ) -> None:
-        sedm, ridge = self._maps()
-        line = np.array([[3.0, 0.0], [2.0, 60.0]])
-
-        cells = tracer._trace_towards_line(sedm, ridge, line, seed[0], seed[1], 10.0)
-
-        assert [tuple(map(int, cell)) for cell in cells] == expected
-
-    def test_the_trace_ends_on_the_far_side_of_the_line_it_heads_for(self) -> None:
-        sedm, ridge = self._maps()
-        line = np.array([[155.0, 0.0], [156.0, 60.0]])
-
-        cells = tracer._trace_towards_line(sedm, ridge, line, 100, 31, 10.0)
-
-        assert len(cells) > 0
-        assert cells[-1][0] > 140
-
-    def test_a_ridge_map_of_negative_values_still_leads_the_trace_on(self) -> None:
-        sedm, _ = self._maps()
-        ridge = np.full(sedm.shape, -3.0, dtype=np.float32)
-        line = np.array([[3.0, 0.0], [2.0, 60.0]])
-
-        cells = tracer._trace_towards_line(sedm, ridge, line, 100, 31, 10.0)
-
-        assert len(cells) > 0
-
-
 def _brute_force_squared_distances(mask: np.ndarray) -> np.ndarray:
     """Squared distance of each ink pixel to the nearest background or border."""
     padded = np.pad(mask, 1, constant_values=False)
@@ -441,67 +394,81 @@ class TestSquaredDistanceMapExactness:
         np.testing.assert_array_equal(sedm, np.where(mask, nearest_edge**2, 0))
 
 
-class TestRecordedWalks:
-    """Ridge walks on formula maps follow the recorded cells."""
-
-    @staticmethod
-    def _ridge() -> np.ndarray:
-        yy, xx = np.mgrid[0:90, 0:240]
-        return (((xx * 5 + yy * 3) % 29) - 14).astype(np.float32) / np.float32(8.0)
-
-    def test_the_distance_map_of_the_walk_mask_is_as_recorded(self) -> None:
+class TestRecordedDistanceMap:
+    def test_the_distance_map_of_a_line_of_text_is_as_recorded(self) -> None:
         np.testing.assert_array_equal(
             tracer._squared_distance_map(recorded("walk_mask")),
             recorded("walk_sedm"),
         )
 
-    @pytest.mark.parametrize("case", range(5))
-    def test_a_walk_reports_the_recorded_cells(self, case: int) -> None:
-        seed_x, seed_y = recorded(f"walk{case}_seed").tolist()
 
-        cells = tracer._trace_towards_line(
-            recorded("walk_sedm"),
-            self._ridge(),
-            recorded(f"walk{case}_line"),
-            seed_x,
-            seed_y,
-            10.0,
-        )
+class TestFollowingARidge:
+    """Traces to the right over a ridge map of 60 rows and 300 columns."""
 
-        np.testing.assert_array_equal(cells, recorded(f"walk{case}_cells"))
-        assert cells.dtype == np.int64
-        assert cells.shape[1] == 2
-
-
-class TestWalksAlongTheBorder:
-    """A walk on the first row skips the neighbours outside the image."""
+    @staticmethod
+    def _follow(ridges: np.ndarray, valley: np.ndarray, seed: tuple[int, int]) -> list:
+        ridge = np.where(ridges, 1.0, np.where(valley, -1.0, 0.0)).astype(np.float32)
+        steps = tracer._best_steps(ridge, ridges, seed[0], 280)
+        bound = ((280.0, 0.0), (280.0, 60.0))
+        return tracer._trace_towards_line(steps, ridges, bound, seed, True)
 
     @staticmethod
     def _maps() -> tuple[np.ndarray, np.ndarray]:
-        height, width = 40, 120
-        mask = np.zeros((height, width), dtype=bool)
-        mask[:2] = True
-        yy, xx = np.mgrid[0:height, 0:width]
-        ridge = (((xx * 7 + yy * 5) % 23) - 11).astype(np.float32) / np.float32(4.0)
-        ridge[0] += 10
-        return tracer._squared_distance_map(mask), ridge
+        ridges = np.zeros((60, 300), dtype=bool)
+        ridges[18:23, 10:290] = True
+        return ridges, np.zeros_like(ridges)
 
-    @pytest.mark.parametrize(("line_x", "seed"), [(5.0, (100, 0)), (115.0, (10, 1))])
-    def test_it_matches_the_walk_on_a_map_padded_with_cells_it_never_enters(
-        self, line_x: float, seed: tuple[int, int]
+    def test_a_trace_passes_a_deeper_spur_that_leads_nowhere(self) -> None:
+        ridges, valley = self._maps()
+        for x in range(100, 115):
+            ridges[18 : 26 + x - 100, x] = True
+
+        cells = self._follow(ridges, valley, (40, 20))
+
+        assert cells[-1][0] == 280
+        assert 18 <= cells[-1][1] < 23
+
+    def test_a_trace_crosses_the_gap_between_two_words(self) -> None:
+        ridges, valley = self._maps()
+        ridges[:, 120:150] = False
+
+        assert self._follow(ridges, valley, (40, 20))[-1][0] == 280
+
+    @pytest.mark.parametrize("has_valley", [True, False])
+    def test_a_trace_ends_with_a_short_line_and_does_not_join_the_next(
+        self, has_valley: bool
     ) -> None:
-        sedm, ridge = self._maps()
-        line = np.array([[line_x, 0.0], [line_x, 40.0]])
-        pad = 2
-        # Zero distance and the lowest ridge value never win a step.
-        padded_sedm = np.pad(sedm, pad)
-        padded_ridge = np.pad(ridge, pad, constant_values=np.finfo(np.float32).min)
+        ridges, valley = self._maps()
+        ridges[:, 120:] = False
+        ridges[43:48, 10:290] = True
+        valley[28:38, 10:290] = has_valley
 
-        cells = tracer._trace_towards_line(sedm, ridge, line, *seed, 10.0)
-        padded_cells = tracer._trace_towards_line(
-            padded_sedm, padded_ridge, line + pad, seed[0] + pad, seed[1] + pad, 10.0
-        )
+        assert self._follow(ridges, valley, (40, 20))[-1] == (119, 20)
 
-        assert (cells[:, 1] == 0).all()
-        assert abs(int(cells[-1, 0]) - line_x) < 1
-        np.testing.assert_array_equal(cells, padded_cells - pad)
+
+class TestSeparatingLines:
+    XS = np.arange(100)
+
+    def _trace(self, rows: np.ndarray | int) -> np.ndarray:
+        return np.column_stack([self.XS, np.broadcast_to(rows, 100)])
+
+    def test_two_traces_of_one_line_become_one(self) -> None:
+        first = self._trace(20)
+        second = self._trace(np.where(self.XS < 50, 26, 20))
+        below = self._trace(60)
+
+        kept = tracer._separate_lines([first, second, below])
+
+        assert [int(line[0, 1]) for line in kept] == [20, 60]
+
+    def test_traces_along_the_top_and_foot_of_large_letters_are_dropped(self) -> None:
+        top = self._trace(20)
+        foot = self._trace(np.where(self.XS < 50, 60, 20))
+
+        assert tracer._separate_lines([top, foot]) == []
+
+    def test_lines_in_two_columns_of_text_are_both_kept(self) -> None:
+        left = np.column_stack([self.XS, np.full(100, 40)])
+        right = np.column_stack([self.XS + 200, np.full(100, 40)])
+
+        assert len(tracer._separate_lines([left, right])) == 2

@@ -28,6 +28,9 @@ _ELASTICITY_WEIGHT = 0.2
 _BENDING_WEIGHT = 1.8
 _TOP_EXTERNAL_WEIGHT = 1.0
 _BOTTOM_EXTERNAL_WEIGHT = 1.0
+# A snake stops once its step has halved to less than this, in pixels. That saves
+# iterations, but some lines end up to 0.6 px from where they would settle.
+_SMALLEST_STEP = 1.0 / 16.0
 # Charged for nodes closer than a pixel; makes such moves never worth it.
 _TOO_CLOSE_PENALTY = 1000.0
 _MIN_NODE_DISTANCE = 1.0
@@ -197,7 +200,8 @@ def _evolve_snakes(
     """Evolve snakes in place until each converges or its iterations run out.
 
     A snake that has converged either stops or, when ``stop_on_convergence`` is
-    false, halves its step size and carries on.
+    false, halves its step size and carries on until the step is too small to
+    matter.
 
     Args:
         snakes (list[tuple]): Node x, node y and rib half length of each snake,
@@ -223,6 +227,7 @@ def _evolve_snakes(
             running[settled] = False
         else:
             factor[settled] *= 0.5
+            running &= factor >= _SMALLEST_STEP
         running &= left > 0
     batch.write_back(snakes)
     return left.tolist()

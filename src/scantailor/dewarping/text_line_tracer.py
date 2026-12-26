@@ -4,7 +4,8 @@ The page is reduced to 200 dpi, binarised and cleaned to find the left and right
 content bounds. A ridge map built from the second derivative of the blurred
 image along the text columns then marks the lines. Seeds are taken where the
 middle line between the bounds crosses a ridge, and each seed is followed
-towards both bounds along the ridge. The traced lines are refined with snakes.
+towards both bounds along the ridge, looking ahead past word gaps and dead ends.
+The traced lines are refined with snakes.
 """
 
 import math
@@ -54,7 +55,23 @@ _ABS_SECOND_DERIVATIVE_SIGMA = 12.0
 _RIDGE_THRESHOLD_NUMERATOR = 15.0
 _RIDGE_THRESHOLD_DENOMINATOR = 255.0
 _CLOSING_BRICK = 21
-_TRACE_STEP_DISTANCE = 10.0
+_TRACE_STEP_DISTANCE = 10
+# Traces that meet follow one line of text when they are never further apart than
+# this, an eighth of an inch. The tops and feet of taller letters are two ridges.
+_MAX_SAME_LINE_DISTANCE = 25
+# Columns a trace crosses without a ridge before the line of text has ended: a
+# quarter of an inch.
+_MAX_WORD_GAP = 50
+# Columns over which a reward ahead of a trace loses most of its weight.
+_LOOK_AHEAD = 50.0
+# Cost of a cell in a valley as strong as the page's strongest ridge, whose cells
+# earn 2, so no path to a neighbouring line pays off.
+_VALLEY_WEIGHT = 20.0
+# Cost of a step that changes row. On a ridge it stays below any reward. Off it,
+# 17 rows cost more than the 100 a trace can collect at most, 2 a cell with
+# _LOOK_AHEAD, so a heading's trace does not drop to the next line.
+_SLANT_COST = 0.1
+_GAP_SLANT_COST = 6.0
 _SNAKE_ITERATIONS = 100
 # A line is dropped when its ends are further than this share of its chord from
 # the bounds.
@@ -62,22 +79,10 @@ _MAX_END_GAP_FRACTION = 0.3
 # A turn of at least this many degrees between neighbouring segments is a bend.
 _CURVATURE_ANGLE_DEG = 6.0
 _FLOAT_EPS = 1.1920929e-07
-_FLOAT_MAX = 3.4028235e38
 # A strip's distances squared in double precision while they are rounded.
 _SQUARING_BYTES_PER_PIXEL = 8
 # Upstream's colour of the mid-line seeds in the debug image, as BGR.
 _SEED_PURPLE = (0x6D, 0, 0x2D)
-# Neighbour steps of a ridge walk, clockwise from the top left.
-_TRACE_DIRECTIONS = (
-    (-1, -1),
-    (0, -1),
-    (1, -1),
-    (1, 0),
-    (1, 1),
-    (0, 1),
-    (-1, 1),
-    (-1, 0),
-)
 
 
 @dataclass(frozen=True)
@@ -164,30 +169,29 @@ def trace_text_lines(
         dbg.add(_visualize_vertical_bounds(ink, bounds), "vertBounds")
     del ink
 
-    polylines = _extract_text_lines(
+    polylines, traced_count = _extract_text_lines(
         stretch_gray_range(downscaled, 0.0, 0.0), bounds, dbg
     )
-    traced_count = len(polylines)
     if dbg is not None:
         dbg.add(_visualize_polylines(downscaled, polylines), "traced")
-    polylines = _filter_short_curves(polylines, bounds)
-    polylines = _filter_out_of_bounds_curves(polylines, bounds)
+    lines = _filter_short_curves(polylines, bounds)
+    lines = _filter_out_of_bounds_curves(lines, bounds)
     if dbg is not None:
-        dbg.add(_visualize_polylines(downscaled, polylines), "filtered1")
+        dbg.add(_visualize_polylines(downscaled, lines), "filtered1")
 
     down = _average_unit_vector(bounds)
     down_norm = math.hypot(*down)
     down = (down[0] / down_norm, down[1] / down_norm)
     if down[1] < 0:
         down = (-down[0], -down[1])
-    polylines = refine_text_lines(downscaled, polylines, down, _SNAKE_ITERATIONS, dbg)
-    polylines = [line for line in polylines if _is_curvature_consistent(line)]
+    lines = refine_text_lines(downscaled, lines, down, _SNAKE_ITERATIONS, dbg)
+    lines = [line for line in lines if _is_curvature_consistent(line)]
     if dbg is not None:
-        dbg.add(_visualize_polylines(downscaled, polylines), "filtered2")
+        dbg.add(_visualize_polylines(downscaled, lines), "filtered2")
 
     to_original = np.array([1.0 / factor_x, 1.0 / factor_y])
     return TextLineResult(
-        lines=[line * to_original for line in polylines],
+        lines=[line * to_original for line in lines],
         vertical_bounds=VerticalBounds(
             first=_scale_line(bounds[0], to_original),
             second=_scale_line(bounds[1], to_original),
@@ -422,136 +426,156 @@ def _find_mid_line_seeds(
     return seeds
 
 
-def _trace_towards_line(
-    sedm: NDArray[np.int32],
-    ridge: NDArray[np.float32],
-    line: NDArray[np.float64],
-    seed_x: int,
-    seed_y: int,
-    max_dist: float,
-) -> NDArray[np.int64]:
-    """Follow the ridge from a seed until the line is crossed, as a list of cells.
-
-    Each step goes to one of the neighbours that lie towards the line: the one
-    with the highest ridge response, unless another has a larger distance than
-    the current cell, in which case the one with the largest distance wins.
+def _step_rewards(
+    ridge: NDArray[np.float32], on_ridge: NDArray[np.bool_]
+) -> NDArray[np.float32]:
+    """What a trace gains by stepping onto each cell of a column.
 
     Args:
-        sedm (numpy.ndarray of numpy.int32): Squared distance map of the ridge mask.
-        ridge (numpy.ndarray of numpy.float32): Ridge response.
-        line (numpy.ndarray of numpy.float64):
-            ``[[x1, y1], [x2, y2]]`` of the line to reach.
-        seed_x (int): Start column.
-        seed_y (int): Start row.
-        max_dist (float): A point is reported each time the path is further than this
-            from the last reported point.
+        ridge (numpy.ndarray of numpy.float32): Ridge response in the column, as
+            a share of the strongest one on the page.
+        on_ridge (numpy.ndarray of numpy.bool): Cells that lie on a line of text.
 
     Returns:
-        numpy.ndarray of numpy.int64: Cells ``(x, y)`` that were reported, in path
-            order, shape ``(k, 2)``.
+        numpy.ndarray of numpy.float32: On a ridge, 1 plus the response, which
+            draws a trace to the middle of the text. Off it, zero, or less in
+            the valley between two lines.
     """
-    height, width = sedm.shape
-    # The walk reads single cells; flat memoryviews hand them back as Python
-    # numbers several times faster than NumPy scalar indexing.
-    distance_at = memoryview(np.ascontiguousarray(sedm, dtype=np.int32)).cast("B")
-    distance_at = distance_at.cast("i")
-    ridge_at = memoryview(np.ascontiguousarray(ridge, dtype=np.float32)).cast("B")
-    ridge_at = ridge_at.cast("f")
-    p1x = float(line[0, 0])
-    p1y = float(line[0, 1])
-    nx, ny = _normal_towards_line(line, seed_x, seed_y)
-    # Each step with its offset in the flat arrays.
-    moves = [(dx, dy, dy * width + dx) for dx, dy in _steps_towards(nx, ny)]
+    valley = np.minimum(ridge, np.float32(0.0)) * np.float32(_VALLEY_WEIGHT)
+    return np.where(on_ridge, ridge + np.float32(1.0), valley)
 
-    max_sqdist = math.floor(max_dist * max_dist + 0.5)
+
+def _best_steps(
+    ridge: NDArray[np.float32], ridges: NDArray[np.bool_], start: int, stop: int
+) -> NDArray[np.int8]:
+    """For every cell, the row change of the best step into the next column.
+
+    The best step starts the path that collects the most reward, where a reward
+    counts for less the further ahead it lies. A path into the tail of a comma
+    ends after a few cells, so the path along the line of text beats it.
+
+    Args:
+        ridge (numpy.ndarray of numpy.float32): Ridge response.
+        ridges (numpy.ndarray of numpy.bool): Cells that lie on a line of text.
+        start (int): First column paths step from.
+        stop (int): Column they run to, on either side of ``start``.
+
+    Returns:
+        numpy.ndarray of numpy.int8: -1, 0 or 1, of shape ``(width, height)`` so
+            that one column of the page is contiguous. Zero in the columns that
+            are not between ``start`` and ``stop``.
+    """
+    height, width = ridge.shape
+    steps = np.zeros((width, height), dtype=np.int8)
+    share = np.float32(1.0 / (float(ridge.max()) if ridge.max() > 0.0 else 1.0))
+    ahead = np.full(height + 2, -np.inf, dtype=np.float32)
+    ahead[1:-1] = 0.0
+    keep = np.float32(1.0 - 1.0 / _LOOK_AHEAD)
+    towards = 1 if stop > start else -1
+    furthest = min(max(stop + towards * int(_LOOK_AHEAD), 0), width - 1)
+    for x in range(furthest, start, -towards):
+        on_ridge = ridges[:, x].copy()
+        value = ahead[1:-1]
+        value *= keep
+        value += _step_rewards(ridge[:, x] * share, on_ridge)
+        best = value.copy()
+        value -= np.where(
+            on_ridge, np.float32(_SLANT_COST), np.float32(_GAP_SLANT_COST)
+        )
+        for shift, slanted in ((-1, ahead[:-2]), (1, ahead[2:])):
+            np.copyto(steps[x - towards], np.int8(shift), where=slanted > best)
+            np.maximum(best, slanted, out=best)
+        ahead[1:-1] = best
+    return steps
+
+
+def _trace_towards_line(
+    steps: NDArray[np.int8],
+    ridges: NDArray[np.bool_],
+    line: Line,
+    seed: tuple[int, int],
+    to_right: bool,
+) -> list[tuple[int, int]]:
+    """Follow the best steps from a seed until the line is crossed or the text ends.
+
+    Args:
+        steps (numpy.ndarray of numpy.int8): From ``_best_steps``.
+        ridges (numpy.ndarray of numpy.bool): Cells that lie on a line of text.
+        line (Line): The content bound to reach.
+        seed (tuple[int, int]): Column and row to start at.
+        to_right (bool): Whether the bound lies to the right.
+
+    Returns:
+        list[tuple[int, int]]: The path as ``(x, y)``, one cell a column, from
+            the seed's neighbour to the last cell on a ridge.
+    """
+    width, height = steps.shape
+    (x1, y1), (x2, y2) = line
+    step = 1 if to_right else -1
+    x, y = seed
     cells: list[tuple[int, int]] = []
-    last_x = seed_x
-    last_y = seed_y
-    finished = False
-    while not finished:
-        cur_x = last_x
-        cur_y = last_y
-        last_side = nx * (last_x - p1x) + ny * (last_y - p1y)
-        reported = False
-        while True:
-            here = cur_y * width + cur_x
-            # Away from the border every neighbour is inside the grid.
-            inside = 0 < cur_x < width - 1 and 0 < cur_y < height - 1
-            best_dm = None
-            best_pm = None
-            best_sqd = 0
-            best_prob = -_FLOAT_MAX
-            for move in moves:
-                dx, dy, offset = move
-                if not inside and not (
-                    0 <= cur_x + dx < width and 0 <= cur_y + dy < height
-                ):
-                    continue
-                sqd = distance_at[here + offset]
-                if sqd > best_sqd:
-                    best_sqd = sqd
-                    best_dm = move
-                probability = ridge_at[here + offset]
-                if probability > best_prob:
-                    best_prob = probability
-                    best_pm = move
-            if best_dm is None or best_pm is None:
-                finished = True
-                break
-            best = best_pm
-            # A neighbour deeper in the mask than this cell wins over the ridge.
-            if best_sqd > distance_at[here]:
-                best = best_dm
-            new_x = cur_x + best[0]
-            new_y = cur_y + best[1]
-            if (nx * (new_x - p1x) + ny * (new_y - p1y)) * last_side < 0:
-                finished = True
-                break
-            cur_x = new_x
-            cur_y = new_y
-            vx = cur_x - last_x
-            vy = cur_y - last_y
-            if vx * vx + vy * vy > max_sqdist:
-                reported = True
-                break
-        if not reported and (last_x == cur_x and last_y == cur_y):
+    last = seed
+    while 0 <= x + step < width and abs(x - last[0]) <= _MAX_WORD_GAP:
+        y = min(max(y + int(steps[x, y]), 0), height - 1)
+        x += step
+        bound_x = x1 if y1 == y2 else x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+        if (x - bound_x) * step > 0:
             break
-        last_x = cur_x
-        last_y = cur_y
-        cells.append((last_x, last_y))
-    return np.array(cells, dtype=np.int64).reshape(-1, 2)
+        if ridges[y, x]:
+            last = (x, y)
+        cells.append((x, y))
+    return cells[: abs(last[0] - seed[0])]
 
 
-def _normal_towards_line(
-    line: NDArray[np.float64], seed_x: int, seed_y: int
-) -> tuple[float, float]:
-    """The line's normal, turned to point from the seed towards the line."""
-    p1x = float(line[0, 0])
-    p1y = float(line[0, 1])
-    dx = float(line[1, 0]) - p1x
-    dy = float(line[1, 1]) - p1y
-    nx = dy
-    ny = -dx
-    start_side = nx * (seed_x - p1x) + ny * (seed_y - p1y)
-    tip_side = nx * nx + ny * ny
-    if start_side * tip_side > 0:
-        return -nx, -ny
-    return nx, ny
+def _separate_lines(traces: list[NDArray[np.int64]]) -> list[NDArray[np.int64]]:
+    """Keep one of the traces that follow the same text, and none that swing.
 
+    Two traces that meet run on as one. Seeds in one line of text give nearly
+    the same trace twice. Seeds at the top and the foot of large letters, or in
+    a picture, give traces that meet after running apart, and neither follows a
+    line.
 
-def _steps_towards(nx: float, ny: float) -> list[tuple[int, int]]:
-    """Neighbour steps facing ``(nx, ny)``, best aligned first.
+    Args:
+        traces (list[numpy.ndarray of numpy.int64]): Cells ``(x, y)`` of each
+            trace, one a column from left to right, ordered down the page.
 
-    The sort is stable, so equally aligned steps keep the order of
-    ``_TRACE_DIRECTIONS``.
+    Returns:
+        list[numpy.ndarray of numpy.int64]: The traces left.
     """
-    facing = []
-    for vx, vy in _TRACE_DIRECTIONS:
-        if nx * vx + ny * vy > 0.0:
-            norm = math.sqrt(float(vx * vx + vy * vy))
-            facing.append(((vx, vy), nx * (vx / norm) + ny * (vy / norm)))
-    facing.sort(key=lambda entry: -entry[1])
-    return [step for step, _ in facing]
+    groups: list[list[NDArray[np.int64]]] = []
+    spreads: list[int] = []
+    for trace in traces:
+        distances = _distances(groups[-1][-1], trace) if groups else trace[:0, 1]
+        if distances.size and distances.min() == 0:
+            groups[-1].append(trace)
+            spreads[-1] = max(spreads[-1], int(distances.max()))
+        else:
+            groups.append([trace])
+            spreads.append(0)
+    return [
+        max(group, key=len)
+        for group, spread in zip(groups, spreads, strict=True)
+        if spread <= _MAX_SAME_LINE_DISTANCE
+    ]
+
+
+def _distances(
+    first: NDArray[np.int64], second: NDArray[np.int64]
+) -> NDArray[np.int64]:
+    """Rows between two traces in every column both of them cross."""
+    left = max(first[0, 0], second[0, 0])
+    right = min(first[-1, 0], second[-1, 0]) + 1
+    if left >= right:
+        return np.empty(0, dtype=np.int64)
+    first_rows = first[left - first[0, 0] : right - first[0, 0], 1]
+    second_rows = second[left - second[0, 0] : right - second[0, 0], 1]
+    return np.abs(first_rows - second_rows)
+
+
+def _thin_out(trace: NDArray[np.int64]) -> NDArray[np.float64]:
+    """Every ``_TRACE_STEP_DISTANCE``-th cell of a trace, and its last one."""
+    columns = np.arange(0, len(trace) - 1, _TRACE_STEP_DISTANCE)
+    return trace[[*columns.tolist(), len(trace) - 1]].astype(np.float64)
 
 
 def _ridge_response(
@@ -651,8 +675,18 @@ def _extract_text_lines(
     stretched: NDArray[np.uint8],
     bounds: tuple[Line, Line],
     dbg: DebugImages | None = None,
-) -> list[NDArray[np.float64]]:
-    """Find ridges in the page and trace a line along each, from bound to bound."""
+) -> tuple[list[NDArray[np.float64]], int]:
+    """Find ridges in the page and trace a line along each, from bound to bound.
+
+    Args:
+        stretched (numpy.ndarray of numpy.uint8): Gray page.
+        bounds (tuple[Line, Line]): The left and the right content bound.
+        dbg (DebugImages | None): Receives the steps.
+
+    Returns:
+        tuple[list[numpy.ndarray of numpy.float64], int]: The lines, left to
+            right, and the number of traces they were picked from.
+    """
     ridge = _ridge_response(stretched, _average_unit_vector(bounds), dbg)
     post = _ridge_mask(ridge, stretched, dbg)
     sedm = _squared_distance_map(post)
@@ -664,21 +698,24 @@ def _extract_text_lines(
             "seeds",
         )
 
-    first_bound = np.array(bounds[0], dtype=np.float64)
-    second_bound = np.array(bounds[1], dtype=np.float64)
-    lines = []
-    for seed_x, seed_y in seeds:
-        towards_first = _trace_towards_line(
-            sedm, ridge, first_bound, seed_x, seed_y, _TRACE_STEP_DISTANCE
+    del sedm
+    if not seeds:
+        return [], 0
+    seed_columns = [x for x, _ in seeds]
+    leftmost = math.floor(min(x for x, _ in bounds[0]))
+    rightmost = math.ceil(max(x for x, _ in bounds[1]))
+    leftwards, rightwards = (
+        [_trace_towards_line(steps, post, bound, seed, to_right) for seed in seeds]
+        for steps, bound, to_right in (
+            (_best_steps(ridge, post, max(seed_columns), leftmost), bounds[0], False),
+            (_best_steps(ridge, post, min(seed_columns), rightmost), bounds[1], True),
         )
-        towards_second = _trace_towards_line(
-            sedm, ridge, second_bound, seed_x, seed_y, _TRACE_STEP_DISTANCE
-        )
-        cells = np.concatenate(
-            [towards_first[::-1], [[seed_x, seed_y]], towards_second]
-        )
-        lines.append(cells.astype(np.float64))
-    return lines
+    )
+    traces = [
+        np.array([*left[::-1], seed, *right], dtype=np.int64)
+        for left, seed, right in zip(leftwards, seeds, rightwards, strict=True)
+    ]
+    return [_thin_out(trace) for trace in _separate_lines(traces)], len(traces)
 
 
 def _visualize_vertical_bounds(

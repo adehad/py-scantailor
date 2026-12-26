@@ -8,6 +8,7 @@ The C++ code works in single precision, so positions agree to a few thousandths.
 import numpy as np
 import pytest
 
+from scantailor.dewarping import text_line_refiner
 from scantailor.dewarping.text_line_refiner import (
     _evolve_snake,
     _evolve_snakes,
@@ -101,7 +102,8 @@ class TestAgainstCpp:
         fine = (0.3 * base + 0.002 * np.cos(xx / 4) * np.sin(yy / 3)).astype(np.float32)
         return coarse, fine
 
-    def test_evolved_snake_matches_the_cpp_one(self) -> None:
+    def test_evolved_snake_matches_the_cpp_one(self, monkeypatch):
+        monkeypatch.setattr(text_line_refiner, "_SMALLEST_STEP", 0.0)
         coarse, fine = self._gradients()
         xs = np.linspace(15, 285, 20)
         polyline = np.column_stack([xs, 68 + 5 * np.sin(np.pi * xs / 300)])
