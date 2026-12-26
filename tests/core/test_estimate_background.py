@@ -53,6 +53,28 @@ def _lit_page(
     return lit, ink, illumination
 
 
+def _on_a_larger_sheet(
+    page: np.ndarray, level: int
+) -> tuple[np.ndarray, list[tuple[float, float]], tuple[slice, slice]]:
+    """Lay a page on an even sheet five times its size.
+
+    Args:
+        page (np.ndarray): Gray page.
+        level (int): Gray of the sheet around it.
+
+    Returns:
+        tuple[np.ndarray, list[tuple[float, float]], tuple[slice, slice]]: The
+        sheet, the page's outline on it and the rows and columns it takes.
+    """
+    height, width = page.shape
+    sheet = np.full((5 * height, 5 * width), level, dtype=np.uint8)
+    top, left = 3 * height, 2 * width
+    place = slice(top, top + height), slice(left, left + width)
+    sheet[place] = page
+    right, bottom = left + width - 1, top + height - 1
+    return sheet, [(left, top), (right, top), (right, bottom), (left, bottom)], place
+
+
 def _errors_across(height: int, width: int) -> np.ndarray:
     """Estimate a background that darkens to the right.
 
@@ -64,7 +86,7 @@ def _errors_across(height: int, width: int) -> np.ndarray:
         np.ndarray: How far the estimate is off at each pixel, in gray levels.
     """
     background = np.tile(240 - 60 * np.linspace(0, 1, width) ** 2, (height, 1))
-    found = estimate_background(np.round(background).astype(np.uint8))
+    found = estimate_background(np.round(background).astype(np.uint8))[0]
     return np.abs(found.levels_at(background.shape) - background)
 
 
@@ -126,7 +148,7 @@ class TestEstimateBackground:
     def test_surface_renders_at_requested_size(self):
         page, _, _ = _lit_page(200, 150)
 
-        background = estimate_background(page).render((60, 40))
+        background = estimate_background(page)[0].render((60, 40))
 
         assert background.shape == (60, 40)
         assert background.dtype == np.uint8
@@ -136,9 +158,53 @@ class TestEstimateBackground:
         page[:, :40] = 20
         interior = [(40.0, 0.0), (199.0, 0.0), (199.0, 199.0), (40.0, 199.0)]
 
-        background = estimate_background(page, interior).render(page.shape)
+        background = estimate_background(page, interior)[0].render(page.shape)
 
         assert abs(int(background[100, 120]) - 220) <= 8
+
+    @pytest.mark.parametrize(("degrees", "loose"), [(0, 5), (3, 0)])
+    def test_unevenly_lit_paper_becomes_white_when_white_surrounds_the_page(
+        self, degrees, loose
+    ):
+        sheet = np.full((1000, 750), 255, dtype=np.uint8)
+        sheet[50:950, 210:540] = np.linspace(225, 165, 330)
+        sheet[_text_block(sheet, 90, 910, 250, 500)] = 45
+        turn = cv2.getRotationMatrix2D((375, 500), degrees, 1)
+        sheet = np.asarray(cv2.warpAffine(sheet, turn, (750, 1000), borderValue=255))
+        corners = np.array([[210, 50], [539, 50], [539, 949], [210, 949]])
+        corners += loose * np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]])
+        outline = corners @ turn[:, :2].T + turn[:, 2]
+        paper = np.zeros(sheet.shape, dtype=np.uint8)
+        cv2.fillPoly(paper, [np.round(outline).astype(np.int32)], 1)
+        # Turning blends the outline and the text with the levels beside them.
+        dark = (sheet < 150).astype(np.uint8)
+        paper = cv2.erode(paper, np.ones((25, 25))) & ~cv2.dilate(dark, np.ones((5, 5)))
+
+        flattened = normalize_illumination_gray(sheet, [(x, y) for x, y in outline])
+
+        assert flattened[paper == 1].min() >= 245
+        assert np.median(flattened[dark == 1]) < 100
+
+    def test_a_page_on_a_sheet_five_times_its_size_looks_as_it_does_alone(self):
+        page, _, _ = _lit_page()
+        sheet, outline, place = _on_a_larger_sheet(page, 255)
+
+        flattened = normalize_illumination_gray(sheet, outline)[place]
+
+        alone = normalize_illumination_gray(page).astype(np.int16)
+        assert np.abs(flattened - alone).max() <= 3
+
+    def test_gray_around_the_page_is_lightened_as_much_as_the_page_edge(self):
+        page, _, light = _lit_page()
+        sheet, outline, place = _on_a_larger_sheet(page, 100)
+
+        flattened = normalize_illumination_gray(sheet, outline)
+
+        around = np.ones(sheet.shape, dtype=bool)
+        around[place] = False
+        darkest, lightest = 100 * 255 / (PAPER * np.array([light.max(), light.min()]))
+        assert flattened[around].min() >= darkest - 15
+        assert flattened[around].max() <= lightest + 15
 
     def test_input_is_not_modified(self):
         page, _, _ = _lit_page(150, 120)
@@ -180,8 +246,8 @@ class TestAreaToConsiderMissingImage:
         page, _, _ = _lit_page()
         off_page = [(1000.0, 1000.0), (1100.0, 1000.0), (1100.0, 1100.0)]
 
-        fallback = estimate_background(page, off_page).render(page.shape)
-        whole = estimate_background(page).render(page.shape)
+        fallback = estimate_background(page, off_page)[0].render(page.shape)
+        whole = estimate_background(page)[0].render(page.shape)
 
         np.testing.assert_array_equal(fallback, whole)
 
@@ -254,7 +320,7 @@ def _raised_by_division(gray: np.ndarray, background: np.ndarray) -> np.ndarray:
 
 
 def _normalized_through_a_full_render(gray: np.ndarray) -> np.ndarray:
-    return _raised_by_division(gray, estimate_background(gray).render(gray.shape))
+    return _raised_by_division(gray, estimate_background(gray)[0].render(gray.shape))
 
 
 def _noisy_page(height: int, width: int, seed: int) -> np.ndarray:
@@ -316,10 +382,10 @@ class TestMatchesTheDirectEvaluation:
         rows, columns = np.ogrid[:3003, :2005]
         page = (230 - rows / 60 - 40 * np.exp(-columns / 300)).astype(np.uint8)
         page[600:2400:40, 300:1700] = INK
-        estimated = estimate_background(page).levels_at(page.shape)
+        estimated = estimate_background(page)[0].levels_at(page.shape)
         monkeypatch.setattr(module, "_FIRST_SHRINK", 1)
 
-        in_one_step = estimate_background(page).levels_at(page.shape)
+        in_one_step = estimate_background(page)[0].levels_at(page.shape)
 
         assert 0 < np.abs(estimated - in_one_step).max() < 2
 
@@ -328,7 +394,7 @@ class TestMatchesTheDirectEvaluation:
         # near black into many levels of the page.
         page = _noisy_page(333, 257, seed=1)
         page[:21] = page[-21:] = page[:, :21] = page[:, -21:] = 20
-        surface = estimate_background(page)
+        surface, _ = estimate_background(page)
         assert surface.levels_at(page.shape).min() < -10
 
         applied = np.vstack(
@@ -398,13 +464,13 @@ def test_a_page_cut_from_a_sheet_is_as_light_as_its_own_and_the_sheets_estimate_
     sheets = normalize_illumination_gray(sheet, outline)[area.rows, area.columns]
     lighter = np.maximum(own, sheets)
     difference = flat - lighter
-    # In the first three columns of the shadow the sheet's smooth estimate dips
-    # under the paper still seen there and is held up to it, which darkens them.
-    shadow_begins = slice(615, 618)
+    # Where the shadow begins the sheet's smooth estimate, made from a small copy,
+    # dips under the paper still seen there and is held up to it.
+    shadow_begins = slice(615, 624)
     assert np.abs(np.delete(difference, shadow_begins, axis=1)).max() <= 6
-    assert difference[:, shadow_begins].max() <= 6
-    assert difference[:, shadow_begins].min() >= -16
-    assert np.count_nonzero(flat - own > 20) > 300
+    assert difference[:, shadow_begins].max() <= 10
+    assert difference[:, shadow_begins].min() >= -10
+    assert np.count_nonzero((flat - own)[:, 615:] > 5) > 300
     assert np.count_nonzero(flat - sheets.astype(np.int16) > 20) > 300
 
 
@@ -447,7 +513,7 @@ def test_the_paper_seen_is_read_at_the_centre_of_each_pixel():
 
     levels = module._background_levels(page, None, None, cut)
 
-    surface, seen = module._fitted_background(page, None, None)
+    surface, seen = module.estimate_background(page, None, None)
     assert seen.shape == (300, 225)
     rows, columns = np.arange(300) * 2 + 0.5, np.arange(225) * 2 + 0.5
     fitted = surface.levels_at(page.shape, rows, columns)
