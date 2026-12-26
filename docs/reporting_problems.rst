@@ -37,7 +37,7 @@ Which files to attach
      - What it holds
    * - ``gui-<date>-<time>-<process>.log``
      - One window session. Attach the newest one from the day of the problem.
-   * - ``crash-gui-<date>-<time>-<process>.log``
+   * - ``crash-gui-...`` or ``crash-cli-...``
      - Left behind only when ScanTailor crashed. Attach any with the same date
        and time as the session log.
    * - ``crash-worker-<date>-<time>-<process>.log``
@@ -53,10 +53,7 @@ When ScanTailor starts after a session that did not close normally, its log
 names the earlier file in a line ``previous session did not end cleanly``. That
 earlier file is the one to attach.
 
-ScanTailor keeps the newest ten files of each kind and at most 100 MB in total,
-and deletes older ones when it starts, along with empty crash files of processes
-that have ended. A single session's log is capped at about
-20 MB.
+ScanTailor keeps the newest ten files of each kind and deletes older ones.
 
 Before you attach a log
 ***********************
@@ -74,7 +71,10 @@ The command line
 ****************
 
 ``scantailor-cli run`` and ``scantailor-cli export`` write a log in the same
-folder. Other commands write one only with ``--log-file PATH``, which also
-works for ``run`` and ``export`` to put the log somewhere else, for example in a
-CI job's artefacts. When a command fails unexpectedly, its error message names
-the log file.
+folder. To write it somewhere else, put ``--log-file`` before the command:
+
+.. code-block:: console
+
+   scantailor-cli --log-file PATH run PROJECT
+
+When a command fails, its error message names the log file.

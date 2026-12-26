@@ -30,28 +30,30 @@ Builds for Windows, macOS and Linux are on the [GitHub Releases page](https://gi
 Every build also includes the command line, `scantailor-cli`.
 
 - **Windows:** unzip anywhere and run `ScanTailor.exe`.
-- **macOS:** needs macOS 15 or later. Move `ScanTailor.app` to Applications. The app is not signed by Apple, so macOS blocks the first launch: right-click the app and choose **Open**. If macOS only offers to move it to the Bin, try to open it once, then allow it under **System Settings > Privacy & Security > Open Anyway**. The command line is at `ScanTailor.app/Contents/MacOS/scantailor-cli`. Intel Macs have no build; install with Python instead.
+- **macOS:** needs macOS 15 or later. Move `ScanTailor.app` to Applications. The app is not signed by Apple, so macOS blocks the first launch. Try to open it once, then allow it under **System Settings > Privacy & Security > Open Anyway**. The command line is at `ScanTailor.app/Contents/MacOS/scantailor-cli`. Intel Macs have no build; install with Python instead.
 - **Linux:** needs glibc 2.35 or newer (Ubuntu 22.04 or later). Make the AppImage executable with `chmod +x` and run it; without FUSE, add `--appimage-extract-and-run`. To use it as the command line, start it through a symlink named `scantailor-cli`. If the window does not open, install Qt's X11 libraries (Debian and Ubuntu: `sudo apt install libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libegl1`).
 
 ## Install with Python
 
-pyScanTailor needs Python 3.14. With [uv](https://docs.astral.sh/uv/), which fetches Python 3.14 if you do not have it, run the latest code straight from this repository:
+pyScanTailor needs Python 3.14. With [uv](https://docs.astral.sh/uv/), which fetches Python 3.14 if you do not have it, run the 1.0.0 release straight from this repository:
 
 ```bash
-uvx --from git+https://github.com/adehad/py-scantailor scantailor
+uvx --from git+https://github.com/adehad/py-scantailor@v1.0.0 scantailor
 ```
 
 To keep it installed, with `scantailor` and `scantailor-cli` on your `PATH`:
 
 ```bash
-uv tool install git+https://github.com/adehad/py-scantailor
+uv tool install git+https://github.com/adehad/py-scantailor@v1.0.0
 ```
 
 Or with pip, in a Python 3.14 environment:
 
 ```bash
-pip install git+https://github.com/adehad/py-scantailor
+pip install git+https://github.com/adehad/py-scantailor@v1.0.0
 ```
+
+For the unreleased code on `main`, replace `@v1.0.0` with `@main`.
 
 | Command | Starts |
 | --- | --- |

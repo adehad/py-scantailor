@@ -82,8 +82,8 @@ class ImageTrim(BaseModel):
                 image after the rotation.
 
         Returns:
-            NDArray[np.float64] | None: Four corners, shape (4, 2), in oriented
-            pixels; None when the trim is disabled.
+            numpy.ndarray of numpy.float64 | None: Four corners, shape (4, 2),
+            in oriented pixels; None when the trim is disabled.
         """
         if not self.enabled:
             return None
@@ -113,13 +113,14 @@ def merge_with_trim(
     """Restrict a page outline to the trimmed region.
 
     Args:
-        page_outline (NDArray[np.float64]): Convex polygon of the page, shape (N, 2).
-        trim_area (NDArray[np.float64] | None): Convex polygon of the trimmed
-            region in the same coordinates, or None when nothing is trimmed.
+        page_outline (numpy.ndarray of numpy.float64): Convex polygon of the page,
+            shape (N, 2).
+        trim_area (numpy.ndarray of numpy.float64 | None): Convex polygon of the
+            trimmed region in the same coordinates, or None when nothing is trimmed.
 
     Returns:
-        NDArray[np.float64]: The intersection of both; the page outline itself
-        when there is no trim or the two do not overlap.
+        numpy.ndarray of numpy.float64: The intersection of both; the page
+        outline itself when there is no trim or the two do not overlap.
     """
     if trim_area is None:
         return page_outline

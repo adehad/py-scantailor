@@ -1,9 +1,8 @@
 The six stages
 ##############
 
-Each stage has its own options panel under the stage list. Select a page in the
-thumbnail strip to see the result of the current stage for that page. The stages run
-in this order, and each one works on the result of the stage before it.
+Each stage has its own options under the stage list, and works on the result of
+the stage before it. Select a page to see that stage's result for it.
 
 .. list-table::
    :header-rows: 1
@@ -22,21 +21,15 @@ in this order, and each one works on the result of the stage before it.
    * - :doc:`Margins <margins>`
      - The white space around the content, and the size the pages are matched to.
    * - :doc:`Output <output>`
-     - The output resolution, the binarization, despeckling, zones and dewarping.
+     - The output resolution and mode. Three more pages cover
+       :doc:`black_and_white`, :doc:`zones` and :doc:`dewarping`.
 
 Debug mode
 **********
 
-**Tools > Debug Mode** shows how a stage's automatic detection reached its
-result. While it is on, the views of Split Pages, Deskew, Select Content and
-Output keep the usual view in a **Main** tab and add one tab per intermediate
-image the stage made for the page, such as the binarised page, the masks it
-built and the lines it found. Each tab is named after its step in the
-detection, for example ``bw150`` or ``content``.
-
-The stage detects again for these images even when the page already has its
-values, and keeps the values it had. Every render takes longer while the mode
-is on. ScanTailor starts with it off.
+**Tools > Debug Mode** shows how a stage's detection reached its result. Split
+Pages, Deskew, Select Content and Output then add a tab for each step, which makes
+every render slower.
 
 .. toctree::
    :maxdepth: 1
@@ -47,3 +40,6 @@ is on. ScanTailor starts with it off.
    select_content
    margins
    output
+   black_and_white
+   zones
+   dewarping

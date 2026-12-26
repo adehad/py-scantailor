@@ -54,6 +54,11 @@ PDF export
 
 .. automodule:: scantailor.core.pdf_export
 
+PDF bookmarks and page labels
+-----------------------------
+
+.. automodule:: scantailor.core.pdf_outline
+
 PDF book
 --------
 

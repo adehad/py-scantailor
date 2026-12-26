@@ -38,7 +38,8 @@ def build_marginal_model(
     """Build a model whose curves bend towards the page edges near the binding.
 
     Args:
-        gray (NDArray[np.uint8]): 2-D gray page, the coordinates of the model.
+        gray (numpy.ndarray of numpy.uint8): 2-D gray page, the coordinates of
+            the model.
         content_rect (tuple[float, float, float, float]): (x, y, width, height)
             of the content.
         spine_on_right (bool): True for a single or left page, whose binding is

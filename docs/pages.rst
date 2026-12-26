@@ -5,90 +5,95 @@ Working with pages
    :alt: The thumbnail column with sorting paused
 
 The thumbnail column lists the pages of the project. The buttons above it set the
-page order and how the thumbnails are shown.
+order and the look of the list.
 
-Fix Orientation and Split Pages work on whole scans, so at those two stages the
-column shows one thumbnail per scanned image, and a two-page spread appears once.
-The **Apply to ...** options that count pages, such as **Every other page**, count
-scans there. From Deskew on, each page has its own thumbnail. The current page and
-the selection carry over: a scan is selected when any of its pages is, and going
-on to Deskew selects both pages of a selected scan.
+Fix Orientation and Split Pages work on whole scans, so a two-page spread has one
+thumbnail there. From Deskew on, each page has its own.
 
 .. list-table::
    :header-rows: 1
-   :widths: 30 70
+   :widths: 35 65
 
    * - Control
      - What it does
    * - Sort order list
-     - Chooses how the pages are ordered. The choices depend on the stage shown.
-       See the table below. Each stage keeps its own choice while the project is
-       open.
-   * - Sorting order button
-     - Reverses the chosen order.
-   * - Pause sorting button
-     - Pauses automatic reordering while the thumbnails refresh and shows the pages
-       in project order. Press it again to go back to the chosen order. The
-       selection and the current page are kept.
-   * - Keep current page in view
-     - Scrolls the list to the current page and keeps following it. Scrolling the
-       current page out of view turns it off.
-   * - Navigate through selected pages only
-     - Limits the previous and next page buttons to the selected pages.
-   * - Multi page selection mode
-     - Makes a plain click add or remove a page. See
-       :ref:`selecting-several-pages`.
-   * - Single / multi column display
-     - Switches the thumbnails between one column and several.
-   * - Highlight deviation
-     - Marks the thumbnails of pages that stand out from the others. See
-       :ref:`pages-that-stand-out`.
-   * - Magnify and diminish thumbnails
-     - Change the thumbnail size in steps. Ctrl++ and Ctrl+- do the same.
+     - Chooses the page order. Each stage has its own choices.
+   * - :icon:`lucide/arrow-down-0-1` Sorting order
+     - Reverses the order.
+   * - :icon:`lucide/pause` Pause sorting
+     - Holds the pages in **Natural order** while thumbnails refresh. Press
+       :icon:`lucide/play` the play button to resume.
+   * - :icon:`lucide/eye` Keep current page in view
+     - Scrolls to the current page and follows it.
+   * - :icon:`lucide/list-checks` Navigate through selected pages only
+     - Limits previous and next page to the selection.
+   * - :icon:`lucide/square-check-big` Multi page selection
+     - A plain click adds or removes a page.
+   * - :icon:`lucide/layout-grid` Single/multi column display
+     - One column of thumbnails or several.
+   * - :icon:`lucide/asterisk` Highlight deviation
+     - Marks pages that stand out. See :ref:`pages-that-stand-out`.
+   * - :icon:`lucide/zoom-in` :icon:`lucide/zoom-out` Magnify, diminish
+     - Changes the thumbnail size (:kbd:`Ctrl++`, :kbd:`Ctrl+-`).
+   * - :icon:`lucide/chevron-up` :icon:`lucide/chevron-down` Previous, next page
+     - Moves one page.
+   * - :icon:`lucide/square-arrow-right` Go To Page
+     - Jumps to a page number (:kbd:`Ctrl+G`).
+
+Keyboard
+--------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Keys
+     - What they do
+   * - :kbd:`PgUp` or :kbd:`Q`, :kbd:`PgDown` or :kbd:`W`
+     - Previous and next page. Add :kbd:`Shift` to stay within the selection.
+   * - :kbd:`Home`, :kbd:`End`
+     - First and last page.
+   * - :kbd:`O` :kbd:`E` :kbd:`N` :kbd:`V` :kbd:`K` :kbd:`P`
+     - The six stages, in order.
+   * - :kbd:`+`, :kbd:`-`, mouse wheel
+     - Zoom the page view. :kbd:`0` fits it to the window.
+   * - :kbd:`F5`
+     - Reloads the current page.
 
 Sort orders by stage
 --------------------
 
-Each stage offers its own orders. The first order is always the project order.
+Every stage offers **Natural order** first.
 
 .. list-table::
    :header-rows: 1
    :widths: 25 75
 
    * - Stage
-     - Orders offered
+     - Other orders
    * - Fix Orientation
-     - None. The list stays in project order and the sort controls are hidden.
+     - None. :icon:`lucide/pause` Pause sorting stays, greyed out.
    * - Split Pages
-     - Order by split type. Pages of one type stay in project order among
-       themselves.
+     - By split type.
    * - Deskew
-     - Order by decreasing deviation of the deskew angle from the median. The pages
-       that differ most come first.
+     - By how far the angle is from the median, largest first.
    * - Select Content
-     - Order by increasing width, by increasing height, or by decreasing deviation
-       of the content size from the median.
+     - By width, by height, or by how far the content size is from the median.
    * - Margins
-     - Order by increasing width, by increasing height, or by decreasing deviation
-       of the hard margins from the median.
+     - By width, by height, or by how far the margins are from the median.
    * - Output
-     - Order by completeness. Pages the batch has not written come last.
-
-Pages that the shown stage has not processed yet go to the end of the size and
-deviation orders.
+     - By completeness. Pages the batch has not written come last.
 
 .. screenshot:: thumbnails_incomplete
    :alt: Thumbnails of pages the stage has not processed, marked with a question mark
 
-A question mark marks a page that the shown stage has not processed. Its
-thumbnail is a guess until the stage runs. On the Output stage, a page counts as
-done once a batch has written it.
+A question mark marks a page the shown stage has not processed yet. Its thumbnail
+is a guess until the stage runs.
 
 What the thumbnails show
 ------------------------
 
-Each thumbnail shows the page as the current stage leaves it, with that stage's
-result drawn over it in the colours of the stage's view.
+Each thumbnail shows the page as the current stage leaves it.
 
 .. list-table::
    :header-rows: 1
@@ -97,36 +102,26 @@ result drawn over it in the colours of the stage's view.
    * - Stage
      - Drawn over the thumbnail
    * - Split Pages
-     - The whole image, with each page tinted and the split lines drawn. A half
-       removed from the project is tinted red.
+     - The split lines. A removed half is tinted red.
    * - Deskew
-     - A grid, to judge whether the lines of text are level.
+     - A grid, to judge whether the text is level.
    * - Select Content
-     - The content box, tinted, and the page box when page detection is on.
+     - The content box, and the page box when page detection is on.
    * - Margins
-     - The margins, tinted, around the outlined content. Purple with a dashed
-       border marks a page matched to the size of the others, blue a page left
+     - The margins. Purple marks a page matched to the others' size, blue a page
        at its own size.
 
-Fix Orientation and Output show the page alone.
-
-ScanTailor keeps the thumbnails in ``cache/thumbs`` inside the output folder,
-so a project opened again shows them without drawing every page again. It draws
-a thumbnail again when its page's settings or its scan file change, and when you
-enlarge the thumbnails past the size it was made at. The lines drawn over a
-thumbnail are also redrawn once it is over 1.5 times larger or smaller. The folder
-holds one file per page and stage, and is safe to delete. Removing a page from
-the project deletes its files.
+ScanTailor keeps the thumbnails in ``cache/thumbs`` inside the output folder.
+That folder is safe to delete.
 
 .. _pages-that-stand-out:
 
 Pages that stand out
 --------------------
 
-On Deskew, Select Content and Margins, a red asterisk marks a page whose result
-lies far from the other pages'. A wrong detection usually shows up this way, so
-after a batch you can look at the marked pages first. Order by decreasing
-deviation puts them at the top.
+On Deskew, Select Content and Margins, a red asterisk marks a page whose result is
+far from the other pages'. A wrong detection usually shows up this way, so after a
+batch, look at the marked pages first.
 
 .. list-table::
    :header-rows: 1
@@ -135,25 +130,16 @@ deviation puts them at the top.
    * - Stage
      - What is compared
    * - Deskew
-     - The deskew angle.
+     - The angle.
    * - Select Content
-     - The diagonal of the content box. A page whose content box is empty is
-       always marked.
+     - The diagonal of the content box. An empty box is always marked.
    * - Margins
-     - The diagonal of the hard margins: left plus right against top plus bottom.
+     - The diagonal of the hard margins.
 
-Only pages the stage has processed take part, and nothing is marked while fewer
-than three have. A page is marked when its value is further from the median of
-all pages than both of these:
-
-- the stage's coefficient times the spread of the values, measured so that one
-  bad page does not widen it;
-- the stage's threshold, a percentage of the median.
-
-On values that vary normally, the spread equals the standard deviation, so a
-coefficient of 2 marks about one page in twenty. Both settings are in
-**Tools > Settings**. The **Highlight deviation** button turns the marks off and
-on without redrawing the thumbnails.
+A page is marked when it is further from the median than the stage's coefficient
+times the spread of all pages. A smaller coefficient marks more pages. The
+defaults are 1.5 for Deskew and 0.35 for the other two, and **Tools > Settings**
+changes them. Nothing is marked until three pages have been processed.
 
 .. _selecting-several-pages:
 
@@ -167,25 +153,18 @@ Selecting several pages
    * - Action
      - What it selects
    * - Click
-     - Only that page. With the multi page selection button on, a click adds or
-       removes one page, as Ctrl+click does.
-   * - Ctrl+click
-     - Adds or removes one page. The last selected page stays selected.
-   * - Shift+click
-     - Adds every page from the current page to the clicked one.
+     - Only that page.
+   * - :kbd:`Ctrl` + click
+     - Adds or removes one page.
+   * - :kbd:`Shift` + click
+     - Every page from the current one to the clicked one.
    * - Drag from a page
-     - Selects every page the rectangle from the press to the pointer touches,
-       as a click on the first page would. When that click removes the page, the
-       drag removes the pages it touches instead.
-   * - Ctrl+drag over empty space
-     - Adds every page the rectangle touches. The selection grows and is never
-       replaced.
+     - Every page the rectangle touches.
+   * - :kbd:`Ctrl` + drag over empty space
+     - Adds every page the rectangle touches.
 
-Removing the current page from the selection makes the nearest selected page
-current, looking before it first. Going to another page with the navigation
-buttons or keys selects only that page and turns the multi page selection button
-off. When several pages are selected, ScanTailor first asks whether to cancel the
-selection; **Tools > Settings** can turn the question off.
+Moving to another page with the navigation buttons or keys selects only that page.
+If several were selected, ScanTailor asks first.
 
 Insert, remove and add pages
 ----------------------------
@@ -198,31 +177,27 @@ after the last page to add pages at the end.
 
 .. list-table::
    :header-rows: 1
-   :widths: 30 70
+   :widths: 35 65
 
    * - Menu entry
      - What it does
-   * - Insert before ...
-     - Opens the file dialog and inserts the chosen images before this page.
-   * - Insert after ...
-     - Opens the file dialog and inserts the chosen images after this page.
-   * - Insert here ...
-     - On empty space past the last page, appends the chosen images.
-   * - Remove from project ...
-     - Removes the selected pages after a confirmation. The program never
-       deletes input files.
+   * - :icon:`custom/insert-before` Insert before ...
+     - Inserts the chosen images before this page.
+   * - :icon:`custom/insert-after` Insert after ...
+     - Inserts the chosen images after this page.
+   * - :icon:`custom/insert-here` Insert here ...
+     - On the empty space, adds the images at the end.
+   * - :icon:`lucide/trash-2` Remove from project ...
+     - Removes the selected pages after asking. Your scans are never deleted.
 
 .. screenshot:: remove_pages
    :alt: The removal confirmation with Remove output files too ticked
 
-The removal confirmation has a **Remove output files too** box, which is ticked
-when the confirmation opens. If it is ticked, the program also deletes the output
-files written for the removed pages. Untick it to keep them.
+**Remove output files too** also deletes the pages' output files. Untick it to
+keep them.
 
-When you insert or add files, the program skips images already in the project.
-**File > Add Files ...** appends the chosen images to the end of the project.
-
-You can insert and remove pages only while no batch runs.
+**File > Add Files...** adds images at the end. Images already in the project are
+skipped. You cannot insert or remove pages while a batch runs.
 
 .. _reverse-spread-order:
 
@@ -232,14 +207,10 @@ Reversing the order of two-page spreads
 .. screenshot:: tools_menu
    :alt: The Tools menu with Reverse two-page spread order
 
-**Tools > Reverse two-page spread order** swaps the two halves of a split scan
-between left-to-right and right-to-left reading. The halves change place in the
-page list, and the program renames the output files already written for them to
-match. The project file stores the setting.
-
-Use it when the first half of a spread was numbered on the wrong side. For
-example, the book is read right to left but the project was made as left to
-right.
+:icon:`custom/swap-pages` **Tools > Reverse two-page spread order** swaps the two
+halves of every split scan. Use it when the book reads right to left but the
+project was made left to right, or the other way round. Output files already
+written are renamed to match.
 
 .. _relinking:
 
@@ -249,65 +220,33 @@ Missing folders and relinking
 .. screenshot:: relinking
    :alt: The Relinking dialog with the folder of the sample pages selected
 
-A project stores the paths of its input files and its output folder. If one of
-those folders has moved, the **Relinking** dialog opens when you open the
-project. Cancelling it cancels the opening. You can also open it at any time from
-**Tools > Relinking ...**.
+If a scan folder or the output folder has moved, the **Relinking** dialog opens
+with the project. **Tools > Relinking ...** opens it at any time.
 
-.. list-table::
-   :header-rows: 1
-   :widths: 30 70
+#. Select a missing folder in the list.
+#. Click the part of its path that changed, and choose the new folder.
+#. Press **OK**, then save the project.
 
-   * - Part of the dialog
-     - What it does
-   * - Folder list
-     - Lists the folders to relink: the folders of the input files and the output
-       folder. When the dialog opens with the project, it lists only the missing
-       ones.
-   * - Path display
-     - Shows the path of the selected folder in parts. Click a part to choose the
-       folder that replaces everything up to and including that part.
-   * - Undo
-     - Reverts the last change.
-   * - Error line
-     - Explains why a change was refused. The dialog refuses a change that would
-       merge the files of two folders into one.
-
-Relinking one folder also relinks every listed folder below it. Press OK to apply
-the changes. The project is then marked as changed, so save it to keep the new
-paths.
+Relinking a folder also relinks the folders below it. :icon:`lucide/undo-2`
+**Undo** reverts the last change.
 
 Pages that cannot be loaded
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-When the input file of the current page cannot be read, a warning takes the
-place of the page and its options, at every stage. It names the file.
+If a page's scan cannot be read, a warning naming the file takes the place of the
+page.
 
 .. list-table::
    :header-rows: 1
-   :widths: 30 70
+   :widths: 40 60
 
    * - Cause
-     - What the warning offers
-   * - The file is missing, for example after it was moved or renamed
-     - A **Relinking Tool** link that opens the Relinking dialog. Once you relink
-       the folder, the page loads.
-   * - The file exists but cannot be decoded, for example a damaged or
-       unsupported file
-     - No link, since relinking cannot help. Replace the file, or remove the page
-       from the project.
+     - What to do
+   * - The file is missing
+     - Click the **Relinking Tool** link.
+   * - The file is damaged or unsupported
+     - Replace the file, or remove the page.
 
-Going to a page that loads shows its view again.
-
-Replaced files
-~~~~~~~~~~~~~~
-
-You can replace a scan with another file of the same name, for example a rescan.
-When ScanTailor next reads the file, the project takes the new image's size in
-pixels and is marked as changed, so save it to keep the size. ScanTailor reads
-the file when you go to one of its pages, when it draws the page's thumbnail and
-when a batch runs. ``scantailor-cli run`` reads it too, and saves the project
-when it finishes. The resolution stays as the project holds it, since it may be
-one you set with Fix DPI.
-
-See :mod:`scantailor.core.relinker`.
+You can replace a scan with a new file of the same name, such as a rescan.
+ScanTailor picks up its new size the next time it reads the file. Save the project
+to keep it.
