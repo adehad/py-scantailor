@@ -3,6 +3,9 @@
 ``.. screenshot:: stage3_deskew`` shows ``light/stage3_deskew.png`` or
 ``dark/stage3_deskew.png`` according to the reader's colour scheme (furo hides the
 other one). Screenshots missing on disk fall back to a placeholder image.
+
+``.. screenshot:: deskew_before deskew_after`` puts two side by side, or one above the
+other on a narrow screen. ``:captions: Before | After`` labels them.
 """
 
 import importlib.util
@@ -70,18 +73,52 @@ def generate_missing_screenshots(app: Sphinx) -> None:
 
 
 class Screenshot(SphinxDirective):
-    """Light and dark variants of one screenshot."""
+    """Light and dark variants of one screenshot, or of several in a row."""
 
     required_arguments = 1
-    option_spec: ClassVar = {"alt": directives.unchanged}
+    final_argument_whitespace = True
+    option_spec: ClassVar = {
+        "alt": directives.unchanged,
+        "captions": directives.unchanged,
+    }
 
     def run(self) -> list[nodes.Node]:
-        """Build the pair of image nodes.
+        """Build the images.
 
         Returns:
-            list[nodes.Node]: One paragraph holding the light and the dark image.
+            list[nodes.Node]: One paragraph for a lone screenshot without a caption,
+                otherwise a row with a figure for each.
+
+        Raises:
+            docutils.parsers.rst.DirectiveError: If the captions do not match the
+                screenshots in number.
         """
-        name = self.arguments[0]
+        names = self.arguments[0].split()
+        if len(names) == 1 and "captions" not in self.options:
+            return [nodes.paragraph("", "", *self._images(names[0]))]
+        captions = [
+            text.strip() for text in self.options.get("captions", "").split("|")
+        ]
+        if len(captions) != len(names):
+            raise self.error("Give one caption for each screenshot")
+        row = nodes.container(classes=["screenshot-row"])
+        for name, caption in zip(names, captions, strict=True):
+            row += nodes.figure(
+                "", *self._images(name, caption), nodes.caption("", caption)
+            )
+        return [row]
+
+    def _images(self, name: str, caption: str = "") -> list[nodes.image]:
+        """Build the light and the dark image of one screenshot.
+
+        Args:
+            name (str): Name of the screenshot.
+            caption (str): Its caption, which tells the images of a row apart in
+                their alternative text.
+
+        Returns:
+            list[nodes.image]: Both images.
+        """
         alt = self.options.get("alt", name.replace("_", " "))
         images = []
         for scheme in ("light", "dark"):
@@ -90,11 +127,11 @@ class Screenshot(SphinxDirective):
             images.append(
                 nodes.image(
                     uri=f"/{relative}" if exists else _PLACEHOLDER,
-                    alt=alt,
+                    alt=f"{alt}, {caption}" if caption else alt,
                     classes=["screenshot", f"only-{scheme}"],
                 )
             )
-        return [nodes.paragraph("", "", *images)]
+        return images
 
 
 def setup(app: Sphinx) -> dict[str, bool]:
