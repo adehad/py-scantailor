@@ -85,6 +85,13 @@ _CHAMFER_RATIO = 0.96
 # Bytes of temporaries per pixel of a band: the twice-stretched uint8 image and
 # its int32 labels, the int32 cells and nodes, and the boolean masks.
 _BAND_BYTES_PER_PIXEL = 24
+# A window whose temporaries take no more than this would fit one band of
+# ``row_bands``'s own target. For A4 at the resolution Select Content works at,
+# that band is more than a batch prices the page at, so such a window is cut to
+# the smaller target below. Larger windows are cut in any case, and bands that
+# short would read a tenth more rows of them.
+_SMALL_WINDOW_BYTES = 64 << 20
+_SMALL_WINDOW_BAND_BYTES = 16 << 20
 # Least height of a band in halos. The halo grows with the resolution, and a
 # band's temporaries with its height: fewer halos repeat more of the work on
 # the rows two bands share and hold less at once.
@@ -691,11 +698,15 @@ def _nearest_neighbour_distances(
     claiming = None if claims.all() else claims[page.node_of_component]
     parts: list[_Pairs] = []
     for rows, cols in windows:
+        height = rows.stop - rows.start
+        bytes_per_row = (cols.stop - cols.start) * _BAND_BYTES_PER_PIXEL
+        is_small = height * bytes_per_row <= _SMALL_WINDOW_BYTES
         parts += map_row_bands(
-            rows.stop - rows.start,
+            height,
             halo,
-            (cols.stop - cols.start) * _BAND_BYTES_PER_PIXEL,
+            bytes_per_row,
             partial(_band_pairs, page, claims, claiming, (rows, cols)),
+            band_bytes=_SMALL_WINDOW_BAND_BYTES if is_small else None,
             min_halos=_BAND_HALOS,
         )
     return _merged(parts, claims.size)
