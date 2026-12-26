@@ -29,10 +29,11 @@ DPI = Dpi.uniform(144)
 WIDTH_PX, HEIGHT_PX = 400, 600
 DEPTH = 2.0
 WORD = "HELLO"
-# Page edges that sag in the middle, in source pixels.
+# Page edges that drop towards the right, in source pixels. Levelling them moves
+# the word, which is at the high end, down.
 SPEC = DewarpSpec(
-    top=((20.0, 60.0), (200.0, 20.0), (380.0, 60.0)),
-    bottom=((20.0, 580.0), (200.0, 560.0), (380.0, 580.0)),
+    top=((20.0, 30.0), (200.0, 20.0), (380.0, 160.0)),
+    bottom=((20.0, 560.0), (200.0, 555.0), (380.0, 590.0)),
     depth_perception=DEPTH,
 )
 
@@ -204,8 +205,8 @@ def test_post_deskew_turns_the_text_with_the_picture(tmp_path: Path) -> None:
     plain_box = _word_extent_px(tmp_path / "plain.pdf")
     rotated_box = _word_extent_px(tmp_path / "rotated.pdf")
 
-    # Clockwise about the centre moves a word left of centre up.
-    assert rotated_box[1] < plain_box[1] - 3
+    # Clockwise about the centre moves a word above the centre to the right.
+    assert rotated_box[0] > plain_box[0] + 5
 
 
 def test_short_text_uses_one_generated_font(tmp_path: Path) -> None:

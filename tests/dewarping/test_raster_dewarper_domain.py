@@ -59,11 +59,26 @@ class TestIdentityModel:
         assert upper == pytest.approx(-10.0 / 60.0)
         assert lower == pytest.approx((HEIGHT - 10.0) / 60.0)
 
+    def test_a_heading_above_tilted_text_stays_on_the_sheet(self):
+        page = np.full((1600, 1200), 255, dtype=np.uint8)
+        page[42:58, 200:1000] = 0
+        xs = np.array([100.0, 1100.0])
+        rise = np.array([0.0, 1000.0 * np.tan(np.radians(3.0))])
+        dewarper = CylindricalSurfaceDewarper.from_directrices(
+            np.column_stack([xs, 300.0 + rise]), np.column_stack([xs, 1400.0 + rise])
+        )
+
+        flat = dewarp_image(
+            page, dewarper, (1200, 1600), output_model_domain(dewarper, (1200, 1600))
+        )
+
+        assert (flat < 128).sum() == pytest.approx((page < 128).sum(), rel=0.02)
+
     def test_a_model_without_extent_is_rejected(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         dewarper = _straight_dewarper()
-        monkeypatch.setattr(dewarper, "directrix_bounding_box", lambda: (0, 5, 0, 5))
+        monkeypatch.setattr(dewarper, "levelled_box", lambda: (0, 5, 0, 5))
 
         with pytest.raises(ValueError, match="no extent"):
             output_model_domain(dewarper, (WIDTH, HEIGHT))

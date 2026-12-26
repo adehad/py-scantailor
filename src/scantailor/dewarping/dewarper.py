@@ -262,21 +262,22 @@ class CylindricalSurfaceDewarper:
         """Arc length of a directrix assuming chord length is one."""
         return self._directrix_arc_length
 
-    def directrix_bounding_box(self) -> tuple[float, float, float, float]:
-        """Bounding box of both directrices in image coordinates.
+    def levelled_box(self) -> tuple[float, float, float, float]:
+        """The box both directrices enclose once each lies level at its mean height.
 
         Returns:
-            tuple[float, float, float, float]: (left, top, right, bottom).
+            tuple[float, float, float, float]: (left, top, right, bottom) in image
+                coordinates.
         """
-        points = np.vstack(
-            [
-                self._img_directrix1_intersector.polyline,
-                self._img_directrix2_intersector.polyline,
-            ]
+        first = self._img_directrix1_intersector.polyline
+        second = self._img_directrix2_intersector.polyline
+        xs = np.concatenate([first[:, 0], second[:, 0]])
+        return (
+            float(xs.min()),
+            _mean_height(first),
+            float(xs.max()),
+            _mean_height(second),
         )
-        left, top = points.min(axis=0)
-        right, bottom = points.max(axis=0)
-        return float(left), float(top), float(right), float(bottom)
 
     def map_generatrix(self, crv_x: float) -> Generatrix:
         """Map a generatrix from dewarped to image coordinates.
@@ -517,6 +518,14 @@ class CylindricalSurfaceDewarper:
 
 
 Point = tuple[float, float]
+
+
+def _mean_height(polyline: NDArray[np.float64]) -> float:
+    """Mean y along a polyline, by arc length, which is how a page unrolls."""
+    steps = np.diff(polyline, axis=0)
+    lengths = np.hypot(steps[:, 0], steps[:, 1])
+    middles = (polyline[:-1, 1] + polyline[1:, 1]) / 2.0
+    return float(np.average(middles, weights=lengths))
 
 
 def _apply(homography: Homography, point: Point) -> Point:
