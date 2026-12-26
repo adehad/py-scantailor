@@ -44,7 +44,9 @@ def _may_keep_workers() -> bool:
     )
 
 
-def _working_pool(idle: ProcessPoolExecutor | None) -> ProcessPoolExecutor:
+def _working_pool(
+    idle: ProcessPoolExecutor | None, workers: int
+) -> ProcessPoolExecutor:
     """Return the idle pool, or a new one if there is none or a worker has died."""
     if idle is not None:
         try:
@@ -53,7 +55,7 @@ def _working_pool(idle: ProcessPoolExecutor | None) -> ProcessPoolExecutor:
             logger.warning("an idle worker process died; starting new ones")
         else:
             return idle
-    return spawn_pool(pool_size(None))
+    return spawn_pool(workers)
 
 
 class _BatchWorker(QtCore.QObject):
@@ -105,8 +107,10 @@ class _BatchWorker(QtCore.QObject):
             stages, pages, output_dir = self._arguments
             idle_pool, self.idle_pool = self.idle_pool, None
             pool: ProcessPoolExecutor | None = None
+            # The user may raise the worker limit up to this while the batch runs.
+            workers = pool_size(None)
             try:
-                pool = _working_pool(idle_pool)
+                pool = _working_pool(idle_pool, workers)
                 result = run_batch(
                     stages,
                     pages,
@@ -121,6 +125,7 @@ class _BatchWorker(QtCore.QObject):
                     output_records=self._output_records,
                     page_lister=self._page_lister,
                     executor=pool,
+                    max_workers=workers,
                 )
             except Exception as error:
                 logger.exception("Batch processing failed")

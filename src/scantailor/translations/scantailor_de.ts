@@ -3480,15 +3480,21 @@ Sie sollten sie aus dem Projekt entfernen.</translation>
         <translation>Form</translation>
     </message>
     <message>
-        <location filename="../app/ui/panels/SystemLoadWidget.ui" line="23"/>
+        <location filename="../app/ui/panels/SystemLoadWidget.ui" line="20"/>
         <source>System load</source>
         <translation>Systemauslastung</translation>
     </message>
     <message>
-        <location filename="../app/ui/panels/SystemLoadWidget.ui" line="72"/>
-        <location filename="../app/ui/panels/SystemLoadWidget.ui" line="124"/>
+        <location filename="../app/ui/panels/SystemLoadWidget.ui" line="61"/>
+        <location filename="../app/ui/panels/SystemLoadWidget.ui" line="119"/>
         <source>...</source>
         <translation>...</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/panels/system_load.py" line="65"/>
+        <source>Automatic ({count} on this computer)</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Automatisch ({count} auf diesem Computer)</translation>
     </message>
 </context>
 <context>

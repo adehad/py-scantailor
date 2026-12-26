@@ -20,9 +20,10 @@ from scantailor.core.worker_pool import spawn_pool
 
 
 class _Pool:
-    """A pool with no processes that notes how it was shut down."""
+    """A pool with no processes that notes its size and how it was shut down."""
 
-    def __init__(self) -> None:
+    def __init__(self, workers: int) -> None:
+        self.workers = workers
         self.waited: bool | None = None
 
     def submit(self, *_args: object) -> Any:
@@ -41,6 +42,7 @@ class _Bench:
     Attributes:
         runner (BatchRunner): The runner.
         used (list[_Pool]): The pool of each batch, in order.
+        max_workers (int | None): The worker count the last batch was given.
         room (bool): Whether memory allows idle workers.
         now (float): The time in seconds.
         during_batch (Callable[[], None]): Called on the batch thread.
@@ -50,16 +52,20 @@ class _Bench:
         self._qtbot = qtbot
         self.runner = BatchRunner()
         self.used: list[_Pool] = []
+        self.max_workers: int | None = None
         self.room = True
         self.now = 0.0
         self.during_batch = lambda: None
-        monkeypatch.setattr(batch_runner, "spawn_pool", lambda _size: _Pool())
+        monkeypatch.setattr(batch_runner, "spawn_pool", _Pool)
         monkeypatch.setattr(batch_runner, "room_for_idle_workers", lambda: self.room)
         monkeypatch.setattr(batch_runner, "run_batch", self._run_batch)
         monkeypatch.setattr(batch_runner, "monotonic", lambda: self.now)
 
-    def _run_batch(self, *_args: object, executor: Any, **_kwargs: object) -> Any:
+    def _run_batch(
+        self, *_args: object, executor: Any, max_workers: int, **_kwargs: object
+    ) -> Any:
         self.used.append(executor)
+        self.max_workers = max_workers
         self.during_batch()
         return BatchResult()
 
@@ -105,6 +111,13 @@ def test_the_next_batch_runs_on_the_workers_of_the_last_one(bench):
 
     assert second is first
     assert first.waited is None
+
+
+@pytest.mark.usefixtures("sixteen_processors")
+def test_a_batch_has_workers_for_a_choice_above_the_automatic_number(bench):
+    pool = bench.batch()
+
+    assert pool.workers == bench.max_workers == 16
 
 
 @pytest.mark.parametrize("change", [_turn_off, _fill_memory, _fail])
@@ -191,6 +204,6 @@ def test_a_batch_gets_new_workers_when_an_idle_one_was_killed():
     worker.kill()
     worker.join()
 
-    with batch_runner._working_pool(idle) as pool:
+    with batch_runner._working_pool(idle, 1) as pool:
         assert pool is not idle
         assert pool.submit(os.getpid).result() != pid

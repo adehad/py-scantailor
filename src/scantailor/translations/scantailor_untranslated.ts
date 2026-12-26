@@ -1553,6 +1553,10 @@ You should remove them from the project.</source>
         <source>...</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Automatic ({count} on this computer)</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>ThumbnailSequence</name>

@@ -62,6 +62,15 @@ def test_idle_workers_need_a_quarter_of_the_memory_free(ram, free, stay, monkeyp
     assert worker_pool.room_for_idle_workers() is stay
 
 
+@pytest.mark.parametrize(("processors", "workers"), [(4, 4), (8, 8), (16, 8), (32, 16)])
+def test_the_automatic_count_is_half_the_processors_but_all_of_the_first_eight(
+    processors, workers, monkeypatch
+):
+    monkeypatch.setattr("os.process_cpu_count", lambda: processors)
+
+    assert worker_pool.automatic_workers() == workers
+
+
 _CRASHING_PARENT = """
 import os, sys
 from scantailor.core.worker_pool import spawn_pool

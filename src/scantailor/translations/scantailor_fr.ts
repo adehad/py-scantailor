@@ -3430,16 +3430,22 @@ Vous devriez les retirer du projet.</translation>
         <translation>Formulaire</translation>
     </message>
     <message>
-        <location filename="../app/ui/panels/SystemLoadWidget.ui" line="23"/>
+        <location filename="../app/ui/panels/SystemLoadWidget.ui" line="20"/>
         <source>System load</source>
         <translation>Charge sur le système</translation>
     </message>
     <message>
-        <location filename="../app/ui/panels/SystemLoadWidget.ui" line="72"/>
-        <location filename="../app/ui/panels/SystemLoadWidget.ui" line="124"/>
+        <location filename="../app/ui/panels/SystemLoadWidget.ui" line="61"/>
+        <location filename="../app/ui/panels/SystemLoadWidget.ui" line="119"/>
         <source>...</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>...</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/panels/system_load.py" line="65"/>
+        <source>Automatic ({count} on this computer)</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Automatique ({count} sur cet ordinateur)</translation>
     </message>
 </context>
 <context>

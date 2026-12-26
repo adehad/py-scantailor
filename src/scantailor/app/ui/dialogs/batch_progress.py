@@ -12,8 +12,8 @@ class BatchProgressDialog(QtWidgets.QDialog):
 
     The dialog does not stop the work itself; it asks for it through
     ``stop_requested``. Closing it while the batch runs counts as a stop request.
-    Its system load slider stores the chosen page count in the settings, where
-    the next batch finds it.
+    Its system load control stores a page count the user chose in the settings,
+    where the next batch finds it.
 
     Signals:
         stop_requested: The user asked to stop the batch.
@@ -74,7 +74,7 @@ class BatchProgressDialog(QtWidgets.QDialog):
 
     @property
     def load(self) -> int:
-        """Number of pages the system load slider lets run at once."""
+        """Number of pages the system load control lets run at once."""
         return self._panel.get_load()
 
     @property

@@ -10,7 +10,7 @@ class BatchProcessingLowerPanel(QtWidgets.QWidget):
     """Panel displayed during batch processing operations.
 
     Contains:
-    - System load control (CPU core usage slider)
+    - System load control (how many pages run at once)
     - "Beep when finished" checkbox
 
     Signals:
@@ -74,14 +74,6 @@ class BatchProcessingLowerPanel(QtWidgets.QWidget):
             int: Number of pages processed at once.
         """
         return self._system_load_widget.get_load()
-
-    def set_load(self, value: int) -> None:
-        """Set the system load value.
-
-        Args:
-            value (int): Number of pages to process at once.
-        """
-        self._system_load_widget.set_load(value)
 
     def is_beep_enabled(self) -> bool:
         """Check if beep on finish is enabled.
