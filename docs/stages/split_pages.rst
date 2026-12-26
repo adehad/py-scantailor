@@ -35,6 +35,15 @@ spread goes through the darkest part of it. A tilted spread gets a tilted split
 line. The detection code is in
 :mod:`scantailor.filters.page_split.page_layout_estimator`.
 
+The side of a picture, a ruled frame and a column rule are straight dark lines
+too. ScanTailor doesn't cut along one when blank paper follows the end of the
+line and more print follows that, such as a heading or a page number. A frame
+with no print above or below it looks the same as the edge of a page, so the page
+is still cut there. The same goes for a frame whose paper has a different shade
+inside and outside, as on some ornamental title pages. The other way round, a
+label or stripes on a scanner lid as light as the paper can leave the edges of a
+single page uncut. Set the layout or move the split line by hand for those.
+
 With **Single page with an offcut**, the page is cut where its text starts, or at
 the image edge when no text edge can be found.
 

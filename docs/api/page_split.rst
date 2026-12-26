@@ -20,6 +20,11 @@ Folding lines
 
 .. automodule:: scantailor.filters.page_split.vert_line_finder
 
+Edges in the print
+------------------
+
+.. automodule:: scantailor.filters.page_split.print_edges
+
 Content spans
 -------------
 

@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from scantailor.filters.page_split import vert_line_finder
 from scantailor.filters.page_split.vert_line_finder import find_lines
 
 from . import scan_pages as pages
@@ -246,3 +247,35 @@ def test_a_thin_dark_line_is_found_in_a_100_dpi_scan() -> None:
     xs = [0.5 * (a[0] + b[0]) for a, b in find_lines(page, 100.0)]
 
     assert any(abs(x - 773 / 3) < 4 for x in xs)
+
+
+def test_rules_of_a_table_do_not_take_the_place_of_a_fainter_page_edge():
+    page = pages.blank(1500, 2000)
+    for x in range(300, 1300, 100):
+        page[300:1700, x : x + 5] = 30
+    pages.add_text(page, 300, 1300, 100, 130, seed=1)
+    pages.add_vertical_band(page, 100, 106, 215)
+
+    lines = find_lines(page, 300.0, max_lines=8, spread=False)
+
+    assert [round(0.5 * (a[0] + b[0])) for a, b in lines] == [
+        pytest.approx(103, abs=12)
+    ]
+
+
+def test_a_spread_whose_fold_looks_like_print_gets_its_best_lines_unchecked(
+    monkeypatch,
+):
+    page = pages.blank(3000, 2000)
+    for x, level in ((150, 30), (2850, 60), (1500, 190)):
+        pages.add_vertical_band(page, x, x + 8, level)
+    unchecked = find_lines(page, 300.0, max_lines=2)
+
+    monkeypatch.setattr(
+        vert_line_finder,
+        "ends_inside_the_paper",
+        lambda _page, first, _second, **_: first[0] > 100,
+    )
+
+    assert len(unchecked) == 2
+    assert find_lines(page, 300.0, max_lines=2) == unchecked

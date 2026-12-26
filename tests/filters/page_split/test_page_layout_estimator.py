@@ -1,5 +1,6 @@
 """Layout decisions of the page layout estimator."""
 
+import cv2
 import numpy as np
 import pytest
 from numpy.typing import NDArray
@@ -722,6 +723,9 @@ _FOLDING_CASES = [
     pytest.param(
         "tall", "offcut", [260], ("cut", 0, 260), id="tall_offcut_central_cuts"
     ),
+    pytest.param(
+        "tall", "offcut", [150, 165], ("cut", 165, 500), id="tall_offcut_no_sliver"
+    ),
     pytest.param("wide", "offcut", [], None, id="wide_offcut_no_line"),
     pytest.param("wide", "offcut", [40, 760], ("cut", 40, 760), id="wide_offcut_two"),
     pytest.param("tall", "two", [], None, id="tall_two_no_line"),
@@ -748,16 +752,167 @@ _KINDS = {
 }
 
 
+def _cut_columns(page: np.ndarray, dpi: float = 300.0) -> list[float]:
+    """Find where the automatic layout cuts a page.
+
+    Args:
+        page (np.ndarray): Grayscale page image.
+        dpi (float): Resolution of the page.
+    """
+    layout = estimate_page_layout(page, LayoutType.AUTO_LAYOUT_TYPE, dpi)
+    return [_mid_x(c) for c in (layout.cutter1, layout.cutter2) if c is not None]
+
+
+class TestEdgesInThePrint:
+    @pytest.mark.parametrize("heading_y", [80, 1390], ids=["above", "below"])
+    def test_a_frame_with_a_heading_past_one_end_leaves_the_page_uncut(self, heading_y):
+        page = pages.blank(1000, 1500)
+        cv2.rectangle(page, (150, 250), (820, 1250), 40, 5)
+        pages.add_text(page, 180, 790, 280, 1220, seed=3)
+        pages.add_text(page, 400, 600, heading_y, heading_y + 30, seed=4)
+
+        assert _cut_columns(page) == []
+
+    def test_a_frame_in_a_shaded_margin_leaves_the_page_uncut(self):
+        page = pages.blank(1000, 1500)
+        page[:, :150] -= 15
+        page[:, 820:] -= 15
+        cv2.rectangle(page, (150, 250), (820, 1250), 150, 5)
+        pages.add_text(page, 180, 790, 280, 1220, seed=3)
+        pages.add_text(page, 400, 600, 80, 110, seed=4)
+
+        assert _cut_columns(page) == []
+
+    def test_a_rule_with_print_beyond_it_is_not_the_far_edge_of_the_page(self):
+        page = pages.blank(1000, 1500)
+        page[:, 60:66] = page[:, 400:406] = 60
+        pages.add_text(page, 440, 940, 100, 1400, seed=3)
+
+        assert _cut_columns(page) == pytest.approx([63, 1000], abs=12)
+
+    def test_a_table_whose_rules_touch_an_upright_one_is_not_cut_off(self):
+        page = pages.blank(1000, 1500)
+        page[:, 60:66] = page[:, 330:336] = 60
+        for y in range(100, 1400, 60):
+            page[y : y + 8, 333:900] = 40
+
+        assert _cut_columns(page) == pytest.approx([63, 1000], abs=12)
+
+    def test_a_picture_beyond_a_rule_is_not_cut_off(self):
+        page = pages.blank(1000, 1500)
+        page[:, 60:66] = page[:, 330:336] = 60
+        cv2.ellipse(page, (640, 800), (230, 400), 0, 0, 360, 90, -1)
+
+        assert _cut_columns(page) == pytest.approx([63, 1000], abs=12)
+
+    def test_a_spread_is_cut_at_the_fold_and_not_at_a_picture_nearer_the_centre(self):
+        page = pages.blank(3000, 2000)
+        pages.add_text(page, 200, 1650, 250, 300, seed=1)
+        page[500:1500, 300:1490] = 90
+        pages.add_text(page, 200, 1650, 1700, 1750, seed=2)
+        pages.add_text(page, 1950, 2800, 100, 1900, seed=3)
+        pages.add_vertical_band(page, 1800, 1808, 120)
+
+        assert _cut_columns(page) == pytest.approx([1804, 1804], abs=5)
+
+
+class TestRealEdgesAreKept:
+    """Page edges and folds that end like a line in the print, or nearly so."""
+
+    @pytest.mark.parametrize("mirrored", [False, True], ids=["left", "right"])
+    @pytest.mark.parametrize("bed", [60, pages.LID], ids=["dark bed", "white lid"])
+    def test_a_small_page_in_one_half_of_the_scan(self, bed, mirrored):
+        page = np.full((1500, 1100), bed, dtype=np.uint8)
+        page[200:1100, 80:480] = 230
+        cv2.rectangle(page, (80, 200), (480, 1100), 30, 5)
+        pages.add_text(page, 120, 440, 240, 1060, seed=3)
+        expected = [620, 1020] if mirrored else [80, 480]
+
+        cuts = _cut_columns(page[:, ::-1].copy() if mirrored else page)
+
+        assert cuts == pytest.approx(expected, abs=12)
+
+    def test_a_small_page_with_a_wide_shadow_beside_it(self):
+        page = np.full((1500, 1100), pages.LID, dtype=np.uint8)
+        page[200:1100, 80:480] = 240
+        page[190:1110, 480:600] = np.linspace(115, 255, 120).astype(np.uint8)
+        cv2.rectangle(page, (80, 200), (480, 1100), 100, 5)
+        pages.add_text(page, 120, 440, 240, 1060, seed=3)
+
+        assert _cut_columns(page) == pytest.approx([80, 480], abs=12)
+
+    def test_a_fold_above_a_caption_on_a_white_lid(self):
+        """The right page is empty, so its whitespace would put the cut elsewhere."""
+        page = pages.blank(3000, 2000)
+        pages.add_text(page, 300, 1500, 300, 1600, seed=1)
+        page[150:1750, 1696:1704] = 60
+        pages.add_text(page, 1000, 1600, 1880, 1910, seed=2)
+
+        assert _cut_columns(page) == pytest.approx([1700, 1700], abs=5)
+
+    def test_a_fold_shadow_that_stops_above_the_page_number(self):
+        """The outer edges of the pages do not stand in for the lost fold."""
+        page = np.full((2000, 3000), 60, dtype=np.uint8)
+        page[100:1900, 150:2850] = 245
+        pages.add_text(page, 300, 1500, 200, 1300, seed=1)
+        page[100:1400, 1696:1704] = 100
+        pages.add_text(page, 800, 900, 1750, 1780, seed=2)
+
+        assert _cut_columns(page) == pytest.approx([1700, 1700], abs=5)
+
+    def test_a_page_on_a_stained_white_lid(self):
+        page = pages.page_on_a_white_lid()
+        cv2.circle(page, (550, 1420), 20, 40, -1)
+
+        assert _cut_columns(page) == pytest.approx([150, 950], abs=12)
+
+    def test_a_page_on_a_dusty_white_lid(self):
+        page = pages.page_on_a_white_lid(tilt=1.0)
+        rng = np.random.default_rng(5)
+        for x, y in rng.integers(0, (1100, 1500), (300, 2)).tolist():
+            cv2.circle(page, (x, y), 2, 60, -1)
+
+        assert _cut_columns(page) == pytest.approx([150, 950], abs=12)
+
+    def test_a_large_page_turned_so_that_its_text_reaches_below_the_end_of_an_edge(
+        self,
+    ):
+        page = pages.page_on_a_white_lid(tilt=5.0)
+
+        assert _cut_columns(page, dpi=100.0) == pytest.approx([150, 950], abs=12)
+
+    def test_a_page_on_a_white_lid_with_a_dark_border_at_the_top_and_foot(self):
+        page = pages.page_on_a_white_lid()
+        page[:45] = page[-45:] = 20
+
+        assert _cut_columns(page) == pytest.approx([150, 950], abs=12)
+
+    def test_a_page_on_a_gray_bed_with_a_label_below_it(self):
+        page = pages.page_on_a_white_lid()
+        page[page == pages.LID] = 200
+        pages.add_text(page, 400, 700, 1440, 1470, seed=4)
+
+        assert _cut_columns(page) == pytest.approx([150, 950], abs=12)
+
+    def test_the_shadow_of_a_binding_that_fades_out_down_the_page(self):
+        page = pages.blank(1000, 1500)
+        shadow = np.clip(150 - np.arange(1500) / 6, 0, None).astype(np.uint8)
+        page[:, 90:98] -= shadow[:, None]
+        pages.add_text(page, 200, 900, 150, 1400, seed=3)
+
+        assert _cut_columns(page) == pytest.approx([94, 1000], abs=12)
+
+
 class TestFoldingLineRules:
     """Cutters chosen from the folding lines found, for each requested layout.
 
     A wide image is 800 x 500 and a tall one 500 x 800. One page: lines within
-    0.65 of the half width of the centre leave it uncut, and lines all on one side
-    and at least 0.3 of the half width from the centre reduce to the nearest.
-    Lines on one side with one nearer the centre than that are not reduced, so
-    when any line is beyond the uncut band the page is cut between the outermost
-    lines; a single line is cut against the opposite image edge. Two pages: only
-    lines within 0.6 of the half width of the centre count.
+    0.65 of the half width of the centre leave it uncut. Lines all on one side are
+    the edges of a small page when they lie a quarter of the width apart or more
+    with nothing printed beyond them, as in these empty images. Otherwise they
+    reduce to the innermost that cuts off a quarter of the width or less. A single
+    line is cut against the opposite image edge. Two pages: only lines within 0.6
+    of the half width of the centre count.
     """
 
     @pytest.mark.parametrize(
