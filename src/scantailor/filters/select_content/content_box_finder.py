@@ -67,6 +67,9 @@ _UEPS_PER_ASPECT = 0.4
 
 _MAX_REMOVED_TO_KEPT_AREA = 0.3
 _MIN_REMOVED_SIDE = 6
+# The edge of the paper leaves a strip as long as the page, but too thin to seed a
+# shadow. Beside a lone page number its area says nothing about what would be lost.
+_MAX_EDGE_THICKNESS = min(_HORIZONTAL_SHADOW_SEED[1], _VERTICAL_SHADOW_SEED[0])
 # Shadows and dirt lie beside the page edges, and the dirt further in is a speck.
 # A mark that stays a third of an inch clear of the edges and of all garbage, and
 # has a block a tenth of an inch long, is print such as a page number.
@@ -1100,11 +1103,15 @@ def _trim(
             The rectangle after the decision and whether trimming
             may be retried further in.
     """
+    removed_window = removed.window()
+    in_blocks = blocks[removed_window]
+    ink = content[removed_window] & in_blocks
     too_much = removed.area > _MAX_REMOVED_TO_KEPT_AREA * kept.area
     if (
         too_much
         and removed.width >= _MIN_REMOVED_SIDE
         and removed.height >= _MIN_REMOVED_SIDE
+        and not _is_edge_strip(ink)
     ):
         if dbg is not None:
             dbg.add(
@@ -1112,9 +1119,6 @@ def _trim(
             )
         return area, False
 
-    removed_window = removed.window()
-    in_blocks = blocks[removed_window]
-    ink = content[removed_window] & in_blocks
     if _is_print_clear_of_garbage(ink, in_blocks, removed, garbage):
         if dbg is not None:
             dbg.add(_trim_visualized(blocks, area, (removed, kept), ()), "not_trimmed")
@@ -1161,6 +1165,23 @@ def _trim(
     if dbg is not None:
         dbg.add(_trim_visualized(blocks, area, (removed, kept), ()), "not_trimmed")
     return area, bias < 0.85
+
+
+def _is_edge_strip(ink: NDArray[np.bool_]) -> bool:
+    """Check whether ink to be cut off is as long, thin and solid as a paper edge.
+
+    Args:
+        ink (numpy.ndarray of numpy.bool): Ink in the whole area to be cut off.
+
+    Returns:
+        bool: True when it is.
+    """
+    thickness, length = sorted(ink.shape)
+    return (
+        thickness < _MAX_EDGE_THICKNESS
+        and length >= _GARBAGE_SEGMENT_LENGTH
+        and int(np.count_nonzero(ink)) > _MAX_FILL_FACTOR * ink.size
+    )
 
 
 def _is_print_clear_of_garbage(
