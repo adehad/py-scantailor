@@ -1,5 +1,6 @@
 """The words a plugin found: a box around each on the page, and their text below."""
 
+import bisect
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -18,7 +19,15 @@ _PAGE_SHARE, _TEXT_SHARE = 3, 1
 
 
 class WordsImageView(ImageViewBase):
-    """Shows an output page with a box around each word that was found."""
+    """Shows an output page with a box around each word that was found.
+
+    Words are named by their place in the list given to ``set_words``.
+
+    Signals:
+        word_clicked: The user clicked a box without dragging. Args: the word (int).
+    """
+
+    word_clicked = QtCore.Signal(int)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         """Build the view without a page.
@@ -28,6 +37,8 @@ class WordsImageView(ImageViewBase):
         """
         super().__init__(parent=parent)
         self._words: list[tuple[Word, QRectF]] = []
+        self._marked: int | None = None
+        self._pressed_at: QPointF | None = None
 
     def set_words(self, words: Sequence[Word]) -> None:
         """Mark words on the page.
@@ -45,29 +56,81 @@ class WordsImageView(ImageViewBase):
             )
             for word in words
         ]
+        self._marked = None
         self.update()
 
-    def word_at(self, pos: QPointF) -> Word | None:
+    @property
+    def marked(self) -> int | None:
+        """The word whose box stands out."""
+        return self._marked
+
+    def mark(self, word: int | None) -> None:
+        """Make the box of one word stand out, and scroll to it.
+
+        Args:
+            word (int | None): The word, or None for no word.
+        """
+        self._marked = word
+        if word is not None:
+            box = self.image_to_widget().mapRect(self._words[word][1])
+            shown = self._available_rect()
+            across, down = self.horizontalScrollBar(), self.verticalScrollBar()
+            if box.left() < shown.left() or box.right() > shown.right():
+                off = box.center().x() - shown.center().x()
+                across.setValue(across.value() + round(off))
+            if box.top() < shown.top() or box.bottom() > shown.bottom():
+                off = box.center().y() - shown.center().y()
+                down.setValue(down.value() + round(off))
+        self.update()
+
+    def word_at(self, pos: QPointF) -> int | None:
         """Find the word under a point.
 
         Args:
             pos (QPointF): A point of the viewport.
 
         Returns:
-            Word | None: The topmost word there.
+            int | None: The topmost word there.
         """
         point = self.widget_to_image().map(pos)
-        for word, box in reversed(self._words):
-            if box.contains(point):
-                return word
+        for number in reversed(range(len(self._words))):
+            if self._words[number][1].contains(point):
+                return number
         return None
+
+    def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
+        """Remember where a click may have begun.
+
+        Args:
+            event (QtGui.QMouseEvent): The mouse event.
+        """
+        left = event.button() == Qt.MouseButton.LeftButton
+        self._pressed_at = event.position() if left else None
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
+        """Report a click on a word, unless the page was dragged.
+
+        Args:
+            event (QtGui.QMouseEvent): The mouse event.
+        """
+        super().mouseReleaseEvent(event)
+        start, self._pressed_at = self._pressed_at, None
+        if start is None:
+            return
+        moved = (event.position() - start).manhattanLength()
+        word = self.word_at(event.position())
+        if word is not None and moved < QtWidgets.QApplication.startDragDistance():
+            self.word_clicked.emit(word)
 
     def _paint_overlay(self, painter: QtGui.QPainter) -> None:
         to_widget = self.image_to_widget()
-        for word, box in self._words:
+        for number, (word, box) in enumerate(self._words):
             color, tint = _color_of(word), _color_of(word, _TINT_ALPHA)
             outline = view_color("word_border") if color is None else color
-            pen = QtGui.QPen(outline, 1.5)
+            if number == self._marked:
+                outline.setAlpha(255)
+            pen = QtGui.QPen(outline, 3 if number == self._marked else 1.5)
             pen.setCosmetic(True)
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush if tint is None else tint)
@@ -76,9 +139,10 @@ class WordsImageView(ImageViewBase):
     def _status_tip_at(
         self, widget_pos: QPointF, modifiers: Qt.KeyboardModifier
     ) -> str:
-        word = self.word_at(widget_pos)
-        if word is None:
+        number = self.word_at(widget_pos)
+        if number is None:
             return ""
+        word = self._words[number][0]
         if word.confidence is None:
             return word.text
         return self.tr("{word}, {percent}% sure").format(
@@ -109,7 +173,10 @@ class _LoadTask(QtCore.QRunnable):
 
 
 class WordsPageView(QtWidgets.QSplitter):
-    """An output page above the text found on it."""
+    """An output page above the text found on it.
+
+    Selecting a word in one of them marks it in the other.
+    """
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         """Build the view without a page.
@@ -124,6 +191,11 @@ class WordsPageView(QtWidgets.QSplitter):
         self.text.setObjectName("foundText")
         self.text.setReadOnly(True)
         self.text.setAccessibleName(self.tr("Text of the page"))
+        # Where each word starts and ends in the text.
+        self._spans: list[tuple[int, int]] = []
+        self.image_view.word_clicked.connect(self._select_in_text)
+        self.text.cursorPositionChanged.connect(self._mark_on_page)
+        self.text.viewport().installEventFilter(self)
         self.addWidget(self.image_view)
         self.addWidget(self.text)
         self.setStretchFactor(0, _PAGE_SHARE)
@@ -133,6 +205,20 @@ class WordsPageView(QtWidgets.QSplitter):
         self._file: Path | None = None
         self._signals = _LoadSignals(self)
         self._signals.done.connect(self._on_loaded)
+
+    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        """Mark a clicked word although the text cursor was there already.
+
+        Args:
+            watched (QtCore.QObject): What shows the text.
+            event (QtCore.QEvent): What happened to it.
+
+        Returns:
+            bool: Whether to hide the event from the text.
+        """
+        if event.type() == QtCore.QEvent.Type.MouseButtonRelease:
+            self._mark_on_page()
+        return super().eventFilter(watched, event)
 
     def changeEvent(self, event: QtCore.QEvent) -> None:
         """Colour the text again when the look changes.
@@ -171,14 +257,18 @@ class WordsPageView(QtWidgets.QSplitter):
         self._lines = lines
         self.image_view.set_words([word for line in lines for word in line.words])
         cursor = self.text.textCursor()
+        spans = []
         for number, line in enumerate(lines):
             if number:
                 cursor.insertBlock()
             for place, word in enumerate(line.words):
                 if place:
                     cursor.insertText(" ", QtGui.QTextCharFormat())
+                start = cursor.position()
                 cursor.insertText(word.text, _format_of(word))
+                spans.append((start, cursor.position()))
         self.text.moveCursor(QtGui.QTextCursor.MoveOperation.Start)
+        self._spans = spans
 
     def show_note(self, note: str) -> None:
         """Say why no words are shown.
@@ -192,8 +282,24 @@ class WordsPageView(QtWidgets.QSplitter):
 
     def _clear(self) -> None:
         self._lines = ()
+        self._spans = []
         self.image_view.set_words([])
         self.text.clear()
+
+    def _select_in_text(self, word: int) -> None:
+        start, end = self._spans[word]
+        cursor = self.text.textCursor()
+        cursor.setPosition(start)
+        cursor.setPosition(end, QtGui.QTextCursor.MoveMode.KeepAnchor)
+        self.text.setTextCursor(cursor)
+        self.image_view.mark(word)
+
+    def _mark_on_page(self) -> None:
+        """Mark the word the text cursor is in or beside."""
+        position = self.text.textCursor().position()
+        place = bisect.bisect_right(self._spans, position, key=lambda span: span[0]) - 1
+        found = place >= 0 and position <= self._spans[place][1]
+        self.image_view.mark(place if found else None)
 
     def _on_loaded(self, file: Path, image: QtGui.QImage | Exception) -> None:
         if file != self._file:

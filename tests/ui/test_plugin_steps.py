@@ -806,3 +806,60 @@ def test_pointing_at_a_word_says_what_it_is_and_how_sure_the_plugin_is(
 
     assert point_at(80, 25) == "hello, 71% sure"
     assert "hello" not in point_at(250, 80)
+
+
+def test_clicking_a_box_selects_its_word_in_the_text(qtbot: QtBot, page_view):
+    centre = page_view.image_view.image_to_widget().map(QtCore.QPointF(230, 25))
+
+    qtbot.mouseClick(
+        page_view.image_view.viewport(),
+        QtCore.Qt.MouseButton.LeftButton,
+        pos=centre.toPoint(),
+    )
+
+    cursor = page_view.text.textCursor()
+    assert cursor.selectedText() == "to"
+    assert cursor.selectionStart() == len("to be ")
+    assert page_view.image_view.marked == 2
+
+
+def test_dragging_the_page_from_a_box_selects_nothing(qtbot: QtBot, page_view):
+    viewport = page_view.image_view.viewport()
+    start = page_view.image_view.image_to_widget().map(QtCore.QPointF(105, 25))
+
+    left = QtCore.Qt.MouseButton.LeftButton
+    qtbot.mousePress(viewport, left, pos=start.toPoint())
+    qtbot.mouseRelease(viewport, left, pos=start.toPoint() + QtCore.QPoint(30, 0))
+
+    assert not page_view.text.textCursor().hasSelection()
+    assert page_view.image_view.marked is None
+
+
+def test_clicking_a_word_in_the_text_marks_its_box_and_scrolls_to_it(
+    qtbot: QtBot, page_view
+):
+    view = page_view.image_view
+    view.set_zoom(20)
+    cursor = page_view.text.textCursor()
+    cursor.setPosition(len("to be t"))
+
+    qtbot.mouseClick(
+        page_view.text.viewport(),
+        QtCore.Qt.MouseButton.LeftButton,
+        pos=page_view.text.cursorRect(cursor).center(),
+    )
+
+    assert view.marked == 2
+    centre = view.image_to_widget().map(QtCore.QPointF(230, 25)).toPoint()
+    assert view.viewport().rect().contains(centre)
+
+
+def test_clicking_where_the_text_begins_marks_the_first_word(qtbot: QtBot, page_view):
+    start = page_view.text.cursorRect().center()
+
+    qtbot.mouseClick(
+        page_view.text.viewport(), QtCore.Qt.MouseButton.LeftButton, pos=start
+    )
+
+    assert page_view.text.textCursor().position() == 0
+    assert page_view.image_view.marked == 0
