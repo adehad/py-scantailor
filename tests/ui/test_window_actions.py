@@ -173,7 +173,7 @@ class TestBatchScope:
         window.goLastPage()
         started: list[list] = []
         monkeypatch.setattr(
-            window, "_start_batch", lambda pages, _stage: started.append(pages)
+            window, "_start_batch", lambda pages, _stage, **_: started.append(pages)
         )
 
         window.startBatchProcessing()
@@ -186,7 +186,7 @@ class TestBatchScope:
     ):
         window = settled_window
         window.focusButton.setChecked(False)
-        monkeypatch.setattr(window, "_start_batch", lambda _pages, _stage: None)
+        monkeypatch.setattr(window, "_start_batch", lambda *_, **__: None)
 
         window.startBatchProcessing()
 

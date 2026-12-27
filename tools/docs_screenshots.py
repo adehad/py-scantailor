@@ -70,6 +70,10 @@ SHOT_NAMES = (
     "split_mode_dialog",
     "stage5_margins_alignment",
     "export_pdf_options",
+    "add_plugin_step",
+    "plugin_debug",
+    "plugin_step",
+    "settings_plugins",
 )
 
 

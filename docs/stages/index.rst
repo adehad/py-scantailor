@@ -24,12 +24,29 @@ the stage before it. Select a page to see that stage's result for it.
      - The output resolution and mode. Three more pages cover
        :doc:`black_and_white`, :doc:`zones` and :doc:`dewarping`.
 
+Plugins after Output
+********************
+
+A plugin adds a step after Output. The **+** button beside **Plugins**, below the six
+stages, adds one. A plugin reads the output files and never changes them.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Kind of plugin
+     - What it adds
+   * - :doc:`Finds words </ocr>`
+     - The words on each page, which the exported PDF holds as invisible text.
+
+See :doc:`/plugins` to add, test or write one.
+
 Debug mode
 **********
 
 **Tools > Debug Mode** shows how a stage's detection reached its result. Split
 Pages, Deskew, Select Content and Output then add a tab for each step, which makes
-every render slower.
+every render slower. A plugin can add tabs too. See :doc:`/plugins`.
 
 .. toctree::
    :maxdepth: 1

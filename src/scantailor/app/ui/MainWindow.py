@@ -3,7 +3,7 @@
 import contextlib
 import enum
 import pathlib
-from collections.abc import Callable, Collection, Hashable, Iterable
+from collections.abc import Callable, Collection, Hashable, Iterable, Sequence
 from dataclasses import replace
 from typing import Any, cast
 
@@ -21,11 +21,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from scantailor_plugin import PluginError
 
 from scantailor.__about__ import APP_NAME, __version__
 from scantailor.app.ui import UI_FOLDER, load_ui_widget
 from scantailor.app.ui.batch_runner import BatchRunner
 from scantailor.app.ui.dialogs.about import AboutDialog
+from scantailor.app.ui.dialogs.add_step import AddStepDialog
 from scantailor.app.ui.dialogs.apply_to import (
     DESKEW_OPTIONS,
     DESKEW_TITLE,
@@ -41,6 +43,7 @@ from scantailor.app.ui.dialogs.apply_to import (
     ApplyPageLayoutDialog,
     ApplySelectContentDialog,
     ApplyToDialog,
+    StepPagesDialog,
 )
 from scantailor.app.ui.dialogs.batch_progress import BatchProgressDialog
 from scantailor.app.ui.dialogs.default_params import DefaultParamsDialog
@@ -75,8 +78,10 @@ from scantailor.app.ui.pdf_worker import (
     TextRequest,
     export_pdf_pages,
 )
+from scantailor.app.ui.project_steps import ProjectSteps
 from scantailor.app.ui.retranslation import LanguageChangeWatcher, retranslate_ui
 from scantailor.app.ui.stage_panels import StagePanels
+from scantailor.app.ui.step_panels import StepPanels
 from scantailor.app.ui.thumbnails import PictureSize, ThumbnailListWidget
 from scantailor.app.ui.thumbnails.stage_orders import is_page_incomplete
 from scantailor.app.ui.units_provider import UnitsProvider
@@ -84,7 +89,11 @@ from scantailor.app.ui.utils import get_cwidget
 from scantailor.app.ui.widgets.debug_image_tabs import DebugImageTabs
 from scantailor.app.ui.widgets.error_widget import ErrorWidget, load_failure_message
 from scantailor.app.ui.widgets.processing_indicator import ProcessingIndicator
-from scantailor.app.ui.widgets.stage_list_view import StageListView
+from scantailor.app.ui.widgets.stage_list_view import (
+    FIRST_STEP_ROW,
+    StageListView,
+    StepRow,
+)
 from scantailor.app.ui.widgets.status_bar_panel import StatusBarPanel
 from scantailor.app.ui.window_geometry import (
     restore_window_geometry,
@@ -102,6 +111,7 @@ from scantailor.core.batch import (
     output_file_names,
     rename_split_outputs,
 )
+from scantailor.core.carried_text import remember_text_geometry
 from scantailor.core.debug_images import DebugImages
 from scantailor.core.default_params import apply_default_params
 from scantailor.core.default_params_profiles import (
@@ -117,7 +127,14 @@ from scantailor.core.image_io import ImageLoadError, list_image_pages
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.page_source import DpiOverrides, dpi_overrides_of
 from scantailor.core.pipeline import OutputExtras
-from scantailor.core.project import ImageInfo, ImageMetadata, LayoutDirection, Project
+from scantailor.core.plugins.registry import PluginRegistry
+from scantailor.core.plugins.runner import StepProgress, StepResult
+from scantailor.core.project import (
+    ImageInfo,
+    ImageMetadata,
+    LayoutDirection,
+    Project,
+)
 from scantailor.core.recent_projects import RecentProjects
 from scantailor.core.relinker import Relinker, image_directories
 from scantailor.core.settings import ApplicationSettings, Units
@@ -127,7 +144,7 @@ from scantailor.core.stage_params import (
     restore_stages,
 )
 from scantailor.core.stage_sequence import FilterStage, StageSequence
-from scantailor.core.text_layer import TextGeometry
+from scantailor.core.text_geometry import TextGeometry
 from scantailor.core.xml_compat import import_xml_project_file
 from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.filters.output.params import ApplyGroup, DistortionModelSpec
@@ -399,6 +416,7 @@ class MainWindowManager:
         self.stages = StageSequence()
         self._current_page: PageId | None = None
         self._panels: StagePanels | None = None
+        self._step_panels: StepPanels | None = None
         self._failed_image: ImageId | None = None
         self._thumbnail_widget: QWidget | None = None
         self._welcome_widget: QWidget | None = None
@@ -429,6 +447,15 @@ class MainWindowManager:
         self.batch_runner.failed.connect(self._on_batch_failed)
         self.batch_dialog: BatchProgressDialog | None = None
         self._batch_renders = True
+        self.plugin_steps = ProjectSteps(self.ui)
+        self.plugin_steps.changed.connect(self._on_steps_changed)
+        self.plugin_steps.progress.connect(self._on_step_progress)
+        self.plugin_steps.finished.connect(self._on_steps_finished)
+        self._step_debug: tuple[PageId, DebugImages] | None = None
+        # How many of the steps run after the batch.
+        self._steps_after_batch = 0
+        # The batch whose steps are running.
+        self._batch_before_steps: BatchResult | None = None
         self._beep_when_finished = False
         self.last_batch_result: BatchResult | None = None
         self.pdf_job = PdfJob(self.ui)
@@ -674,6 +701,7 @@ class MainWindowManager:
         )
         self.thumbnails.apply_settings(ApplicationSettings.get_instance())
         self.thumbnails.page_selected.connect(self.page_selected)
+        self.thumbnails.selection_changed.connect(self._on_page_selection_changed)
         self.thumbnails.insert_before_requested.connect(self.insert_images_before)
         self.thumbnails.insert_after_requested.connect(self.insert_images_after)
         self.thumbnails.insert_here_requested.connect(self.insert_images_at_end)
@@ -682,6 +710,8 @@ class MainWindowManager:
         self._wire_thumbnail_controls()
         self._wire_units_menu()
         self.filterList.launch_batch_processing.connect(self.startBatchProcessing)
+        self.filterList.add_step_requested.connect(self._add_step)
+        self.filterList.move_step_requested.connect(self._move_step)
         self._update_welcome_panel()
         self._attach_stages()
         self._update_project_actions()
@@ -878,14 +908,22 @@ class MainWindowManager:
         """Offer the current stages' sort options and incomplete marks."""
         self.thumbnails.bind_stage_sequence(self.stages)
         self.thumbnails.set_incompleteness_provider(self._page_incomplete)
+        self.thumbnails.set_unused_provider(self._page_unused)
+
+    def _page_unused(self, page: PageId) -> bool:
+        """Tell whether the shown plugin step leaves out a page."""
+        panels = self._step_panels
+        return panels is not None and page not in panels.pages.used
 
     def _page_incomplete(self, page: PageId, stage_key: str) -> bool:
-        """Tell whether a stage has no result for a page.
+        """Tell whether the shown plugin step, or else the stage, lacks a page's result.
 
         Output keeps no parameters for a page that a batch rendered with the
         default settings, so a page whose written geometry is on record counts as
         done.
         """
+        if self._step_panels is not None:
+            return page in self._step_panels.pages.waiting
         stage = FilterStage(int(stage_key))
         if not is_page_incomplete(self.stages, stage, page):
             return False
@@ -1184,7 +1222,9 @@ class MainWindowManager:
         self, current: QtCore.QModelIndex, _previous: QtCore.QModelIndex
     ) -> None:
         """Track stage changes made by clicking the filter list."""
-        if current.isValid():
+        if current.row() >= FIRST_STEP_ROW:
+            self._show_step(current.row() - FIRST_STEP_ROW)
+        elif current.isValid():
             self.curFilter = current.row()
             self._show_stage()
 
@@ -1198,13 +1238,7 @@ class MainWindowManager:
         panels = self._panels
         if panels and panels.stage == stage and panels.sequence is self.stages:
             return
-        previous = panels.stage if panels and panels.sequence is self.stages else None
-        self._discard_panels()
-        if previous is not None:
-            self._propagate_between_stages(previous, stage)
-        if stage > FilterStage.PAGE_SPLIT and self.project is not None:
-            self._adopt_stored_page_counts([info.id for info in self.project.images])
-        self.thumbnails.set_stage(str(int(stage)), stage.lists_images)
+        self._leave_stage_for(stage)
         panels = StagePanels(stage, self.stages, self.ui)
         panels.set_source_cache(self.renderer.sources)
         panels.set_dpi_overrides(self._dpi_overrides)
@@ -1232,13 +1266,227 @@ class MainWindowManager:
             )
         if panels.stage == FilterStage.PAGE_LAYOUT:
             self._connect_margins_panel(cast(Any, panels.options))
-        self.optionsFrameLayout.addWidget(panels.options)
-        self.imageFrameLayout.addWidget(panels.view)
-        self.imageFrameLayout.setCurrentWidget(panels.view)
+        self._place_panels(panels)
         self._panels = panels
         if self._welcome_widget is not None:
             self.imageFrameLayout.setCurrentWidget(self._welcome_widget)
         self._show_current_page()
+
+    def _leave_stage_for(self, stage: FilterStage) -> None:
+        """Remove the shown panels and bring the pages up to another stage.
+
+        Args:
+            stage (FilterStage): The stage whose pages are shown next.
+        """
+        panels = self._panels
+        previous = panels.stage if panels and panels.sequence is self.stages else None
+        leaves_step = self._step_panels is not None
+        self._discard_panels()
+        if previous is not None:
+            self._propagate_between_stages(previous, stage)
+        if stage > FilterStage.PAGE_SPLIT and self.project is not None:
+            self._adopt_stored_page_counts([info.id for info in self.project.images])
+        self.thumbnails.set_stage(str(int(stage)), stage.lists_images)
+        if leaves_step:
+            self.thumbnails.refresh_marks()
+
+    def _place_panels(self, panels: StagePanels | StepPanels) -> None:
+        self.optionsFrameLayout.addWidget(panels.options)
+        self.imageFrameLayout.addWidget(panels.view)
+        self.imageFrameLayout.setCurrentWidget(panels.view)
+
+    def _show_step(self, step: int) -> None:
+        """Show a plugin step, which works on the pages Output wrote.
+
+        Args:
+            step (int): Its place in the project's list, from 0.
+        """
+        if self._step_panels is not None and self._step_panels.step == step:
+            return
+        self.curFilter = int(FilterStage.OUTPUT)
+        self._leave_stage_for(FilterStage.OUTPUT)
+        panels = StepPanels(self.plugin_steps, step, self.ui)
+        panels.run_requested.connect(self._run_step_on_pages)
+        panels.options.plugins_requested.connect(self._open_plugin_settings)
+        panels.options.pages_requested.connect(self._choose_step_pages)
+        panels.options.remove_requested.connect(self._remove_step)
+        panels.options.set_selected(len(self.selectedPages()))
+        self._place_panels(panels)
+        self._step_panels = panels
+        self._refresh_step_pages()
+        self._show_current_page()
+
+    def _refresh_steps(self) -> None:
+        """Show the steps as they are now, after they or the plugins changed."""
+        self._refresh_step_rows()
+        if self._step_panels is not None:
+            self._step_panels.show_step()
+            self._refresh_step_pages()
+            self._step_panels.show_result()
+
+    def _refresh_step_pages(self) -> None:
+        """Look again at which pages the shown step uses and has run on."""
+        panels = self._step_panels
+        if panels is None:
+            return
+        pages = self.plugin_steps.pages_of(panels.step, self._output_files())
+        panels.show_pages(pages)
+        self.thumbnails.refresh_marks()
+
+    def _refresh_step_rows(self) -> None:
+        if self.project is None:
+            self.filterList.set_steps(None)
+            return
+        self.filterList.set_steps(
+            [
+                StepRow(state.name, state.detail, state.problem)
+                for state in self.plugin_steps.states()
+            ]
+        )
+
+    def _on_steps_changed(self) -> None:
+        self.modified = True
+        self._refresh_step_rows()
+        self._refresh_step_pages()
+
+    def _select_step(self, step: int) -> None:
+        model = self.filterList.model()
+        self.filterList.setCurrentIndex(model.index(FIRST_STEP_ROW + step, 0))
+
+    def _add_step(self) -> None:
+        """Let the user pick the plugin of a new step."""
+        try:
+            plugins = [p for p in PluginRegistry.load().plugins if p.enabled]
+        except PluginError as error:
+            QMessageBox.warning(self.ui, self.tr("Plugins"), str(error))
+            return
+        used = {step.plugin for step in self.plugin_steps.steps}
+        dialog = AddStepDialog(plugins, used, self.ui)
+        dialog.plugins_requested.connect(self._open_plugin_settings)
+        if self._run_dialog(dialog):
+            self._select_step(self.plugin_steps.add(dialog.plugin_id()))
+
+    def _move_step(self, step: int, place: int) -> None:
+        """Move a step and show it.
+
+        Args:
+            step (int): Its place in the project's list, from 0.
+            place (int): Its new place.
+        """
+        if self.plugin_steps.is_running or self.batch_is_running:
+            return
+        if self._step_panels is not None and self._step_panels.step == step:
+            self._step_panels.step = place
+        elif self._step_panels is not None:
+            # These belong to a step that may get another number.
+            self._discard_panels()
+        self.plugin_steps.move(step, place)
+        self._select_step(place)
+        self._show_step(place)
+
+    def _choose_step_pages(self) -> None:
+        """Ask which pages the shown step runs on."""
+        page, panels = self._current_page, self._step_panels
+        if page is None or panels is None:
+            return
+        dialog = StepPagesDialog(
+            page,
+            self.pages(),
+            self.selectedPages(),
+            self.ui,
+            pages_now=len(panels.pages.used) if panels.pages.limited else None,
+        )
+        if self._run_dialog(dialog) and not dialog.keeps_pages:
+            everything = dialog.scope == propagation.ApplyScope.ALL_PAGES
+            pages = None if everything else dialog.pages()
+            self.plugin_steps.set_pages(panels.step, pages)
+            panels.show_result()
+
+    def _on_page_selection_changed(self, pages: list[PageId]) -> None:
+        if self._step_panels is not None:
+            self._step_panels.options.set_selected(len(pages))
+
+    def _remove_step(self) -> None:
+        """Remove the shown step and show the one that takes its place."""
+        if self._step_panels is None:
+            return
+        step = self._step_panels.step
+        self._select_stage_row(int(FilterStage.OUTPUT))
+        self.plugin_steps.remove(step)
+        if left := len(self.plugin_steps.steps):
+            self._select_step(min(step, left - 1))
+
+    def _output_files(self) -> dict[PageId, pathlib.Path]:
+        """Return where the output file of every page is, or will be."""
+        project = self.project
+        if project is None:
+            return {}
+        pages = project.get_pages()
+        names = output_file_names(
+            pages, project.layout_direction, project.output_file_label_map()
+        )
+        return {page: project.output_directory / names[page] for page in pages}
+
+    def _run_step_on_pages(self) -> None:
+        """Run the shown step on the selected pages, whether it uses them or not."""
+        page, panels = self._current_page, self._step_panels
+        if page is None or panels is None:
+            return
+        selected = self.selectedPages()
+        if len(selected) < 2:
+            selected = [page]
+        outputs = self._output_files()
+        files = {
+            file: number
+            for number, (each, file) in enumerate(outputs.items(), 1)
+            if each in {*selected} and file.is_file()
+        }
+        if left_out := len(selected) - len(files):
+            text = self.tr("Pages without output yet, which were left out: {count}")
+            get_cwidget(self.ui, QtWidgets.QStatusBar, "statusBar").showMessage(
+                text.format(count=left_out), 10000
+            )
+        if files:
+            debug = DebugImages() if self.debug and len(selected) == 1 else None
+            self._step_debug = None if debug is None else (page, debug)
+            self._start_steps(
+                1, lambda: self.plugin_steps.try_out(panels.step, files, debug)
+            )
+
+    def _start_steps(self, count: int, start: Callable[[], None]) -> None:
+        try:
+            start()
+        except PluginError as error:
+            self._on_steps_finished(
+                [StepResult(problem=str(error)) for _ in range(count)]
+            )
+            return
+        self.filterList.set_steps_movable(False)
+        if self._step_panels is not None:
+            self._step_panels.options.set_running(True)
+
+    def _on_step_progress(self, number: int, progress: StepProgress) -> None:
+        if self._batch_before_steps is not None and self.batch_dialog is not None:
+            self.batch_dialog.show_step(number, progress)
+
+    def _on_steps_finished(self, results: list[StepResult]) -> None:
+        batch, self._batch_before_steps = self._batch_before_steps, None
+        self.filterList.set_steps_movable(True)
+        self._refresh_step_rows()
+        if self._step_panels is not None:
+            self._step_panels.show_step()
+        if batch is not None:
+            self._end_batch(batch, results)
+        elif self._step_panels is not None:
+            self._refresh_step_pages()
+            self._step_panels.show_result()
+        debug, self._step_debug = self._step_debug, None
+        if debug is not None:
+            self._show_debug_images(self._step_panels, *debug)
+        problem = next((result.problem for result in results if result.problem), "")
+        dialog = self.batch_dialog if batch is not None else None
+        if problem and (dialog is None or not dialog.isVisible()):
+            QMessageBox.warning(self.ui, self.tr("Plugins"), problem)
 
     def _removed_halves_of(self, image_id: ImageId) -> tuple[bool, bool]:
         """Return whether the left and the right half of an image were removed."""
@@ -1366,6 +1614,7 @@ class MainWindowManager:
         self._current_page = target
         if target is not None:
             self.thumbnails.set_current_page(target)
+        self._refresh_step_pages()
         if target != previous:
             self._update_auto_save_timer()
             self._show_current_page()
@@ -1459,8 +1708,9 @@ class MainWindowManager:
             _LOG.exception("The oblique default could not be stored")
 
     def _discard_panels(self) -> None:
-        """Remove the widgets of the stage that is being left."""
-        panels, self._panels = self._panels, None
+        """Remove the widgets of the stage or step that is being left."""
+        panels = self._panels or self._step_panels
+        self._panels = self._step_panels = None
         self._failed_image = None
         if panels is None:
             return
@@ -1482,6 +1732,11 @@ class MainWindowManager:
     def _show_current_page(self) -> None:
         """Point the stage panels at the current page and render it."""
         self._update_status_bar()
+        if self._step_panels is not None:
+            page = self._current_page
+            file = self._output_files().get(page) if page is not None else None
+            written = file is not None and file.is_file()
+            self._step_panels.show_page(page, file if written else None)
         panels = self._panels
         if panels is None:
             return
@@ -1555,7 +1810,7 @@ class MainWindowManager:
 
     def _set_render_pending(self, pending: bool) -> None:
         self._render_pending = pending
-        self.processing_indicator.set_active(pending or self.batch_runner.is_running)
+        self.processing_indicator.set_active(pending or self.batch_is_running)
 
     def _is_output_ready(self) -> bool:
         """Whether the Output stage may render the current page.
@@ -1683,14 +1938,23 @@ class MainWindowManager:
         self._request_render()
 
     def _on_debug_images_found(self, page_id: PageId, images: DebugImages) -> None:
-        """Show the stage view beside the images of its render, or close them.
+        self._show_debug_images(self._panels, page_id, images)
+
+    def _show_debug_images(
+        self,
+        panels: StagePanels | StepPanels | None,
+        page_id: PageId,
+        images: DebugImages,
+    ) -> None:
+        """Show the page view beside the images of how it was made, or close them.
 
         Args:
-            page_id (PageId): The page the render was for.
-            images (DebugImages): The render's images; this method owns them
+            panels (StagePanels | StepPanels | None): What the images belong to, or
+                None when it is no longer on screen.
+            page_id (PageId): The page the images are of.
+            images (DebugImages): Images of a render or a plugin; this method owns them
                 from now on and closes them when they are not shown.
         """
-        panels = self._panels
         if (
             panels is None
             or page_id != self._current_page
@@ -1818,6 +2082,7 @@ class MainWindowManager:
         self.pauseSortingBtn.setEnabled(loaded)
         if not loaded:
             self.pauseSortingBtn.setChecked(False)
+        self._refresh_steps()
 
     def tr(self, source_text: str, disambiguation: str | None = None) -> str:
         """Translate text of this window in the context lupdate files it under.
@@ -2133,26 +2398,44 @@ class MainWindowManager:
     def startBatchProcessing(self) -> None:
         """Run every page, in display order, up to the selected stage.
 
-        Only a batch from Output renders and writes files, as upstream does.
+        Only a batch from Output renders and writes files, as upstream does. One
+        from a plugin step does the same and then runs the steps up to that one.
         """
         project = self.project
-        if project is None or self.batch_runner.is_running:
+        if project is None or self.batch_is_running:
+            return
+        panels = self._step_panels
+        steps = 0 if panels is None else panels.step + 1
+        if problem := self.plugin_steps.problem_of(steps):
+            QMessageBox.warning(self.ui, self.tr("Plugins"), problem)
             return
         self.focusButton.setChecked(True)
-        self._start_batch(self._batch_pages(), FilterStage(self.curFilter))
+        self._start_batch(self._batch_pages(), FilterStage(self.curFilter), steps=steps)
+
+    @property
+    def batch_is_running(self) -> bool:
+        """Whether a batch, or the plugins that follow it, are running."""
+        return self.batch_runner.is_running or self._batch_before_steps is not None
 
     def _start_batch(
-        self, pages: list[PageId], end_stage: FilterStage = FilterStage.OUTPUT
+        self,
+        pages: list[PageId],
+        end_stage: FilterStage = FilterStage.OUTPUT,
+        *,
+        steps: int = 0,
     ) -> None:
         """Process ``pages`` up to ``end_stage`` in the background.
 
         Args:
             pages (list[PageId]): Pages to process, in order.
             end_stage (FilterStage): Last stage to run; only Output writes files.
+            steps (int): How many of the project's plugin steps run afterwards.
         """
         project = self.project
-        if project is None or self.batch_runner.is_running or not pages:
+        if project is None or self.batch_is_running or not pages:
             return
+        self.plugin_steps.stop_and_wait()
+        self._steps_after_batch = steps
         self._cancel_render()
         self._set_batch_ui(True)
         if self.batch_dialog is not None:
@@ -2162,6 +2445,7 @@ class MainWindowManager:
         # The batch would number same-named scans by its own page order.
         project.register_output_file_labels()
         dialog = BatchProgressDialog(len(pages), self.ui, renders=renders)
+        dialog.set_steps([s.name for s in self.plugin_steps.states()[:steps]])
         dialog.beep_when_finished = self._beep_when_finished
         dialog.stop_requested.connect(self.stopBatchProcessing)
         dialog.load_changed.connect(self._on_batch_load_changed)
@@ -2181,14 +2465,18 @@ class MainWindowManager:
         )
 
     def stopBatchProcessing(self) -> None:
-        """Stop starting new pages; pages already running finish."""
+        """Stop starting new pages; pages already running finish, plugins do not."""
+        self._steps_after_batch = 0
         self.batch_runner.cancel()
+        self.plugin_steps.stop()
 
     def _abort_batch(self) -> None:
         """Stop the batch and wait for its thread, so settings are free to change."""
+        self._steps_after_batch = 0
         if self.batch_runner.is_running:
             self.batch_runner.cancel()
             self.batch_runner.wait()
+        self.plugin_steps.stop_and_wait()
 
     def _set_batch_ui(self, in_progress: bool) -> None:
         """Lock the stage controls and page view while the worker owns the settings.
@@ -2246,35 +2534,52 @@ class MainWindowManager:
             self.project.forget_output_records(result.replaced)
             self.project.set_output_records(result.output_records)
             self._refresh_written_output()
-            for page, info in result.render_info.items():
-                self.project.set_text_geometry(
-                    page,
-                    TextGeometry.of(
-                        info.transformation,
-                        info.output_dpi,
-                        dewarped=info.was_dewarped,
-                        dewarp=info.dewarp,
-                    ).model_dump(mode="json"),
-                )
+            remember_text_geometry(self.project, result.render_info)
+        steps, self._steps_after_batch = self._steps_after_batch, 0
+        if steps and self.project is not None:
+            self._adopt_stored_page_counts(result.reached_images())
+            files = {
+                page: file if file.is_file() else None
+                for page, file in self._output_files().items()
+            }
+            self._batch_before_steps = result
+            chosen = self.plugin_steps.steps[:steps]
+            self._start_steps(steps, lambda: self.plugin_steps.start(chosen, files))
+        else:
+            self._end_batch(result)
+
+    def _end_batch(self, result: BatchResult, steps: Sequence[StepResult] = ()) -> None:
+        """Unlock the window and show how the batch, and any plugins after it, went.
+
+        Args:
+            result (BatchResult): The finished batch.
+            steps (Sequence[StepResult]): What the plugins did, none when they did
+                not run.
+        """
         self._set_batch_ui(False)
         if self.batch_dialog is not None:
             self._beep_when_finished = self.batch_dialog.beep_when_finished
-            self.batch_dialog.finish(result)
+            self.batch_dialog.finish(result, steps)
         if self.project is None:
             return
         if result.detected or result.written or result.failed:
             self.modified = True
         self._adopt_stored_page_counts(result.reached_images())
+        self._refresh_step_pages()
         self._invalidate_thumbnails()
         self._remember_aggregate_size()
+        if self._step_panels is not None:
+            self._show_current_page()
         self._request_render(visit=True)
         self._run_deferred_auto_save()
-        if not result.cancelled:
+        if not result.cancelled and not any(step.cancelled for step in steps):
             self._announce_batch_completed()
             self.goFirstPage()
 
     def _on_batch_failed(self, message: str) -> None:
+        self._steps_after_batch = 0
         self._set_batch_ui(False)
+        self._refresh_step_pages()
         self._run_deferred_auto_save()
         _LOG.warning(f"Batch processing failed: {message}")
         self._request_render(visit=True)
@@ -2313,7 +2618,7 @@ class MainWindowManager:
         The pages go to ``<stem>_pages`` beside the PDF, which is also the output
         folder's parent. Cancelling at any step leaves the open project alone.
         """
-        if self.pdf_job.is_running or self.batch_runner.is_running:
+        if self.pdf_job.is_running or self.batch_is_running:
             return
         if not self._close_project_interactive():
             return
@@ -2340,35 +2645,46 @@ class MainWindowManager:
     def exportPdf(self, _checked: bool = False) -> None:
         """Write the processed pages of the project to one PDF in the background."""
         project = self.project
-        if project is None or self.batch_runner.is_running or self.pdf_job.is_running:
+        if project is None or self.batch_is_running or self.pdf_job.is_running:
             return
-        pages = project.get_pages()
-        if not pages:
+        files = self._output_files()
+        if not files:
             return
-        names = output_file_names(
-            pages, project.layout_direction, project.output_file_label_map()
-        )
-        files = {page: project.output_directory / names[page] for page in pages}
-        unprocessed = [page for page in pages if not files[page].is_file()]
+        unprocessed = [page for page, file in files.items() if not file.is_file()]
         if unprocessed:
-            if self.run_batch_prompt(len(unprocessed), len(pages)):
+            if self.run_batch_prompt(len(unprocessed), len(files)):
                 self._start_batch(unprocessed)
             return
         can_carry_text = any(source.is_available for source in self.pdf_sources)
         dialog = self.pdf_export_dialog_factory(
             self._default_pdf_path(), can_carry_text, self.ui
         )
+        steps = list(self.plugin_steps.steps)
+        if steps:
+            names = [state.name for state in self.plugin_steps.states()]
+            dialog.offer_plugins(names, self.plugin_steps.problem_of(len(steps)))
         accepted = dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted
         options = dialog.options()
         dialog.deleteLater()
         if not accepted:
             return
         request = self._pdf_export_request(files, options)
+        run = None
+        if options.run_plugins:
+            self.plugin_steps.stop_and_wait()
+            try:
+                run = self.plugin_steps.prepare(steps)
+            except PluginError as error:
+                QMessageBox.warning(self.ui, self.tr("Plugins"), str(error))
+                return
+            request = replace(request, steps=run, step_files=files)
         self._run_pdf_job(
             self.tr("Export PDF"),
             lambda report, cancel: export_pdf_pages(request, report, cancel),
             self._on_pdf_exported,
         )
+        if run is not None and self._pdf_progress is not None:
+            self._pdf_progress.cancel_requested.connect(run.cancel)
 
     def _default_pdf_path(self) -> pathlib.Path:
         """Return where the exported PDF goes unless the user picks another place."""
@@ -2449,6 +2765,14 @@ class MainWindowManager:
         )
         if result.text_pages:
             message += self.tr(" ({count} with text)").format(count=result.text_pages)
+        if result.plugin_failures:
+            message += self.tr(". Plugins failed on {count} pages, see the log").format(
+                count=result.plugin_failures
+            )
+        for text in result.plugin_documents:
+            message += f". {text}"
+        if self._step_panels is not None:
+            self._step_panels.show_result()
         get_cwidget(self.ui, QtWidgets.QStatusBar, "statusBar").showMessage(
             message, 10000
         )
@@ -2481,6 +2805,7 @@ class MainWindowManager:
         if dialog is not None:
             dialog.close_finished()
             dialog.deleteLater()
+        self._refresh_step_pages()
         return on_done
 
     def _on_pdf_progress(self, done: int, total: int, text: str) -> None:
@@ -2868,13 +3193,23 @@ class MainWindowManager:
 
     def openSettingsDialog(self) -> None:
         """Open settings dialog."""
+        self._open_settings()
+
+    def _open_plugin_settings(self) -> None:
+        self._open_settings(at_plugins=True)
+
+    def _open_settings(self, *, at_plugins: bool = False) -> None:
         settings = ApplicationSettings.get_instance()
         dialog = SettingsDialog(settings, self.ui)
+        if at_plugins:
+            dialog.show_plugins()
         dialog.settings_changed.connect(
             lambda: self._apply_thumbnail_settings(settings)
         )
         dialog.settings_changed.connect(self.batch_runner.review_idle_workers)
         self._run_dialog(dialog)
+        self.plugin_steps.forget_failures()
+        self._refresh_steps()
 
     def openDefaultParamsDialog(self) -> None:
         """Open default params dialog."""
@@ -3136,6 +3471,7 @@ class MainWindowManager:
         self.renderer.sources.clear()
         self._thumbnail_epoch += 1
         self.project = project
+        self.plugin_steps.set_project(project)
         self._refresh_dpi_overrides()
         self.stages = stages
         self._bind_thumbnail_stages()
@@ -3353,6 +3689,7 @@ class MainWindowManager:
         release_thumbnail_memory()
         self._thumbnail_epoch += 1
         self.project = None
+        self.plugin_steps.set_project(None)
         self._refresh_dpi_overrides()
         self.stages = StageSequence()
         self._bind_thumbnail_stages()

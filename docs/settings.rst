@@ -109,6 +109,9 @@ into ``config``. They are in:
 Portable mode does not work with the AppImage, because it runs from a read-only
 folder.
 
+The **Plugins** tab adds, enables and tests plugins. Its changes apply at once. See
+:doc:`plugins`.
+
 Default parameters
 ------------------
 

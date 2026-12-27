@@ -168,6 +168,17 @@ def test_a_tiny_graphics_state_scale_keeps_its_precision(tmp_path):
     assert _first_char_box(output) == pytest.approx(_first_char_box(source), abs=0.05)
 
 
+def test_a_text_block_that_shows_nothing_gives_no_text_layer(tmp_path):
+    source = tmp_path / "source.pdf"
+    pdf = pikepdf.Pdf.new()
+    page = pdf.add_blank_page(page_size=(PAGE_WIDTH_PT, PAGE_HEIGHT_PT))
+    page.Contents = pdf.make_stream(b"BT 40 200 Td ET")
+    pdf.save(source)
+    xform = ImageTransformation.from_size(400, 600, SOURCE_DPI)
+
+    assert build_text_layer(source, 0, xform, SOURCE_DPI, SOURCE_DPI) is None
+
+
 def test_a_cropbox_offsets_the_text_like_the_rendered_page(tmp_path):
     source = tmp_path / "source.pdf"
     _write_source_pdf(source, cropbox=(20, 30, 180, 270))

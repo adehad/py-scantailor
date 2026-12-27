@@ -115,6 +115,22 @@ class DebugImages:
             with self._lock:
                 self._images = [kept for kept in self._images if kept is not entry]
 
+    def add_file(self, path: Path, label: str) -> None:
+        """Record a PNG file that something else wrote, and take it over.
+
+        Args:
+            path (pathlib.Path): The file, which is moved.
+            label (str): Name of the step, shown as the tab title.
+        """
+        try:
+            with self._lock:
+                directory = self._ensure_directory()
+                target = directory / f"{len(self._images):03d}.png"
+                shutil.move(path, target)
+                self._images.append(DebugImage(label, target))
+        except OSError as error:
+            logger.debug("Debug image {!r} not kept: {}", label, error)
+
     @property
     def images(self) -> tuple[DebugImage, ...]:
         """The recorded images, oldest first."""

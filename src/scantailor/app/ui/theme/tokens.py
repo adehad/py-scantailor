@@ -68,6 +68,9 @@ class ViewColors:
         indicator_label (str): Orientation indicator angle text.
         deviant_mark (str): Asterisk on the thumbnail of a page that stands out
             from the others.
+        word_border (str): Outline of a word a plugin gave no colour.
+        word_warning (str): Mark of a word a plugin gave the colour "warning".
+        word_error (str): Mark of a word a plugin gave the colour "error".
     """
 
     split_line: str
@@ -105,6 +108,9 @@ class ViewColors:
     indicator_glyph: str
     indicator_label: str
     deviant_mark: str
+    word_border: str
+    word_warning: str
+    word_error: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -133,6 +139,7 @@ class Tokens:
         accent_text (str): Text drawn on the accent colour.
         positive (str): Semantic green for additive glyph accents.
         danger (str): Semantic red for destructive glyphs.
+        warning (str): Text and glyph of something that needs the user's attention.
         viewport (str): Neutral colour behind page images.
         scroll_handle (str): Scroll bar handle.
         base (str): Opaque fill of item views and text entry, the palette Base role.
@@ -160,6 +167,7 @@ class Tokens:
     accent_text: str
     positive: str
     danger: str
+    warning: str
     viewport: str
     scroll_handle: str
     base: str
@@ -188,6 +196,7 @@ LIGHT = Tokens(
     accent_text="#ffffff",
     positive="#008a1a",
     danger="#d92d20",
+    warning="#9a3b00",
     viewport="#cfcac0",
     scroll_handle="rgba(42, 38, 32, 90)",
     base="#fffefa",
@@ -227,6 +236,9 @@ LIGHT = Tokens(
         indicator_glyph="#ffffff",
         indicator_label="rgba(42, 38, 32, 220)",
         deviant_mark="rgba(221, 0, 0, 204)",
+        word_border="rgba(47, 111, 237, 85)",
+        word_warning="#d98200",
+        word_error="#d32f2f",
     ),
 )
 
@@ -252,6 +264,7 @@ DARK = Tokens(
     accent_text="#0b1220",
     positive="#5ccf72",
     danger="#ff7b72",
+    warning="#ffcc80",
     viewport="#2b2d31",
     scroll_handle="rgba(232, 236, 244, 90)",
     base="#232838",
@@ -291,6 +304,9 @@ DARK = Tokens(
         indicator_glyph="#ffffff",
         indicator_label="rgba(232, 236, 244, 230)",
         deviant_mark="rgba(255, 70, 60, 220)",
+        word_border="rgba(70, 140, 250, 110)",
+        word_warning="#e09020",
+        word_error="#ef4b45",
     ),
 )
 
@@ -327,3 +343,16 @@ def view_color(name: str) -> QtGui.QColor:
             a theme has been applied.
     """
     return QtGui.QColor(_parse(_active.view)[name])
+
+
+def themed_color(light: str, dark: str) -> QtGui.QColor:
+    """Return the one of two colours that belongs to the active look.
+
+    Args:
+        light (str): Token colour string for the light look.
+        dark (str): Token colour string for the dark look.
+
+    Returns:
+        QtGui.QColor: The colour.
+    """
+    return qcolor(dark if _active.dark else light)

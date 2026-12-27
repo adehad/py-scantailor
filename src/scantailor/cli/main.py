@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import Final, TextIO
 
 from loguru import logger
-from pydantic import BaseModel
 
 from scantailor.cli.errors import CliError, ExitCode
 from scantailor.cli.parser import build_parser
-from scantailor.cli.reports import BatchReport
+from scantailor.cli.plugin_choice import PluginChoice
+from scantailor.cli.reports import Report
 from scantailor.core import diagnostics
 
 # Commands that process pages, where a failure is worth a log file by default.
@@ -56,18 +56,35 @@ def _run(args: Namespace, log_file: Path | None) -> int:
     except CliError as error:
         sys.stderr.write(f"error: {error.message}\n")
         return int(error.code)
+    except _plugin_error() as error:
+        sys.stderr.write(f"error: {error}\n")
+        return int(ExitCode.PLUGIN)
     except Exception:
         logger.exception("Unexpected failure")
         where = f"see the log in {log_file}" if log_file else "see the log on stderr"
         sys.stderr.write(f"error: unexpected failure, {where}\n")
         return int(ExitCode.FAILED)
     _write_json(sys.stdout, report)
-    if isinstance(report, BatchReport) and report.failed:
-        return int(ExitCode.FAILED)
-    return int(ExitCode.OK)
+    return int(report.exit_code)
 
 
-def _dispatch(args: Namespace) -> BaseModel:
+def _plugin_error() -> type[Exception]:
+    """Load the plugin interface's error, once a command has failed."""
+    from scantailor_plugin import PluginError
+
+    return PluginError
+
+
+def _plugins_of(args: Namespace) -> PluginChoice:
+    return PluginChoice(
+        plugins=tuple(args.plugin),
+        no_plugins=args.no_plugins,
+        assignments=tuple(args.set),
+        files=tuple(args.settings),
+    )
+
+
+def _dispatch(args: Namespace) -> Report:
     """Call the operation named by the parsed arguments.
 
     Each command imports what it needs, so ``run`` can start its workers before
@@ -77,13 +94,18 @@ def _dispatch(args: Namespace) -> BaseModel:
         args (argparse.Namespace): The parsed command line.
 
     Returns:
-        BaseModel: The report of the operation, written as JSON by the caller.
+        Report: The report of the operation, written as JSON by the caller.
     """
     command = args.command
     if command == "run":
         from scantailor.cli.run import run_project
 
-        return run_project(args.project, args.workers, args.keep_scans)
+        return run_project(
+            args.project,
+            args.workers,
+            args.keep_scans,
+            _plugins_of(args),
+        )
     if command == "create":
         from scantailor.cli.create import create_project
 
@@ -96,6 +118,10 @@ def _dispatch(args: Namespace) -> BaseModel:
             pages_directory=args.pages_dir,
             force=args.force,
         )
+    if command == "plugins":
+        from scantailor.cli.plugins import manage_plugins
+
+        return manage_plugins(args)
     from scantailor.cli import operations
 
     if command == "status":
@@ -106,11 +132,14 @@ def _dispatch(args: Namespace) -> BaseModel:
         return operations.set_option(args.project, args.name, args.value)
     if args.export_kind == "pdf":
         return operations.export_pdf_file(
-            args.project, args.destination, args.bilevel_codec
+            args.project,
+            args.destination,
+            args.bilevel_codec,
+            _plugins_of(args),
         )
     return operations.export_tiff_files(args.project, args.destination)
 
 
-def _write_json(stream: TextIO, report: BaseModel) -> None:
+def _write_json(stream: TextIO, report: Report) -> None:
     """Write a report as indented JSON followed by a newline."""
     stream.write(report.model_dump_json(indent=2) + "\n")

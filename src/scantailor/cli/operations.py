@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from scantailor.cli.errors import CliError, ExitCode
+from scantailor.cli.plugin_choice import PluginChoice, prepare_steps
 from scantailor.cli.project_file import (
     load_project,
     output_directory_of,
@@ -19,6 +20,7 @@ from scantailor.cli.reports import (
     absolute,
 )
 from scantailor.core.batch import output_file_names
+from scantailor.core.carried_text import carried_text_layers
 from scantailor.core.image_io import list_image_pages
 from scantailor.core.models import PageId, page_name
 from scantailor.core.pdf_export import BilevelCodec, export_pdf
@@ -31,6 +33,7 @@ from scantailor.core.stage_params import (
 from scantailor.core.stage_sequence import StageSequence
 
 FALLBACK_DPI = 300.0
+_PROJECT_PLUGINS = PluginChoice()
 
 
 def project_status(project_path: Path) -> ProjectStatus:
@@ -112,37 +115,55 @@ def set_option(project_path: Path, name: str, raw_value: str) -> OptionsReport:
 
 
 def export_pdf_file(
-    project_path: Path, destination: Path, bilevel_codec: BilevelCodec
+    project_path: Path,
+    destination: Path,
+    bilevel_codec: BilevelCodec,
+    plugins: PluginChoice = _PROJECT_PLUGINS,
 ) -> ExportReport:
     """Write the processed pages of a project into one PDF.
 
     Only the processed files are used, so the batch does not run again.
-    Pages with no processed file are listed as skipped.
+    Pages with no processed file are listed as skipped. Each page carries the text
+    of its source PDF, unless a plugin finds words on it.
 
     Args:
         project_path (pathlib.Path): The project JSON file.
         destination (pathlib.Path): The PDF to write.
         bilevel_codec (str): "jbig2" or "g4" for black and white pages.
+        plugins (PluginChoice): What to use instead of the project's plugins.
 
     Returns:
         ExportReport: The PDF path, page count and skipped pages.
 
     Raises:
-        CliError: With ExitCode.NOTHING_TO_EXPORT when no page has output.
+        CliError: With ExitCode.NOTHING_TO_EXPORT when no page has output, or
+            ExitCode.USAGE when a setting of a plugin is not valid.
+        PluginError: When a plugin cannot run.
     """
     project, _ = load_project(project_path)
+    steps = prepare_steps(project, output_directory_of(project, project_path), plugins)
     found = _processed_files(project, project_path)
-    included = [
-        (file, _output_dpi(file)) for file in found.values() if file is not None
-    ]
+    files = {page: file for page, file in found.items() if file is not None}
+    included = [(file, _output_dpi(file)) for file in files.values()]
     if not included:
         raise CliError(ExitCode.NOTHING_TO_EXPORT, "no processed pages to export")
+    layers = carried_text_layers(project, list(files))
+    reports = []
+    if steps is not None:
+        from scantailor.core.plugins.steps import raise_for_problem
+        from scantailor.core.plugins.words import add_words
+
+        results = steps.run(found)
+        raise_for_problem(results)
+        layers = add_words(included, layers, results)
+        reports = steps.report(found, results)
     destination = destination.resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
     export_pdf(
         included,
         destination,
         bilevel_codec=bilevel_codec,
+        text_layers=layers,
         outline_source=_source_pdf_of(project),
         layout_direction=project.layout_direction,
     )
@@ -150,6 +171,7 @@ def export_pdf_file(
         destination=absolute(destination),
         exported=len(included),
         skipped=_skipped(found),
+        plugins=reports,
     )
 
 

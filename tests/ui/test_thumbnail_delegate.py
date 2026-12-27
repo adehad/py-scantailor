@@ -7,7 +7,11 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from scantailor.app.ui.theme.palette import build_palette
 from scantailor.app.ui.theme.tokens import DARK, LIGHT, Tokens
 from scantailor.app.ui.thumbnails.cache import device_size
-from scantailor.app.ui.thumbnails.model import IncompleteRole, IsCurrentRole
+from scantailor.app.ui.thumbnails.model import (
+    IncompleteRole,
+    IsCurrentRole,
+    UnusedRole,
+)
 from scantailor.app.ui.thumbnails.widget import (
     _FRAME_MARGIN,
     _PADDING,
@@ -23,7 +27,12 @@ PICTURE_COLOUR = QtGui.QColor("#808080")
 
 
 def _paint_cell(
-    tokens: Tokens, *, selected: bool, current: bool, rendered: bool = True
+    tokens: Tokens,
+    *,
+    selected: bool,
+    current: bool,
+    rendered: bool = True,
+    unused: bool = False,
 ) -> tuple[QtGui.QImage, QtGui.QPalette, QtCore.QRect]:
     """Paint one cell of a one-row model on the window background.
 
@@ -38,6 +47,7 @@ def _paint_cell(
         picture.fill(PICTURE_COLOUR)
         item.setData(picture, QtCore.Qt.ItemDataRole.DecorationRole)
     item.setData(current, IsCurrentRole)
+    item.setData(unused, UnusedRole)
     model.appendRow(item)
 
     delegate = ThumbnailDelegate(THUMBNAIL)
@@ -57,6 +67,22 @@ def _paint_cell(
     delegate.paint(painter, option, model.index(0, 0))
     painter.end()
     return image, palette, cell
+
+
+@pytest.mark.parametrize("tokens", [LIGHT, DARK], ids=["light", "dark"])
+def test_only_the_picture_of_a_page_that_is_left_out_is_faded(tokens):
+    plain, _, _ = _paint_cell(tokens, selected=True, current=True)
+    faded, _, _ = _paint_cell(tokens, selected=True, current=True, unused=True)
+    picture = QtCore.QRect(QtCore.QPoint(_PADDING, _PADDING), THUMBNAIL)
+    ground = plain.pixelColor(_PADDING - 1, picture.center().y())
+
+    before, after = (i.pixelColor(picture.center()).red() for i in (plain, faded))
+    assert abs(after - ground.red()) < abs(before - ground.red()) / 2
+    for image in (plain, faded):
+        painter = QtGui.QPainter(image)
+        painter.fillRect(picture, PICTURE_COLOUR)
+        painter.end()
+    assert plain == faded
 
 
 @pytest.mark.parametrize("ratio", [1.0, 1.25, 1.5, 2.0])

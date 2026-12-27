@@ -7,6 +7,7 @@ Handles loading, saving, and managing ScanTailor projects. Supports:
 
 import json
 import os
+import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from enum import IntEnum
@@ -14,7 +15,13 @@ from pathlib import Path
 from typing import Any, Literal
 
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.pdf_source import PdfSource
@@ -195,7 +202,7 @@ class PageTextGeometry(BaseModel):
 
     Args:
         page (PageId): The page.
-        geometry (dict[str, Any]): A ``text_layer.TextGeometry`` dumped as JSON
+        geometry (dict[str, Any]): A ``text_geometry.TextGeometry`` dumped as JSON
             data; kept as data so that loading a project needs no PDF library.
     """
 
@@ -304,6 +311,60 @@ def assign_output_file_labels(
     return labels
 
 
+class PluginStep(BaseModel):
+    """A plugin that runs after Output.
+
+    Args:
+        plugin (str): The plugin's id. Which folder and program that means is up to
+            each computer, so opening a project never starts something it names.
+        settings (dict[str, Any]): The settings that differ from the plugin's own,
+            without its paths. Those stay on each computer too.
+        pages (list[PageId] | None): The only pages it runs on, or None for all. An
+            empty list means no page.
+    """
+
+    # Keep what a newer version saved.
+    model_config = ConfigDict(extra="allow")
+
+    plugin: str
+    settings: dict[str, Any] = Field(default_factory=dict)
+    pages: list[PageId] | None = None
+
+    @field_validator("plugin")
+    @classmethod
+    def _is_a_plugin_id(cls, value: str) -> str:
+        # Only a project with a plugin pays for loading the plugin interface.
+        from scantailor_plugin.manifest import PLUGIN_ID
+
+        if re.fullmatch(PLUGIN_ID, value) is None:
+            raise ValueError(f"{value!r} is not the id of a plugin")
+        return value
+
+    def select(self, pages: Iterable[PageId]) -> list[PageId]:
+        """Pick the pages this step runs on.
+
+        An image may be split or joined after its page was listed. Both halves count
+        when the whole image is listed, and the whole image when a half is.
+
+        Args:
+            pages (Iterable[PageId]): Pages of the project.
+
+        Returns:
+            list[PageId]: Those of them it runs on, in the same order.
+        """
+        if self.pages is None:
+            return list(pages)
+        listed = set(self.pages)
+        images = {page.image_id for page in listed}
+        return [
+            page
+            for page in pages
+            if page in listed
+            or page.model_copy(update={"sub_page": SubPage.SINGLE_PAGE}) in listed
+            or (page.sub_page == SubPage.SINGLE_PAGE and page.image_id in images)
+        ]
+
+
 class Project(BaseModel):
     """A ScanTailor project.
 
@@ -326,7 +387,11 @@ class Project(BaseModel):
         output_records (list[PageOutputRecord]): What each page's output files
             were rendered from, so a later batch skips pages that would come
             out the same.
+        plugin_steps (list[PluginStep]): Plugins that run after Output, in order.
     """
+
+    # Keep what a newer version saved.
+    model_config = ConfigDict(extra="allow")
 
     version: int = 1
     output_directory: Path = Field(default_factory=lambda: Path("out"))
@@ -339,6 +404,16 @@ class Project(BaseModel):
     pdf_sources: list[PdfSource] = Field(default_factory=list)
     text_geometry: list[PageTextGeometry] = Field(default_factory=list)
     output_records: list[PageOutputRecord] = Field(default_factory=list)
+    plugin_steps: list[PluginStep] = Field(default_factory=list)
+
+    @field_validator("plugin_steps")
+    @classmethod
+    def _has_each_plugin_once(cls, steps: list[PluginStep]) -> list[PluginStep]:
+        # Steps share the saved results and files of their plugin.
+        for plugin, count in Counter(step.plugin for step in steps).items():
+            if count > 1:
+                raise ValueError(f"the plugin {plugin!r} is in the project twice")
+        return steps
 
     @model_validator(mode="before")
     @classmethod
@@ -552,21 +627,24 @@ class Project(BaseModel):
         survivors = set(self.get_pages())
         if self.selected_page is not None and self.selected_page not in survivors:
             self.selected_page = None
+
+        def is_kept(page: PageId) -> bool:
+            return page in survivors or (
+                page.sub_page == SubPage.SINGLE_PAGE
+                and page.image_id in surviving_images
+            )
+
         self.stage_params = {
             stage: kept_entries
             for stage, entries in self.stage_params.items()
-            if (
-                kept_entries := [
-                    entry
-                    for entry in entries
-                    if entry.page in survivors
-                    or (
-                        entry.page.sub_page == SubPage.SINGLE_PAGE
-                        and entry.page.image_id in surviving_images
-                    )
-                ]
-            )
+            if (kept_entries := [entry for entry in entries if is_kept(entry.page)])
         }
+        self.plugin_steps = [
+            step.model_copy(
+                update={"pages": step.pages and list(filter(is_kept, step.pages))}
+            )
+            for step in self.plugin_steps
+        ]
         self.text_geometry = [
             entry for entry in self.text_geometry if entry.page in survivors
         ]
@@ -749,6 +827,12 @@ class Project(BaseModel):
             ]
             for stage, entries in self.stage_params.items()
         }
+        self.plugin_steps = [
+            step.model_copy(
+                update={"pages": step.pages and list(map(remap_page, step.pages))}
+            )
+            for step in self.plugin_steps
+        ]
 
     def save(self, path: Path) -> None:
         """Save the project to a JSON file.
@@ -877,6 +961,8 @@ def _path_holders(data: dict[str, Any]) -> Iterator[tuple[dict[str, Any], str]]:
     pages = [data.get("selected_page")]
     for key in ("text_geometry", "output_records"):
         pages.extend(entry.get("page") for entry in _dicts(data.get(key)))
+    for step in _dicts(data.get("plugin_steps")):
+        pages.extend(_dicts(step.get("pages")))
     for source in [*_dicts(data.get("pdf_sources")), *_dicts([data.get("pdf_source")])]:
         yield source, "pdf_path"
         yield source, "pages_dir"

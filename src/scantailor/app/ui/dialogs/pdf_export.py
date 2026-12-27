@@ -1,9 +1,10 @@
 """Options of the Export PDF command."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 
 from scantailor.core.pdf_export import BilevelCodec
 
@@ -23,12 +24,14 @@ class PdfExportOptions:
         bilevel_codec: Codec of black and white pages.
         jpeg_quality: JPEG quality of grey and colour pages.
         carry_text: Carry the source PDF's text layer onto the output.
+        run_plugins: Let the project's plugins run on the pages.
     """
 
     out_path: Path
     bilevel_codec: BilevelCodec
     jpeg_quality: int
     carry_text: bool
+    run_plugins: bool = False
 
 
 class PdfExportDialog(QtWidgets.QDialog):
@@ -60,6 +63,12 @@ class PdfExportDialog(QtWidgets.QDialog):
         self._carry_text = QtWidgets.QCheckBox(self.tr("Carry text layer"), self)
         self._carry_text.setEnabled(can_carry_text)
         self._carry_text.setChecked(can_carry_text)
+        self._run_plugins = QtWidgets.QCheckBox(self)
+        self._run_plugins.setObjectName("runPlugins")
+        self._plugin_problem = QtWidgets.QLabel(self)
+        self._plugin_problem.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._plugin_problem.setProperty("textRole", "small")
+        self._plugin_problem.setWordWrap(True)
         self._path = QtWidgets.QLineEdit(str(default_path), self)
         browse = QtWidgets.QPushButton(self.tr("Browse..."), self)
         browse.clicked.connect(self._browse)
@@ -79,9 +88,29 @@ class PdfExportDialog(QtWidgets.QDialog):
         form.addRow(self.tr("Black and white pages"), self._codec)
         form.addRow(self.tr("JPEG quality"), self._quality)
         form.addRow(self._carry_text)
+        form.addRow(self._run_plugins)
+        form.addRow(self._plugin_problem)
         form.addRow(self.tr("Output file"), path_row)
         form.addRow(self._buttons)
+        self._form = form
+        form.setRowVisible(self._run_plugins, False)
+        form.setRowVisible(self._plugin_problem, False)
         self._update_ok()
+
+    def offer_plugins(self, names: Sequence[str], problem: str = "") -> None:
+        """Offer to run the project's plugins.
+
+        Args:
+            names (Sequence[str]): Their names.
+            problem (str): Why they cannot run, which disables the option, or empty.
+        """
+        shown = ", ".join(names).replace("&", "&&")
+        self._run_plugins.setText(self.tr("Run {plugins}").format(plugins=shown))
+        self._run_plugins.setEnabled(not problem)
+        self._run_plugins.setChecked(not problem)
+        self._plugin_problem.setText(problem)
+        self._form.setRowVisible(self._run_plugins, True)
+        self._form.setRowVisible(self._plugin_problem, bool(problem))
 
     def options(self) -> PdfExportOptions:
         """Return what is currently chosen."""
@@ -93,6 +122,7 @@ class PdfExportDialog(QtWidgets.QDialog):
             bilevel_codec=self._codec.currentData(),
             jpeg_quality=self._quality.value(),
             carry_text=self._carry_text.isEnabled() and self._carry_text.isChecked(),
+            run_plugins=self._run_plugins.isChecked(),
         )
 
     def _browse(self) -> None:

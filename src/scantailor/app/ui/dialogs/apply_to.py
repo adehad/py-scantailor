@@ -164,6 +164,7 @@ class ApplyToDialog(QtWidgets.QDialog):
 
         layout = QtWidgets.QVBoxLayout(self)
         group = QtWidgets.QGroupBox(self.tr("Apply to"), self)
+        self._group = group
         group_layout = QtWidgets.QVBoxLayout(group)
         self._buttons: dict[ApplyScope, QtWidgets.QRadioButton] = {}
         for scope, name, label in _SCOPE_BUTTONS:
@@ -725,3 +726,98 @@ class ApplyChangeDewarpingDialog(ApplyToDialog):
             ),
         ),
     )
+
+
+class StepPagesDialog(ApplyToDialog):
+    """Asks which pages a plugin step runs on.
+
+    When ``keeps_pages`` is true after the dialog is accepted, the step stays as it
+    is and ``pages()`` does not matter.
+    """
+
+    # lupdate only reads literal QT_TRANSLATE_NOOP calls, so the labels this
+    # dialog shows are listed here under its own context.
+    translatable_labels: tuple[str, ...] = (
+        cast(str, QtCore.QT_TRANSLATE_NOOP("StepPagesDialog", "Run this step on")),
+        cast(str, QtCore.QT_TRANSLATE_NOOP("StepPagesDialog", "This page only")),
+        cast(str, QtCore.QT_TRANSLATE_NOOP("StepPagesDialog", "All pages")),
+        cast(
+            str,
+            QtCore.QT_TRANSLATE_NOOP(
+                "StepPagesDialog", "This page and the following ones"
+            ),
+        ),
+        cast(
+            str,
+            QtCore.QT_TRANSLATE_NOOP(
+                "StepPagesDialog", "This page and the following every other page"
+            ),
+        ),
+        cast(str, QtCore.QT_TRANSLATE_NOOP("StepPagesDialog", "Every other page")),
+        cast(str, QtCore.QT_TRANSLATE_NOOP("StepPagesDialog", "Selected pages")),
+        cast(
+            str,
+            QtCore.QT_TRANSLATE_NOOP("StepPagesDialog", "Every other selected page"),
+        ),
+        cast(
+            str,
+            QtCore.QT_TRANSLATE_NOOP(
+                "StepPagesDialog",
+                "Use Ctrl+Click / Shift+Click to select multiple pages.",
+            ),
+        ),
+        cast(
+            str,
+            QtCore.QT_TRANSLATE_NOOP(
+                "StepPagesDialog", "The current page will be included."
+            ),
+        ),
+    )
+
+    def __init__(
+        self,
+        current_page: PageId,
+        all_pages: Sequence[PageId],
+        selected_pages: Sequence[PageId],
+        parent: QtWidgets.QWidget | None = None,
+        *,
+        pages_now: int | None = None,
+    ) -> None:
+        """Build the dialog.
+
+        Args:
+            current_page (PageId): The shown page.
+            all_pages (Sequence[PageId]): Every page in display order.
+            selected_pages (Sequence[PageId]): Selected pages in display order.
+            parent (QtWidgets.QWidget | None): Owner of the dialog.
+            pages_now (int | None): How many pages the step is limited to, or None
+                when it runs on all.
+        """
+        super().__init__(current_page, all_pages, selected_pages, parent)
+        self.setWindowTitle(self.tr("Choose pages"))
+        self._group.setTitle(self.tr("Run this step on"))
+        self._buttons[ApplyScope.THIS_PAGE].setText(self.tr("This page only"))
+        if len(selected_pages) > 1:
+            self.scope = ApplyScope.SELECTED_PAGES
+        elif pages_now is None:
+            self.scope = ApplyScope.ALL_PAGES
+        self._keep: QtWidgets.QRadioButton | None = None
+        if pages_now:
+            self._offer_to_keep(pages_now, checked=len(selected_pages) < 2)
+
+    def _offer_to_keep(self, count: int, *, checked: bool) -> None:
+        text = (
+            self.tr("Keep the page it has now")
+            if count == 1
+            else self.tr("Keep the {count} pages it has now").format(count=count)
+        )
+        self._keep = QtWidgets.QRadioButton(text, self._group)
+        self._keep.setObjectName("keepPagesRB")
+        cast(QtWidgets.QVBoxLayout, self._group.layout()).insertWidget(0, self._keep)
+        self.setTabOrder(self._keep, self._buttons[ApplyScope.THIS_PAGE])
+        self._keep.setChecked(checked)
+
+    @property
+    def keeps_pages(self) -> bool:
+        """Whether the step is to keep the pages it has."""
+        return self._keep is not None and self._keep.isChecked()

@@ -7,8 +7,10 @@ from pytestqt.qtbot import QtBot
 
 from scantailor.app.ui.dialogs.batch_progress import BatchProgressDialog
 from scantailor.app.ui.MainWindow import MainWindowManager
-from scantailor.core.batch import PageDetected, PageDone, PageFailed
+from scantailor.core.batch import BatchResult, PageDetected, PageDone, PageFailed
 from scantailor.core.models import ImageId, PageId
+from scantailor.core.plugins.document import DocumentResult
+from scantailor.core.plugins.runner import StepProgress, StepResult
 
 
 def _page(name: str) -> PageId:
@@ -128,3 +130,56 @@ def test_runner_detected_signal_reaches_the_open_dialog(
     assert _status(dialog) == "Detecting 1/2"
     main_window.batch_runner.detected.emit(PageDetected(_page("b.png")))
     assert _status(dialog) == "Rendering 0/2"
+
+
+def test_each_plugin_has_its_own_progress_and_failures(qtbot: QtBot):
+    dialog = BatchProgressDialog(2)
+    qtbot.addWidget(dialog)
+    dialog.set_steps(["Tesseract", "Handwriting"])
+    assert dialog.step_lines() == ["Tesseract: Waiting", "Handwriting: Waiting"]
+    first, second = Path("a.tif"), Path("b.tif")
+
+    dialog.show_step(0, StepProgress(done=0, total=2, starting=True))
+    assert dialog.step_lines()[0] == "Tesseract: Starting"
+    dialog.show_step(0, StepProgress(done=1, total=2, image=first, error="no engine"))
+    assert dialog.step_lines()[0] == "Tesseract: 1/2, 1 failed"
+    assert dialog.result_lines() == ["Tesseract: failed on a.tif (no engine)"]
+
+    dialog.finish(
+        BatchResult(),
+        [
+            StepResult(lines={second: []}, failed={first: "no engine"}),
+            StepResult(problem="uv is missing"),
+        ],
+    )
+    assert dialog.step_lines() == [
+        "Tesseract: 0 done, 1 failed, nothing found on 1",
+        "Handwriting: Cannot run",
+    ]
+    assert dialog.result_lines()[-1] == "Handwriting: uv is missing"
+
+
+def test_a_file_the_user_changed_is_named_with_the_new_one(qtbot: QtBot):
+    dialog = BatchProgressDialog(2)
+    qtbot.addWidget(dialog)
+    dialog.set_steps(["Tesseract"])
+    dialog.show_step(0, StepProgress(done=2, total=2, writing=True))
+    assert dialog.step_lines() == ["Tesseract: Writing files"]
+    changed, new = Path("book.html"), Path("book-2.html")
+
+    document = DocumentResult(written=[new], kept={changed: new})
+    dialog.finish(BatchResult(), [StepResult(document=document)])
+
+    assert dialog.result_lines() == [
+        "Tesseract: kept your changes in book.html, the new file is book-2.html"
+    ]
+
+
+def test_a_batch_stopped_before_its_plugins_says_they_were_stopped(qtbot: QtBot):
+    dialog = BatchProgressDialog(2)
+    qtbot.addWidget(dialog)
+    dialog.set_steps(["Tesseract"])
+
+    dialog.finish(BatchResult())
+
+    assert dialog.step_lines() == ["Tesseract: Stopped"]

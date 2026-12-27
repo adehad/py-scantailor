@@ -2,7 +2,7 @@
 
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -13,19 +13,18 @@ import shiboken6
 from loguru import logger
 from PySide6 import QtCore
 
-from scantailor.core.models import Dpi
+from scantailor.app.ui.plugin_documents import describe_document
+from scantailor.core.models import Dpi, PageId
 from scantailor.core.pdf_export import BilevelCodec, export_pdf
 from scantailor.core.pdf_import import import_pdf
 from scantailor.core.pdf_pool import PdfCancelled
 from scantailor.core.pdf_source import SOURCE_FILE_NAME, PdfSource
+from scantailor.core.plugins.runner import StepProgress
+from scantailor.core.plugins.steps import StepsRun, raise_for_problem
+from scantailor.core.plugins.words import add_words
 from scantailor.core.project import LayoutDirection
-from scantailor.core.text_layer import (
-    DewarpSpec,
-    TextGeometry,
-    TextLayer,
-    TextLayerJob,
-    build_text_layers,
-)
+from scantailor.core.text_geometry import TextGeometry, TextLayerJob
+from scantailor.core.text_layer import DewarpSpec, TextLayer, build_text_layers
 from scantailor.core.transformation import ImageTransformation
 from scantailor.core.worker_pool import pool_size, spawn_pool
 
@@ -189,6 +188,8 @@ class PdfExportRequest:
             there is exactly one.
         carry_text: Whether to carry the source text onto the pages.
         layout_direction: Reading direction of the project.
+        steps: Plugins to run on the pages first, or None.
+        step_files: Output file of every page, for the plugins.
     """
 
     pages: list[PagePlan]
@@ -198,6 +199,8 @@ class PdfExportRequest:
     sources: list[PdfSource] = field(default_factory=list)
     carry_text: bool = True
     layout_direction: LayoutDirection = "LTR"
+    steps: StepsRun | None = None
+    step_files: Mapping[PageId, Path] = field(default_factory=dict)
 
 
 @dataclass
@@ -208,11 +211,15 @@ class PdfExportResult:
         out_path: The written PDF.
         pages: Number of pages written.
         text_pages: Number of pages that carry a text layer.
+        plugin_failures: Number of pages a plugin failed on.
+        plugin_documents: What to tell the user about the files plugins wrote.
     """
 
     out_path: Path
     pages: int = 0
     text_pages: int = field(default=0)
+    plugin_failures: int = 0
+    plugin_documents: tuple[str, ...] = ()
 
 
 def export_pdf_pages(
@@ -237,6 +244,7 @@ def export_pdf_pages(
     Raises:
         PdfCancelled: If ``cancel`` was set.
         ValueError: If the destination is one of the source PDFs.
+        PluginError: If a plugin cannot start.
     """
     if any(_same_file(request.out_path, source.pdf_path) for source in request.sources):
         msg = "The output would replace a source PDF; choose another file name"
@@ -246,14 +254,46 @@ def export_pdf_pages(
     with ExitStack() as stack:
         pool = _pool_if_worth_it(stack, total)
         layers = _text_layers_of(request, pool)
+        failures, documents = 0, ()
+        if request.steps is not None:
+            layers, failures, documents = _with_words(
+                request, layers, request.steps, report
+            )
         if cancel.is_set():
             raise PdfCancelled
         carries_text = any(layer is not None for layer in layers)
         _write_pdf(request, layers if carries_text else None, pool, cancel, report)
     logger.info("Exported {} pages to {}", total, request.out_path)
     return PdfExportResult(
-        request.out_path, total, sum(layer is not None for layer in layers)
+        request.out_path,
+        total,
+        sum(layer is not None for layer in layers),
+        failures,
+        documents,
     )
+
+
+def _with_words(
+    request: PdfExportRequest,
+    layers: list[TextLayer | None],
+    steps: StepsRun,
+    report: Report,
+) -> tuple[list[TextLayer | None], int, tuple[str, ...]]:
+    def show(number: int, progress: StepProgress) -> None:
+        text = progress.describe(steps.runners[number].plugin.name)
+        busy = progress.starting or progress.writing
+        report(*((0, 0) if busy else (progress.done, progress.total)), text)
+
+    pages = [(page.image, page.dpi) for page in request.pages]
+    results = steps.run_book(request.step_files, show)
+    raise_for_problem(results)
+    failed = {image for result in results for image in result.failed}
+    documents = [
+        text
+        for runner, result in zip(steps.runners, results, strict=True)
+        for text in describe_document(runner.plugin.name, result.document)
+    ]
+    return add_words(pages, layers, results), len(failed), tuple(documents)
 
 
 def _pool_if_worth_it(stack: ExitStack, pages: int) -> ProcessPoolExecutor | None:

@@ -60,6 +60,15 @@ jobs:
       - name: Run tests
         run: pdm run cov -m "not benchmark and not docs_screenshot"
 
+      # Plugins run on their own Python, so this package supports older ones than the
+      # application does. 3.10 is the oldest.
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+
+      - name: Test the plugin helper package
+        working-directory: packages/scantailor-plugin
+        run: uv run --isolated --python 3.10 --group test pytest
+
       - name: Upload coverage reports to Codecov
         if: ${{ !cancelled() }}
         continue-on-error: true

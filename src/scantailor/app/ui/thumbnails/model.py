@@ -38,9 +38,13 @@ PageRole = Qt.ItemDataRole.UserRole
 IsCurrentRole = Qt.ItemDataRole.UserRole + 1
 IncompleteRole = Qt.ItemDataRole.UserRole + 2
 DeviantRole = Qt.ItemDataRole.UserRole + 3
+UnusedRole = Qt.ItemDataRole.UserRole + 4
 
 IncompletenessProvider = Callable[[PageId, str], bool]
 """Tells whether a page has no usable result at a stage yet."""
+
+UnusedProvider = Callable[[PageId], bool]
+"""Tells whether what is shown leaves a page out."""
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,8 @@ class PageEntry:
             list marks it with a question mark.
         deviant (bool): The page's result stands out from the other pages'; the
             list marks it with an asterisk.
+        unused (bool): What is shown leaves the page out; the list fades its
+            picture.
     """
 
     page: PageId
@@ -66,6 +72,7 @@ class PageEntry:
     position: int
     incomplete: bool = False
     deviant: bool = False
+    unused: bool = False
 
 
 DeviantPagesProvider = Callable[[Sequence[PageEntry], str], frozenset[PageId]]
@@ -240,6 +247,7 @@ class ThumbnailModel(QAbstractListModel):
         self._file_digest = file_digest
         self._is_incomplete = is_incomplete
         self._find_deviant = find_deviant
+        self._is_unused: UnusedProvider | None = None
         self._reversed = False
         self.picture_size = picture_size or PictureSize((160, 160), (160, 160))
         self._project: Project | None = None
@@ -366,6 +374,15 @@ class ThumbnailModel(QAbstractListModel):
         self._is_incomplete = provider
         self.refresh()
 
+    def set_unused_provider(self, provider: UnusedProvider | None) -> None:
+        """Choose how the pages that are left out are found.
+
+        Args:
+            provider (UnusedProvider | None): The check, or None to fade no page.
+        """
+        self._is_unused = provider
+        self.refresh()
+
     def set_deviation_provider(self, provider: DeviantPagesProvider | None) -> None:
         """Choose how the pages that stand out at the shown stage are found.
 
@@ -377,18 +394,18 @@ class ThumbnailModel(QAbstractListModel):
         self.refresh()
 
     def refresh(self, page: PageId | None = None) -> None:
-        """Look again at which pages are incomplete or deviant; keep rows in order.
+        """Look again at the marks of the pages; keep rows in order.
 
         Rows move without a reset, so selection and current page stay. No
         thumbnail is rendered again.
 
         Args:
-            page (PageId | None): The only page whose completeness to look at
+            page (PageId | None): The only page whose completeness and use to look at
                 again, or None for all. Deviation is always looked at for every
                 page, as one page's result moves the mean of all.
         """
         for entry_page in self._mark_incomplete_pages(page):
-            self._emit_changed(entry_page, [IncompleteRole])
+            self._emit_changed(entry_page, [IncompleteRole, UnusedRole])
         for entry_page in self._mark_deviant_pages():
             self._emit_changed(entry_page, [DeviantRole])
         self._resort()
@@ -486,6 +503,8 @@ class ThumbnailModel(QAbstractListModel):
             return self._entries[index.row()].incomplete
         if role == DeviantRole:
             return self._entries[index.row()].deviant
+        if role == UnusedRole:
+            return self._entries[index.row()].unused
         if role == Qt.ItemDataRole.DecorationRole:
             return self._thumbnail(page)
         return None
@@ -544,16 +563,20 @@ class ThumbnailModel(QAbstractListModel):
             self.dataChanged.emit(self.index(row), self.index(row), roles)
 
     def _mark_incomplete_pages(self, page: PageId | None = None) -> list[PageId]:
-        """Update the incomplete flag of the entries; return the pages that changed."""
+        """Update which pages are incomplete or unused; return those that changed."""
         provider, stage = self._is_incomplete, self._stage
+        is_unused = self._is_unused
         wanted = self._row_page(page) if page is not None else None
         changed: list[PageId] = []
         for row, entry in enumerate(self._entries):
             if wanted is not None and entry.page != wanted:
                 continue
             incomplete = provider(entry.page, stage) if provider is not None else False
-            if incomplete != entry.incomplete:
-                self._entries[row] = replace(entry, incomplete=incomplete)
+            unused = is_unused(entry.page) if is_unused is not None else False
+            if (incomplete, unused) != (entry.incomplete, entry.unused):
+                self._entries[row] = replace(
+                    entry, incomplete=incomplete, unused=unused
+                )
                 changed.append(entry.page)
         return changed
 

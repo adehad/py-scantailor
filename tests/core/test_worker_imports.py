@@ -21,8 +21,19 @@ _FROZEN_SCRIPTS = Path(__file__).parents[2] / "tools" / "pyinstaller"
         ),
         pytest.param(
             "scantailor.cli.main, scantailor.cli.run",
-            {"PySide6", "numpy", "cv2", "pikepdf"},
+            {"PySide6", "numpy", "cv2", "pikepdf", "scantailor_plugin"},
             id="command line until its workers start",
+        ),
+        pytest.param(
+            "scantailor.cli.run, scantailor.core.batch, scantailor.core.propagation, "
+            "scantailor.core.carried_text",
+            {"PySide6", "pikepdf", "pypdfium2", "scantailor_plugin"},
+            id="run without a plugin",
+        ),
+        pytest.param(
+            "scantailor.cli.operations",
+            {"PySide6", "scantailor_plugin"},
+            id="export without a plugin",
         ),
     ],
 )

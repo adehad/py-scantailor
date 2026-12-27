@@ -85,10 +85,14 @@ If some pages have no output yet, ScanTailor offers to process them. Choose
    * - **Carry text layer**
      - Copies the text of the source PDF onto the pages, so the export can be
        searched. Needs the source PDF on disk.
+   * - **Run ...**
+     - Runs the project's plugin steps, each on its own pages. A page with a
+       saved result is not read again. Shown only when the project has plugin
+       steps. See :doc:`plugins`.
    * - **Output file**
      - Where the PDF goes. **Browse...** picks another place.
 
-The text layer is carried only for pages a batch has processed.
+The source text is carried only for pages a batch has processed.
 
 When the project comes from exactly one PDF, still on disk, with the same number
 of pages, the export also keeps its bookmarks and page labels.

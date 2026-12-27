@@ -1,0 +1,16 @@
+[project]
+name = "example-ocr"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = [
+    "scantailor-plugin @ git+https://github.com/adehad/py-scantailor#subdirectory=packages/scantailor-plugin",
+]
+
+[dependency-groups]
+dev = ["pyrefly", "pytest"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[tool.pyrefly]
+project-includes = ["plugin.py", "tests"]

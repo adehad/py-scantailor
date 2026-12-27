@@ -9,6 +9,7 @@ from scantailor.core.models import ImageId, PageId, SubPage
 from scantailor.core.project import (
     ImageInfo,
     ImageMetadata,
+    PluginStep,
     Project,
     StageParamsEntry,
 )
@@ -223,6 +224,26 @@ class TestRemove:
             "fix_orientation": [orientation],
         }
 
+    def test_plugin_steps_forget_removed_pages_and_a_step_left_with_none_uses_none(
+        self, project: Project
+    ):
+        left, right = (
+            half("b.png", side) for side in (SubPage.LEFT_PAGE, SubPage.RIGHT_PAGE)
+        )
+        project.plugin_steps = [
+            PluginStep(plugin=name, pages=pages)
+            for name, pages in (
+                ("some", [single("a.png"), left, right]),
+                ("one", [single("a.png")]),
+                ("all", None),
+            )
+        ]
+
+        project.remove_pages([single("a.png"), left])
+
+        assert [step.pages for step in project.plugin_steps] == [[right], [], None]
+        assert project.plugin_steps[1].select(project.get_pages()) == []
+
     def test_the_selected_page_is_cleared_when_it_is_removed(self, project: Project):
         project.selected_page = single("a.png")
 
@@ -396,3 +417,47 @@ class TestImagePages:
         )
 
         assert project.get_image_pages()[1] == half("b.png", SubPage.RIGHT_PAGE)
+
+
+class TestPagesOfAPluginStep:
+    def test_they_come_back_from_a_moved_project_and_new_pages_are_not_among_them(
+        self, project: Project, tmp_path: Path
+    ):
+        project.images = [image(str(tmp_path / name)) for name in ("a.png", "b.png")]
+        listed = project.get_pages()[:1]
+        project.plugin_steps = [
+            PluginStep(plugin="some", pages=listed),
+            PluginStep(plugin="none", pages=[]),
+            PluginStep(plugin="all"),
+        ]
+        old, new = tmp_path / "old", tmp_path / "new"
+        old.mkdir()
+        project.save(old / "book.json")
+        old.rename(new)
+
+        loaded = Project.load(new / "book.json")
+        loaded.images.append(image(str(tmp_path / "c.png")))
+
+        pages = loaded.get_pages()
+        chosen = [step.select(pages) for step in loaded.plugin_steps]
+        assert chosen == [pages[:1], [], pages]
+
+    @pytest.mark.parametrize(
+        ("listed", "pages"),
+        [
+            (single("b.png"), [half("b.png", SubPage.LEFT_PAGE)]),
+            (half("b.png", SubPage.LEFT_PAGE), [single("b.png")]),
+        ],
+        ids=["split", "joined"],
+    )
+    def test_an_image_split_or_joined_later_stays_chosen(self, listed, pages):
+        step = PluginStep(plugin="some", pages=[listed])
+
+        assert step.select([single("a.png"), *pages]) == pages
+
+    def test_the_other_half_of_a_split_image_is_not_chosen(self):
+        left, right = (
+            half("b.png", side) for side in (SubPage.LEFT_PAGE, SubPage.RIGHT_PAGE)
+        )
+
+        assert PluginStep(plugin="some", pages=[left]).select([left, right]) == [left]

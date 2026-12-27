@@ -324,10 +324,23 @@ QTreeView::item:hover, QTableView::item:hover {{
 QListView::item:selected, QListWidget::item:selected, QTreeView::item:selected {{
     background: {t.accent_tint}; color: {t.text};
 }}
+QListWidget#stepPlugins::item {{
+    border: 1px solid {t.field_border}; margin: 3px 0; padding: 0;
+}}
+QListWidget#stepPlugins::item:selected {{ border-color: {t.accent}; }}
 QTableView::item {{ border: 0; border-radius: 0; margin: 0; padding: 4px 8px; }}
 QTableView::item:selected {{ background: {t.accent_tint}; color: {t.text}; }}
 QTableView QPushButton, QTableView QToolButton {{
     background: transparent; border: none; min-height: 0; padding: 0;
+}}
+QToolButton#moveStepUp, QToolButton#moveStepDown {{
+    min-width: {SPACE_XL}px; icon-size: {CHEVRON}px; border-radius: {SPACE_XS}px;
+}}
+QToolButton#moveStepUp:hover, QToolButton#moveStepDown:hover {{
+    background: {hover};
+}}
+QToolButton#moveStepUp:disabled, QToolButton#moveStepDown:disabled {{
+    background: transparent;
 }}
 QTableView QHeaderView, QTableCornerButton::section {{
     background: transparent; border: none;
@@ -365,6 +378,10 @@ QLabel#newProjectLabel, QLabel#openProjectLabel, QLabel[textRole="display"] {{
     font-size: {display_px}px; font-weight: {SEMIBOLD};
 }}
 QLabel[textRole="small"] {{ font-size: {small_px}px; color: {t.text_dim}; }}
+QLabel[checkStatus="passed"] {{ color: {t.positive}; }}
+QLabel[checkStatus="failed"] {{ color: {t.danger}; }}
+QLabel[checkStatus="skipped"] {{ color: {t.text_dim}; }}
+QLabel[warning="true"] {{ color: {t.warning}; }}
 
 QMenuBar {{ background: transparent; padding: 2px 8px; }}
 QMenuBar::item {{ padding: 6px 10px; border-radius: 6px; background: transparent; }}

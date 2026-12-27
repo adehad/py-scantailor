@@ -1,0 +1,131 @@
+[
+  {
+    "words": [
+      {
+        "text": "The",
+        "box": {
+          "left": 120.0,
+          "top": 135,
+          "right": 236.0,
+          "bottom": 183
+        }
+      },
+      {
+        "text": "quick",
+        "box": {
+          "left": 254.46875,
+          "top": 133,
+          "right": 418.46875,
+          "bottom": 195
+        }
+      },
+      {
+        "text": "brown",
+        "box": {
+          "left": 436.6875,
+          "top": 135,
+          "right": 626.6875,
+          "bottom": 183
+        }
+      },
+      {
+        "text": "fox",
+        "box": {
+          "left": 644.3125,
+          "top": 132,
+          "right": 738.3125,
+          "bottom": 183
+        }
+      }
+    ]
+  },
+  {
+    "words": [
+      {
+        "text": "jumps",
+        "box": {
+          "left": 119.0,
+          "top": 263,
+          "right": 302.0,
+          "bottom": 325
+        }
+      },
+      {
+        "text": "over",
+        "box": {
+          "left": 320.375,
+          "top": 276,
+          "right": 453.375,
+          "bottom": 313
+        }
+      },
+      {
+        "text": "13",
+        "box": {
+          "left": 471.625,
+          "top": 264,
+          "right": 537.625,
+          "bottom": 313
+        }
+      },
+      {
+        "text": "lazy",
+        "box": {
+          "left": 555.1875,
+          "top": 265,
+          "right": 678.1875,
+          "bottom": 325
+        }
+      },
+      {
+        "text": "dogs",
+        "box": {
+          "left": 695.9375,
+          "top": 265,
+          "right": 846.9375,
+          "bottom": 325
+        }
+      }
+    ]
+  },
+  {
+    "words": [
+      {
+        "text": "while",
+        "box": {
+          "left": 120.0,
+          "top": 393,
+          "right": 279.0,
+          "bottom": 443
+        }
+      },
+      {
+        "text": "nobody",
+        "box": {
+          "left": 296.53125,
+          "top": 395,
+          "right": 525.53125,
+          "bottom": 455
+        }
+      },
+      {
+        "text": "is",
+        "box": {
+          "left": 543.75,
+          "top": 393,
+          "right": 592.75,
+          "bottom": 443
+        }
+      },
+      {
+        "text": "looking",
+        "box": {
+          "left": 611.03125,
+          "top": 393,
+          "right": 831.03125,
+          "bottom": 455
+        }
+      }
+    ]
+  }
+]
