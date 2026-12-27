@@ -4,6 +4,17 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from scantailor.cli.errors import ExitCode
+
+
+class Report(BaseModel):
+    """What a command prints."""
+
+    @property
+    def exit_code(self) -> ExitCode:
+        """What the command ends with."""
+        return ExitCode.OK
+
 
 class PageStatus(BaseModel):
     """Processing state of one page.
@@ -21,7 +32,7 @@ class PageStatus(BaseModel):
     output_exists: bool
 
 
-class ProjectStatus(BaseModel):
+class ProjectStatus(Report):
     """Summary of a project file and its output folder.
 
     Args:
@@ -45,7 +56,35 @@ class ProjectStatus(BaseModel):
     pages: list[PageStatus] = Field(default_factory=list)
 
 
-class BatchReport(BaseModel):
+class StepReport(BaseModel):
+    """What a plugin did for ``run`` or ``export pdf``.
+
+    Args:
+        plugin (str): The plugin's id.
+        limited_to (int | None): How many pages the project limits it to, or None
+            for all.
+        pages (int): Pages it found something on, saved results included.
+        empty (list[str]): File names of the pages it found nothing on.
+        failed (dict[str, str]): Error text per page without a result, by file name.
+        problem (str): Why it could not run at all, or empty.
+    """
+
+    plugin: str
+    limited_to: int | None = None
+    pages: int
+    empty: list[str] = Field(default_factory=list)
+    failed: dict[str, str] = Field(default_factory=dict)
+    problem: str = ""
+
+    @property
+    def exit_code(self) -> ExitCode:
+        """What a command with this result ends with."""
+        if self.problem:
+            return ExitCode.PLUGIN
+        return ExitCode.FAILED if self.failed else ExitCode.OK
+
+
+class BatchReport(Report):
     """Outcome of ``run``.
 
     Args:
@@ -55,6 +94,7 @@ class BatchReport(BaseModel):
             and so were not rendered again.
         failed (dict[str, str]): Error text per page that failed.
         cancelled (int): Pages never started.
+        plugins (list[StepReport]): What each plugin did.
     """
 
     output_directory: str
@@ -62,23 +102,37 @@ class BatchReport(BaseModel):
     kept: int = 0
     failed: dict[str, str] = Field(default_factory=dict)
     cancelled: int = 0
+    plugins: list[StepReport] = Field(default_factory=list)
+
+    @property
+    def exit_code(self) -> ExitCode:
+        """PLUGIN when a plugin could not run, else FAILED when a page failed."""
+        own = ExitCode.FAILED if self.failed else ExitCode.OK
+        return max([own, *(step.exit_code for step in self.plugins)])
 
 
-class ExportReport(BaseModel):
+class ExportReport(Report):
     """Outcome of ``export pdf`` or ``export tiff``.
 
     Args:
         destination (str): The PDF file, or the folder the images were copied to.
         exported (int): Pages written to the destination.
         skipped (list[str]): Pages with no processed file, by page name.
+        plugins (list[StepReport]): What each plugin did.
     """
 
     destination: str
     exported: int
     skipped: list[str] = Field(default_factory=list)
+    plugins: list[StepReport] = Field(default_factory=list)
+
+    @property
+    def exit_code(self) -> ExitCode:
+        """FAILED when a plugin failed on a page."""
+        return max((step.exit_code for step in self.plugins), default=ExitCode.OK)
 
 
-class CreateReport(BaseModel):
+class CreateReport(Report):
     """Outcome of ``create``.
 
     Args:
@@ -94,7 +148,7 @@ class CreateReport(BaseModel):
     output_directory: str
 
 
-class OptionsReport(BaseModel):
+class OptionsReport(Report):
     """Stage-wide defaults of a project.
 
     Args:
