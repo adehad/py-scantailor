@@ -195,12 +195,15 @@ class PageTextGeometry(BaseModel):
 
     Args:
         page (PageId): The page.
-        geometry (dict[str, Any]): A ``text_layer.TextGeometry`` dumped as JSON
+        geometry (dict[str, Any]): A ``text_geometry.TextGeometry`` dumped as JSON
             data; kept as data so that loading a project needs no PDF library.
+        params_hash (str | None): ``PageOutputRecord.params_hash`` of the output
+            it describes. None when it comes from a version that did not note it.
     """
 
     page: PageId
     geometry: dict[str, Any]
+    params_hash: str | None = None
 
 
 class FileStamp(BaseModel):
@@ -634,15 +637,19 @@ class Project(BaseModel):
             return self.pages_of_image(restored)
         return []
 
-    def set_text_geometry(self, page: PageId, geometry: dict[str, Any]) -> None:
+    def set_text_geometry(
+        self, page: PageId, geometry: dict[str, Any], params_hash: str | None = None
+    ) -> None:
         """Remember how a page's output relates to its source page.
 
         Args:
             page (PageId): The page.
             geometry (dict[str, Any]): A ``TextGeometry`` dumped as JSON data.
+            params_hash (str | None): Digest in the output record it belongs to.
         """
         kept = [entry for entry in self.text_geometry if entry.page != page]
-        self.text_geometry = [*kept, PageTextGeometry(page=page, geometry=geometry)]
+        entry = PageTextGeometry(page=page, geometry=geometry, params_hash=params_hash)
+        self.text_geometry = [*kept, entry]
 
     def text_geometry_of(self, page: PageId) -> dict[str, Any] | None:
         """Return the geometry stored for a page, or None."""
@@ -735,7 +742,7 @@ class Project(BaseModel):
             for entry in self.output_file_labels
         ]
         self.text_geometry = [
-            PageTextGeometry(page=remap_page(entry.page), geometry=entry.geometry)
+            entry.model_copy(update={"page": remap_page(entry.page)})
             for entry in self.text_geometry
         ]
         self.output_records = [

@@ -102,6 +102,7 @@ from scantailor.core.batch import (
     output_file_names,
     rename_split_outputs,
 )
+from scantailor.core.carried_text import remember_text_geometry
 from scantailor.core.debug_images import DebugImages
 from scantailor.core.default_params import apply_default_params
 from scantailor.core.default_params_profiles import (
@@ -127,7 +128,7 @@ from scantailor.core.stage_params import (
     restore_stages,
 )
 from scantailor.core.stage_sequence import FilterStage, StageSequence
-from scantailor.core.text_layer import TextGeometry
+from scantailor.core.text_geometry import TextGeometry
 from scantailor.core.xml_compat import import_xml_project_file
 from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.filters.output.params import ApplyGroup, DistortionModelSpec
@@ -2246,16 +2247,7 @@ class MainWindowManager:
             self.project.forget_output_records(result.replaced)
             self.project.set_output_records(result.output_records)
             self._refresh_written_output()
-            for page, info in result.render_info.items():
-                self.project.set_text_geometry(
-                    page,
-                    TextGeometry.of(
-                        info.transformation,
-                        info.output_dpi,
-                        dewarped=info.was_dewarped,
-                        dewarp=info.dewarp,
-                    ).model_dump(mode="json"),
-                )
+            remember_text_geometry(self.project, result.render_info)
         self._set_batch_ui(False)
         if self.batch_dialog is not None:
             self._beep_when_finished = self.batch_dialog.beep_when_finished
