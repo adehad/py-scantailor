@@ -38,6 +38,13 @@ def find_words(page: Page, settings: Settings) -> list[Line]:
 A `WordsPlugin` finds words on a page, as OCR does. `on_page` marks the function
 that ScanTailor calls for each page.
 
+`on_document` marks an optional second function. ScanTailor calls it with every page
+the step uses, their lines and an empty folder, so the plugin can write a file for
+the whole book.
+
+`Word(..., color="warning")` makes a word stand out. `"error"` and your own
+`Color(light="#00695c", dark="#4db6ac")` work too.
+
 | Command | What it does |
 |---|---|
 | `python -m scantailor_plugin run FOLDER IMAGE...` | Prints the lines found on TIFF or PNG files. It calls your functions in its own process, so `breakpoint()` and an editor's debugger work. |
@@ -58,8 +65,7 @@ the settings from that. Each setting needs a default value and one of these type
 | `str` | Text box |
 | `Path` | Text box and Browse button |
 
-`Field(title=..., description=...)` sets the label and the
-note below the control.
+`Field(title=..., description=...)` sets the label and the note below the control.
 
 Use `Path` for every setting that names a file, a folder or a program. ScanTailor
 keeps those values on the user's computer. The other settings are saved in the

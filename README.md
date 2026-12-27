@@ -7,7 +7,7 @@
 
 pyScanTailor cleans up scanned book and document pages. Give it raw scans or a PDF and it splits two-page spreads, straightens each page, crops to the content and gives every page the same margins. The result is black and white, colour or mixed pages, saved as images or exported as one PDF. It works through a whole book at once, and you can correct any page by hand.
 
-It is for anyone digitising books, papers or archives with a scanner or a camera. Scanning, text recognition (OCR) and DjVu encoding are left to other tools.
+It is for anyone digitising books, papers or archives with a scanner or a camera. Text recognition (OCR) comes from [plugins](https://py-scantailor.readthedocs.io/en/latest/ocr.html) that you add. Scanning and DjVu encoding are left to other tools.
 
 pyScanTailor is a Python and PySide6 port of [ScanTailor Advanced](https://github.com/ScanTailor-Advanced/scantailor-advanced). It runs on Windows, macOS and Linux, and has a command line for batch jobs.
 

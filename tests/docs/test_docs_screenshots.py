@@ -10,11 +10,13 @@ Run with ``pytest -m docs_screenshot``, or ``tools/docs_screenshots.py``.
 """
 
 import importlib.util
+import json
 import os
 import shutil
 import tempfile
 import time
 from collections.abc import Callable
+from importlib.resources import files
 from pathlib import Path
 from types import ModuleType
 
@@ -24,11 +26,14 @@ import shiboken6
 from PIL import Image
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from scantailor.app.ui.dialogs.plugins_page import PluginsPage
 from scantailor.app.ui.dialogs.project_files import ProjectFilesDialog
+from scantailor.app.ui.dialogs.settings import SettingsDialog
 from scantailor.app.ui.image_views.deskew import DeskewImageView
 from scantailor.app.ui.image_views.output import ImageViewTab, OutputImageView
 from scantailor.app.ui.MainWindow import MainWindowManager
 from scantailor.app.ui.theme import apply_theme
+from scantailor.app.ui.widgets.debug_image_tabs import DebugImageTab
 from scantailor.core.models import PageId, SubPage
 from scantailor.core.stage_sequence import FilterStage
 from scantailor.core.zones import (
@@ -39,9 +44,12 @@ from scantailor.core.zones import (
 from scantailor.filters.output.params import FillZoneSpec, PictureZoneSpec
 from scantailor.filters.page_layout.guide import Guide
 from scantailor.filters.page_split.page_layout import PageLayout, PageLayoutType
+from tests.core.fake_plugin import install_plugin, write_fake_plugin
+from tests.docs.sample_plugin import write_sample_plugin
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _TOOLS = REPO_ROOT / "tools"
+_PLUGIN_SAMPLES = files("scantailor_plugin") / "samples"
 _WINDOW_SIZE = (1440, 1100)
 _RENDER_TIMEOUT_S = 90.0
 _BATCH_TIMEOUT_S = 600.0
@@ -346,6 +354,17 @@ def test_manual_screenshots_capture_every_named_shot(
     in_modal("export_pdf_options", manager.exportPdf, prepare=shorten_output_path)
 
     show(6, SINGLE, "stage6_output")
+    write_known_text(work_dir / "example-ocr")
+    install_plugin(work_dir / "example-ocr")
+    install_plugin(write_fake_plugin(work_dir / "remove-stains", "image_kind"))
+    in_modal("add_plugin_step", manager._add_step)
+    capture_plugin_step(manager, pump_until, lambda shot: save(manager.ui, shot))
+    in_modal(
+        "settings_plugins",
+        manager.actionSettings.trigger,
+        prepare=lambda dialog: run_plugin_test(dialog, pump_until),
+    )
+    visit_stage(6)
     fill_outside = options_child(QtWidgets.QCheckBox, "fillOutsidePageBoxCB")
     fill_outside.setChecked(True)
     finish_render()
@@ -609,6 +628,84 @@ def capture_open_pdf(
     add.click()
     dialog.reject()
     dialog.deleteLater()
+
+
+def write_known_text(folder: Path) -> None:
+    """Write the plugin that finds the words of the sample pages.
+
+    Args:
+        folder (Path): Where to write it.
+    """
+    lines = _load_tool("sample_book").render_sample_page(SINGLE).text_lines
+    # The Settings dialog tests the plugin on this page.
+    tested = json.loads((_PLUGIN_SAMPLES / "words.json").read_text(encoding="utf-8"))
+    write_sample_plugin(
+        folder,
+        [line.text for line in lines],
+        [" ".join(word["text"] for word in line["words"]) for line in tested],
+    )
+
+
+def capture_plugin_step(
+    manager: MainWindowManager,
+    pump_until: Callable[[Callable[[], bool], float, str], None],
+    save_window: Callable[[str], None],
+) -> None:
+    """Save the window with a page a plugin read, and again in debug mode.
+
+    Args:
+        manager (MainWindowManager): The window, on a page that has output.
+        pump_until (Callable[[Callable[[], bool], float, str], None]): Runs the
+            event loop until a condition holds.
+        save_window (Callable[[str], None]): Writes the shot of this name.
+    """
+    steps = manager.plugin_steps
+    manager._select_step(steps.add("example-ocr"))
+    button = manager.ui.findChild(QtWidgets.QPushButton, "runStepOnPage")
+    assert button is not None
+    button.click()
+    pump_until(lambda: not steps.is_running, _RENDER_TIMEOUT_S, "the plugin")
+    file = manager._output_files()[manager.current_page]
+    assert steps.lines_of(0, file), steps.note_of(0, file)
+    pump_until(
+        lambda: QtCore.QThreadPool.globalInstance().activeThreadCount() == 0,
+        _RENDER_TIMEOUT_S,
+        "the output image",
+    )
+    save_window("plugin_step")
+    manager.actionDebug.setChecked(True)
+    button.click()
+    pump_until(lambda: not steps.is_running, _RENDER_TIMEOUT_S, "debug images")
+    tabs = manager.debug_image_tabs
+    tabs.setCurrentIndex(tabs.count() - 1)
+    shown = tabs.currentWidget()
+    assert isinstance(shown, DebugImageTab) and shown.view is not None
+    view = shown.view
+    pump_until(lambda: view.size() == shown.size(), _RENDER_TIMEOUT_S, "the tab")
+    save_window("plugin_debug")
+    manager.actionDebug.setChecked(False)
+    manager._remove_step()
+
+
+def run_plugin_test(
+    dialog: QtWidgets.QWidget,
+    pump_until: Callable[[Callable[[], bool], float, str], None],
+) -> None:
+    """Turn the Settings dialog to its plugin and test it, so the results show.
+
+    Args:
+        dialog (QtWidgets.QWidget): The Settings dialog.
+        pump_until (Callable[[Callable[[], bool], float, str], None]): Runs the
+            event loop until a condition holds.
+    """
+    assert isinstance(dialog, SettingsDialog)
+    dialog.show_plugins()
+    page = dialog.findChild(PluginsPage)
+    assert page is not None
+    button = page.findChild(QtWidgets.QPushButton, "testPlugin")
+    assert button is not None
+    button.click()
+    pump_until(lambda: not page.is_busy, _RENDER_TIMEOUT_S, "the plugin's test")
 
 
 def capture_page_box_auto(options_child, finish_render, save_auto) -> None:

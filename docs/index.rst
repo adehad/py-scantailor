@@ -14,6 +14,8 @@ PDF.
    pages
    stages/index
    batch
+   plugins
+   ocr
    export_pdf
    settings
    reporting_problems

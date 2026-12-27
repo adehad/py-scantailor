@@ -16,5 +16,6 @@ thresholds it uses.
    output
    dewarping
    core
+   plugins
    math
    data_types

@@ -18,6 +18,10 @@ page and stores the result in the project. A good way to work:
 The batch runs every page, not only the selected ones. A scan found to hold two
 pages is written as two files.
 
+The play button on a plugin step runs the batch to Output, then the plugin steps
+from the first to that one, each on its own pages. The batch window has a row for each, with its progress.
+See :doc:`plugins`.
+
 Progress window
 ---------------
 
@@ -35,7 +39,8 @@ A batch to Output has two phases. **Detecting** measures every page.
      - What it does
    * - Result list
      - One line per page, with the file written or the error. A failed page does
-       not stop the batch.
+       not stop the batch. A page that a plugin fails on gets a line of
+       its own, with the plugin's name and the reason.
    * - **System load**
      - How many pages run at once. See below.
    * - **Beep when finished**
