@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from scantailor.core.batch import output_file_names
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
@@ -18,6 +19,7 @@ from scantailor.core.project import (
     ImageMetadata,
     OutputFileLabel,
     PageTextGeometry,
+    PluginStep,
     Project,
     StageParamsEntry,
 )
@@ -934,3 +936,30 @@ class TestStoreSourceSize:
         project, _image_id = self._project()
 
         assert not project.store_source_size(ImageId(file_path=Path("x.tif")), 1, 1)
+
+
+def test_plugin_steps_keep_their_order_and_what_a_newer_version_saved(tmp_path):
+    path = tmp_path / "book.json"
+    steps = [
+        {"plugin": "reader", "settings": {"later": 2}, "pages": None, "when": 1},
+        {"plugin": "clean", "settings": {}, "pages": None},
+    ]
+    path.write_text(json.dumps({"plugin_steps": steps, "later": [1]}), "utf-8")
+
+    Project.load(path).save(path)
+
+    saved = json.loads(path.read_text("utf-8"))
+    assert saved["plugin_steps"] == steps
+    assert saved["later"] == [1]
+
+
+def test_a_project_with_a_plugin_twice_is_refused():
+    steps = [{"plugin": "reader"}, {"plugin": "clean"}, {"plugin": "reader"}]
+    with pytest.raises(ValidationError, match="'reader' is in the project twice"):
+        Project.model_validate({"plugin_steps": steps})
+
+
+@pytest.mark.parametrize("plugin", ["../up", "C:/tools/run.exe", "reader\n"])
+def test_a_step_can_name_only_the_id_of_a_plugin(plugin):
+    with pytest.raises(ValidationError, match="not the id of a plugin"):
+        PluginStep(plugin=plugin)
