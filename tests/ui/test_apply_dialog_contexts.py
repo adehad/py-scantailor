@@ -21,6 +21,7 @@ from scantailor.app.ui.dialogs.apply_to import (
     ApplyPageLayoutDialog,
     ApplySelectContentDialog,
     ApplyToDialog,
+    StepPagesDialog,
 )
 from scantailor.app.ui.MainWindow import MainWindowManager
 from scantailor.core.models import ImageId, PageId, SubPage
@@ -55,6 +56,7 @@ _SUBCLASS_CASES = [
     pytest.param(ApplyColorsDialog, {}, id="output_colors"),
     pytest.param(ApplyChangeDpiDialog, {}, id="output_dpi"),
     pytest.param(ApplyChangeDewarpingDialog, {}, id="output_dewarping"),
+    pytest.param(StepPagesDialog, {}, id="step_pages"),
 ]
 
 

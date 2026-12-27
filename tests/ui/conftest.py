@@ -236,7 +236,9 @@ def no_theme_outlives_its_test(
     qapp.setPalette(palette)
     qapp.setFont(font)
     set_active_tokens(LIGHT)
-    icons.set_semantic_colors(QtGui.QColor(LIGHT.positive), QtGui.QColor(LIGHT.danger))
+    icons.set_semantic_colors(
+        *(QtGui.QColor(c) for c in (LIGHT.positive, LIGHT.danger, LIGHT.warning))
+    )
 
 
 @pytest.fixture(autouse=True)

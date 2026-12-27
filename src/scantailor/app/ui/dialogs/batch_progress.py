@@ -1,10 +1,16 @@
 """Progress window of a running batch."""
 
+from collections.abc import Sequence
+
 from PySide6 import QtCore, QtWidgets
 
 from scantailor.app.ui.panels.batch_processing import BatchProcessingLowerPanel
 from scantailor.app.ui.thumbnails.model import page_label
 from scantailor.core.batch import BatchResult, PageDetected, PageDone, ProgressEvent
+from scantailor.core.plugins.runner import StepProgress, StepResult
+
+# The reason why a plugin failed fits in two lines.
+_WIDTH_WITH_STEPS = 400
 
 
 class BatchProgressDialog(QtWidgets.QDialog):
@@ -50,20 +56,22 @@ class BatchProgressDialog(QtWidgets.QDialog):
 
         layout = QtWidgets.QVBoxLayout(self)
         self._status = QtWidgets.QLabel(self)
+        self._status.setWordWrap(True)
         self._bar = QtWidgets.QProgressBar(self)
         self._bar.setRange(0, max(total, 1))
+        self._steps: list[_StepRow] = []
+        self._step_grid = QtWidgets.QGridLayout()
+        self._step_grid.setColumnStretch(1, 1)
         self._results = QtWidgets.QListWidget(self)
+        self._results.setWordWrap(True)
         self._panel = BatchProcessingLowerPanel(self)
         self._panel.load_changed.connect(self.load_changed)
         self._button = QtWidgets.QPushButton(self.tr("Stop"), self)
         self._button.clicked.connect(self._on_button)
-        for widget in (
-            self._status,
-            self._bar,
-            self._results,
-            self._panel,
-            self._button,
-        ):
+        layout.addWidget(self._status)
+        layout.addWidget(self._bar)
+        layout.addLayout(self._step_grid)
+        for widget in (self._results, self._panel, self._button):
             layout.addWidget(widget)
         self._update_status()
 
@@ -147,11 +155,82 @@ class BatchProgressDialog(QtWidgets.QDialog):
         )
         self._update_status()
 
-    def finish(self, result: BatchResult) -> None:
+    def set_steps(self, names: Sequence[str]) -> None:
+        """List the plugins that run after the last stage.
+
+        Args:
+            names (Sequence[str]): Their names, in their order.
+        """
+        if names:
+            self.setMinimumWidth(_WIDTH_WITH_STEPS)
+        for name in names:
+            row = _StepRow(name, self.tr("Waiting"))
+            place = self._step_grid.rowCount()
+            for column, widget in enumerate((row.name, row.bar, row.status)):
+                self._step_grid.addWidget(widget, place, column)
+            self._steps.append(row)
+
+    def step_lines(self) -> list[str]:
+        """Return the name and status of each plugin."""
+        return [f"{row.name.text()}: {row.status.text()}" for row in self._steps]
+
+    def show_step(self, number: int, progress: StepProgress) -> None:
+        """Show how far a plugin is.
+
+        Args:
+            number (int): Its place in the list, from 0.
+            progress (StepProgress): How far it is.
+        """
+        row = self._steps[number]
+        self._status.setText(self.tr("Running {plugin}").format(plugin=row.name.text()))
+        if progress.starting:
+            row.show(progress.done, 0, self.tr("Starting"))
+            return
+        if progress.error and progress.image is not None:
+            row.failed += 1
+            self._add_line(
+                self.tr("{plugin}: failed on {file} ({error})").format(
+                    plugin=row.name.text(),
+                    file=progress.image.name,
+                    error=progress.error,
+                )
+            )
+        row.show(progress.done, progress.total, self._counted(row, progress))
+
+    def _counted(self, row: _StepRow, progress: StepProgress) -> str:
+        text = f"{progress.done}/{progress.total}"
+        if row.failed:
+            text += self.tr(", {count} failed").format(count=row.failed)
+        return text
+
+    def _finish_step(self, row: _StepRow, result: StepResult) -> None:
+        text = self.tr("{count} done").format(
+            count=len(result.lines) - len(result.empty)
+        )
+        if result.failed:
+            text += self.tr(", {count} failed").format(count=len(result.failed))
+        if result.empty:
+            text += self.tr(", nothing found on {count}").format(
+                count=len(result.empty)
+            )
+        if result.cancelled:
+            text = self.tr("Stopped")
+        if result.problem:
+            text = self.tr("Cannot run")
+            self._add_line(f"{row.name.text()}: {result.problem}")
+        row.finish(text)
+
+    def _add_line(self, text: str) -> None:
+        self._results.addItem(text)
+        self._results.scrollToBottom()
+
+    def finish(self, result: BatchResult, steps: Sequence[StepResult] = ()) -> None:
         """Show the outcome and turn the stop button into a close button.
 
         Args:
             result (BatchResult): The finished batch.
+            steps (Sequence[StepResult]): What the plugins did, none when they did
+                not run.
         """
         self._running = False
         if self._renders and result.reused:
@@ -173,6 +252,9 @@ class BatchProgressDialog(QtWidgets.QDialog):
             summary += self.tr(", {count} not started").format(
                 count=len(result.cancelled)
             )
+        done = list(steps) or [StepResult(cancelled=True) for _ in self._steps]
+        for row, outcome in zip(self._steps, done, strict=True):
+            self._finish_step(row, outcome)
         self._status.setText(summary)
         self._button.setText(self.tr("Close"))
         self._button.setEnabled(True)
@@ -205,3 +287,28 @@ class BatchProgressDialog(QtWidgets.QDialog):
                 done=self._detected, total=self._total
             )
         self._status.setText(text)
+
+
+class _StepRow:
+    """A plugin's name, progress bar and status in the batch window."""
+
+    def __init__(self, name: str, status: str) -> None:
+        self.name = QtWidgets.QLabel(name)
+        self.name.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.bar = QtWidgets.QProgressBar()
+        self.bar.setRange(0, 1)
+        self.bar.setTextVisible(False)
+        self.status = QtWidgets.QLabel(status)
+        self.failed = 0
+
+    def show(self, done: int, total: int, status: str) -> None:
+        """Update the bar and the status; a total of 0 means it is not known."""
+        self.bar.setRange(0, total)
+        self.bar.setValue(done)
+        self.status.setText(status)
+
+    def finish(self, status: str) -> None:
+        """Show the final status and end the motion of an unknown total."""
+        if self.bar.maximum() == 0:
+            self.bar.setRange(0, 1)
+        self.status.setText(status)

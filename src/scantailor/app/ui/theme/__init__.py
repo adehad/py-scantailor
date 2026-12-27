@@ -153,7 +153,9 @@ class _ThemeController(QtCore.QObject):
         self.scheme = scheme
         set_active_tokens(tokens)
         icons.set_semantic_colors(
-            QtGui.QColor(tokens.positive), QtGui.QColor(tokens.danger)
+            QtGui.QColor(tokens.positive),
+            QtGui.QColor(tokens.danger),
+            QtGui.QColor(tokens.warning),
         )
         self._app.setPalette(build_palette(tokens))
         hover = self._requested_hover or resolve_hover()
