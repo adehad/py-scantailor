@@ -35,6 +35,7 @@ src/scantailor/cli/          - Headless command line
 src/scantailor/resources/    - Qt resources (icons, fonts)
 src/scantailor/translations/ - .ts catalogues
 packages/jbig2/              - JBIG2 encoder used by PDF export
+packages/scantailor-plugin/  - Helper package that plugins import
 tools/                       - Translation, screenshot and PyInstaller helpers
 tests/                       - pytest suite, mirroring the package layout
 docs/                        - Sphinx user guide and API reference
