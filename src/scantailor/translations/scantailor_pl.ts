@@ -781,6 +781,60 @@
         <source>Detecting {done}/{total}</source>
         <translation>Wykrywanie {done}/{total}</translation>
     </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="168"/>
+        <source>Waiting</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Oczekuje</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="186"/>
+        <source>Running {plugin}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Działa {plugin}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="188"/>
+        <source>Starting</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Uruchamianie</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="196"/>
+        <source>{plugin}: failed on {file} ({error})</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{plugin}: błąd na {file} ({error})</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="207"/>
+        <source>, {count} failed</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>, błędy: {count}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="211"/>
+        <source>{count} done</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Gotowe: {count}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="217"/>
+        <source>, nothing found on {count}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>, nic nie znaleziono na {count}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="221"/>
+        <source>Stopped</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Zatrzymano</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="223"/>
+        <source>Cannot run</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Nie można uruchomić</translation>
+    </message>
 </context>
 <context>
     <name>BatchRunner</name>
@@ -2260,6 +2314,24 @@ Przetworzyć je teraz? Po zakończeniu przetwarzania wyeksportuj PDF ponownie.</
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Zastosuj prostowanie</translation>
     </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1361"/>
+        <source>Plugins</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wtyczki</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1445"/>
+        <source>Pages without output yet, which were left out: {count}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Pominięte strony, które nie mają jeszcze wyniku: {count}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="2769"/>
+        <source>. Plugins failed on {count} pages, see the log</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>. Wtyczki zawiodły na {count} stronach, zobacz dziennik</translation>
+    </message>
 </context>
 <context>
     <name>NewOpenProjectPanel</name>
@@ -2613,6 +2685,12 @@ Przetworzyć je teraz? Po zakończeniu przetwarzania wyeksportuj PDF ponownie.</
         <location filename="../app/ui/dialogs/pdf_export.py" line="82"/>
         <source>Output file</source>
         <translation>Plik wyjściowy</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/pdf_export.py" line="108"/>
+        <source>Run {plugins}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Uruchom {plugins}</translation>
     </message>
 </context>
 <context>
@@ -3301,6 +3379,12 @@ Należy je usunąć z projektu.</translation>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Przetwarzanie wsadowe z czarno-białym wynikiem dekoduje każdy skan raz zamiast dwóch razy. Do końca przetwarzania trzyma w folderze tymczasowym szarą kopię o wielkości około 9 MB na stronę 300 dpi.</translation>
     </message>
+    <message>
+        <location filename="../app/ui/dialogs/settings.py" line="97"/>
+        <source>Plugins</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wtyczki</translation>
+    </message>
 </context>
 <context>
     <name>StageListView</name>
@@ -3308,6 +3392,12 @@ Należy je usunąć z projektu.</translation>
         <location filename="../app/ui/widgets/stage_list_view.py" line="240"/>
         <source>Launch batch processing</source>
         <translation>Uruchom przetwarzanie wsadowe</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="496"/>
+        <source>Add a plugin step</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Dodaj krok wtyczki</translation>
     </message>
 </context>
 <context>
@@ -5636,6 +5726,525 @@ Przetworzyć je teraz? Po zakończeniu przetwarzania wyeksportuj PDF ponownie.</
     <message>
         <source>Save this project?</source>
         <translation type="vanished">Zapisać ten projekt?</translation>
+    </message>
+</context>
+<context>
+    <name>AddStepDialog</name>
+    <message>
+        <location filename="../app/ui/dialogs/add_step.py" line="47"/>
+        <source>Add a plugin step</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Dodaj krok wtyczki</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/add_step.py" line="51"/>
+        <source>Plugins</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wtyczki</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/add_step.py" line="58"/>
+        <source>No plugin is enabled yet.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Żadna wtyczka nie jest jeszcze włączona.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/add_step.py" line="62"/>
+        <source>Add a plugin from a folder...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Dodaj wtyczkę z folderu...</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/add_step.py" line="71"/>
+        <source>Add</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Dodaj</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/add_step.py" line="111"/>
+        <source>Already a step of this project</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Jest już krokiem tego projektu</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/add_step.py" line="116"/>
+        <source>Warning: {problem}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ostrzeżenie: {problem}</translation>
+    </message>
+</context>
+<context>
+    <name>StepPagesDialog</name>
+    <message>
+        <location filename="../app/ui/dialogs/apply_to.py" line="741"/>
+        <source>Run this step on</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Uruchamiaj ten krok na</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/apply_to.py" line="742"/>
+        <source>This page only</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Tylko ta strona</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/apply_to.py" line="743"/>
+        <source>All pages</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wszystkie strony</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/apply_to.py" line="746"/>
+        <source>This page and the following ones</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ta strona i kolejne</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/apply_to.py" line="752"/>
+        <source>This page and the following every other page</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ta strona i następnie co druga</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/apply_to.py" line="756"/>
+        <source>Every other page</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Co druga strona</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/apply_to.py" line="757"/>
+        <source>Selected pages</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wybrane strony</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/apply_to.py" line="760"/>
+        <source>Every other selected page</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Co druga strona spośród zaznaczonych</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/apply_to.py" line="764"/>
+        <source>Use Ctrl+Click / Shift+Click to select multiple pages.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Użyj Ctrl+Kliknij / Shift+Kliknij, aby zaznaczyć wiele stron.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/apply_to.py" line="771"/>
+        <source>The current page will be included.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Bieżąca strona zostanie uwzględniona.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/apply_to.py" line="797"/>
+        <source>Choose pages</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wybierz strony</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/apply_to.py" line="810"/>
+        <source>Keep the page it has now</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Zachowaj obecną stronę</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/apply_to.py" line="812"/>
+        <source>Keep the {count} pages it has now</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Zachowaj obecne strony: {count}</translation>
+    </message>
+</context>
+<context>
+    <name>AddPluginDialog</name>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="40"/>
+        <source>Add plugin</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Dodaj wtyczkę</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="44"/>
+        <source>Let uv install its packages</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Pozwól uv zainstalować pakiety</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="47"/>
+        <source>Use this Python or .venv folder</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Użyj tego Pythona lub folderu .venv</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="53"/>
+        <source>Use the Python that runs ScanTailor</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Użyj Pythona, w którym działa ScanTailor</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="67"/>
+        <source>Plugin folder</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Folder wtyczki</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="93"/>
+        <source>Browse...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Przeglądaj...</translation>
+    </message>
+</context>
+<context>
+    <name>PluginsPage</name>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="145"/>
+        <source>Plugins have the same access to your files as ScanTailor. Enable only the ones you trust. Changes on this page apply at once.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wtyczki mają taki sam dostęp do plików jak ScanTailor. Włączaj tylko te, którym ufasz. Zmiany na tej stronie działają od razu.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="152"/>
+        <source>Plugins</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wtyczki</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="155"/>
+        <source>Add...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Dodaj...</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="159"/>
+        <source>Remove</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Usuń</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="167"/>
+        <source>Runs these commands:</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Uruchamia te polecenia:</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="170"/>
+        <source>Commands</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Polecenia</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="177"/>
+        <source>Enabled</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Włączona</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="244"/>
+        <source>{0} (off)</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{0} (wyłączona)</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="274"/>
+        <source>No plugins added.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Nie dodano wtyczek.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="298"/>
+        <source>Stop</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Zatrzymaj</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="298"/>
+        <source>Test</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Testuj</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="300"/>
+        <source>Testing runs the plugin&apos;s code.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Test uruchamia kod wtyczki.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="347"/>
+        <source>Installing packages...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Instalowanie pakietów...</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="347"/>
+        <source>Saving...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Zapisywanie...</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="356"/>
+        <source>Testing...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Testowanie...</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="372"/>
+        <source>Add plugin</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Dodaj wtyczkę</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="411"/>
+        <source>Passed</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Zaliczono</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="412"/>
+        <source>Failed</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Niepowodzenie</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/plugins_page.py" line="413"/>
+        <source>Skipped</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Pominięto</translation>
+    </message>
+</context>
+<context>
+    <name>WordsImageView</name>
+    <message>
+        <location filename="../app/ui/image_views/words.py" line="148"/>
+        <source>{word}, {percent}% sure</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{word}, pewność {percent}%</translation>
+    </message>
+</context>
+<context>
+    <name>WordsPageView</name>
+    <message>
+        <location filename="../app/ui/image_views/words.py" line="193"/>
+        <source>Text of the page</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Tekst strony</translation>
+    </message>
+</context>
+<context>
+    <name>PluginForm</name>
+    <message>
+        <location filename="../app/ui/options_widgets/plugin_form.py" line="101"/>
+        <source>Browse...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Przeglądaj...</translation>
+    </message>
+</context>
+<context>
+    <name>StepOptions</name>
+    <message>
+        <location filename="../app/ui/options_widgets/plugin_step.py" line="49"/>
+        <source>Warning</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ostrzeżenie</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/plugin_step.py" line="60"/>
+        <source>Open plugin settings</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Otwórz ustawienia wtyczek</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/plugin_step.py" line="69"/>
+        <source>Choose pages...</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wybierz strony...</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/plugin_step.py" line="73"/>
+        <source>This page is not one of them.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ta strona do nich nie należy.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/plugin_step.py" line="82"/>
+        <source>Settings</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ustawienia</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/plugin_step.py" line="91"/>
+        <source>Remove this step</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Usuń ten krok</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/plugin_step.py" line="148"/>
+        <source>All pages</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wszystkie strony</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/plugin_step.py" line="150"/>
+        <source>{count} of {total} pages</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Strony: {count} z {total}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/plugin_step.py" line="153"/>
+        <source>{pages}, {count} not run yet</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{pages}, jeszcze nie uruchomiono: {count}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/plugin_step.py" line="182"/>
+        <source>Stop</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Zatrzymaj</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/plugin_step.py" line="184"/>
+        <source>Run on {count} selected pages</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Uruchom na wybranych stronach: {count}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/options_widgets/plugin_step.py" line="186"/>
+        <source>Run on this page</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Uruchom na tej stronie</translation>
+    </message>
+</context>
+<context>
+    <name>PluginKinds</name>
+    <message>
+        <location filename="../app/ui/plugin_kinds.py" line="17"/>
+        <source>Finds words</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Znajduje słowa</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/plugin_kinds.py" line="18"/>
+        <source>Not supported yet</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Jeszcze nieobsługiwane</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/plugin_kinds.py" line="31"/>
+        <source>Finds words, for a searchable PDF</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Znajduje słowa, aby PDF można było przeszukiwać</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/plugin_kinds.py" line="34"/>
+        <source>This version of ScanTailor cannot run plugins of kind {kind}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ta wersja ScanTailor nie uruchamia wtyczek rodzaju {kind}</translation>
+    </message>
+</context>
+<context>
+    <name>ProjectSteps</name>
+    <message>
+        <location filename="../app/ui/project_steps.py" line="235"/>
+        <source>Cannot run</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Nie można uruchomić</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/project_steps.py" line="243"/>
+        <source>The plugin {plugin} is not installed.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wtyczka {plugin} nie jest zainstalowana.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/project_steps.py" line="245"/>
+        <source>Not installed</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Nie zainstalowano</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/project_steps.py" line="247"/>
+        <source>The plugin {plugin} is turned off.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wtyczka {plugin} jest wyłączona.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/project_steps.py" line="249"/>
+        <source>Turned off</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wyłączona</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/project_steps.py" line="257"/>
+        <source>Failed to start</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Nie udało się uruchomić</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/project_steps.py" line="398"/>
+        <source>This step does not use this page.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ten krok nie używa tej strony.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/project_steps.py" line="399"/>
+        <source>The plugin has not run on this page.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wtyczka nie działała jeszcze na tej stronie.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/project_steps.py" line="412"/>
+        <source>The plugin failed: {error}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wtyczka zawiodła: {error}</translation>
+    </message>
+</context>
+<context>
+    <name>StepPanels</name>
+    <message>
+        <location filename="../app/ui/step_panels.py" line="92"/>
+        <source>This page has no output yet. Start the batch to make it.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ta strona nie ma jeszcze wyniku. Uruchom przetwarzanie wsadowe, aby go utworzyć.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/step_panels.py" line="97"/>
+        <source>The plugin found no words on this page.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wtyczka nie znalazła słów na tej stronie.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/step_panels.py" line="113"/>
+        <source>Starting {plugin}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Uruchamianie {plugin}</translation>
+    </message>
+</context>
+<context>
+    <name>StageListModel</name>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="205"/>
+        <source>Plugins</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wtyczki</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="221"/>
+        <source>Warning: {problem}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ostrzeżenie: {problem}</translation>
+    </message>
+</context>
+<context>
+    <name>_MoveArrows</name>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="398"/>
+        <source>Move up</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Przesuń w górę</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="400"/>
+        <source>Move down</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Przesuń w dół</translation>
     </message>
 </context>
 </TS>
