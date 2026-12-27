@@ -106,7 +106,10 @@ def _dispatch(args: Namespace) -> BaseModel:
         return operations.set_option(args.project, args.name, args.value)
     if args.export_kind == "pdf":
         return operations.export_pdf_file(
-            args.project, args.destination, args.bilevel_codec
+            args.project,
+            args.destination,
+            args.bilevel_codec,
+            carry_text=args.carry_text,
         )
     return operations.export_tiff_files(args.project, args.destination)
 

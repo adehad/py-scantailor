@@ -22,7 +22,7 @@ from scantailor.app.ui.pdf_worker import (
 from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi
 from scantailor.core.pdf_pool import PdfCancelled
-from scantailor.core.text_layer import TextGeometry
+from scantailor.core.text_geometry import TextGeometry
 from scantailor.core.transformation import ImageTransformation
 
 WORDS = ["alpha", "bravo"]
@@ -175,6 +175,15 @@ def test_a_cancelled_export_leaves_neither_the_file_nor_a_partial_one(
 
     assert not (tmp_path / "out.pdf").exists()
     assert not (tmp_path / "out.pdf.part").exists()
+
+
+def test_a_source_pdf_that_does_not_open_still_exports_without_text(tmp_path):
+    broken = tmp_path / "broken.pdf"
+    broken.write_bytes(b"not a PDF")
+
+    result = _export(tmp_path, source=PdfSource(pdf_path=broken, dpi=144))
+
+    assert (result.pages, result.text_pages) == (2, 0)
 
 
 def test_a_missing_source_pdf_still_exports_without_text(tmp_path: Path) -> None:

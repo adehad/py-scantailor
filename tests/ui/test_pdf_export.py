@@ -22,7 +22,7 @@ from pytestqt.qtbot import QtBot
 from scantailor.app.ui.dialogs.pdf_export import PdfExportDialog, PdfExportOptions
 from scantailor.app.ui.MainWindow import MainWindowManager
 from scantailor.core.stage_sequence import FilterStage
-from scantailor.core.text_layer import TextGeometry
+from scantailor.core.text_geometry import TextGeometry
 
 if TYPE_CHECKING:
     from conftest import FileDialogStub
@@ -230,13 +230,13 @@ def test_cancelling_an_export_leaves_no_file_behind(
     reading = threading.Event()
     release = threading.Event()
 
-    def blocked_text_layer(jobs: list[object], **_kwargs: object) -> list[None]:
+    def blocked_text_layer(jobs: list[object], _executor: object) -> list[None]:
         reading.set()
         assert release.wait(20)
         return [None] * len(jobs)
 
     monkeypatch.setattr(
-        "scantailor.app.ui.pdf_worker.build_text_layers", blocked_text_layer
+        "scantailor.app.ui.pdf_worker.text_layers_of", blocked_text_layer
     )
     pdf_window.pdf_export_dialog_factory = _Dialogs()
     respond(accept=True)

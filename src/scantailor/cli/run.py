@@ -42,6 +42,10 @@ def run_project(
         start_workers(pool, min(workers, len(project.images)))
         # These load NumPy, OpenCV and the stages while the workers do too.
         from scantailor.core.batch import run_batch
+        from scantailor.core.carried_text import (
+            records_with_text_geometry,
+            remember_text_geometry,
+        )
         from scantailor.core.page_source import dpi_overrides_of
         from scantailor.core.propagation import (
             ProjectPageLister,
@@ -60,7 +64,7 @@ def run_project(
             dpi_overrides=dpi_overrides_of(project),
             executor=pool,
             file_labels=project.output_file_label_map(),
-            output_records=project.output_record_map(),
+            output_records=records_with_text_geometry(project),
             page_lister=ProjectPageLister(project, stages),
             keep_scans=keep_scans,
         )
@@ -69,6 +73,7 @@ def run_project(
     project.set_output_records(result.output_records)
     for image_id, (width, height) in result.source_sizes.items():
         project.store_source_size(image_id, width, height)
+    remember_text_geometry(project, result.render_info)
     save_project(project, stages, project_path)
     return BatchReport(
         output_directory=absolute(out_dir),

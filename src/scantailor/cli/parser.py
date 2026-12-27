@@ -118,6 +118,12 @@ def build_parser() -> argparse.ArgumentParser:
         default="jbig2",
         help="codec for black and white pages (default jbig2)",
     )
+    pdf.add_argument(
+        "--no-text-layer",
+        dest="carry_text",
+        action="store_false",
+        help="leave out the text of the source PDF",
+    )
     tiff = export_kinds.add_parser("tiff", help="copy the processed TIFF files")
     tiff.add_argument("project", type=Path)
     tiff.add_argument("destination", type=Path, help="folder to copy into")

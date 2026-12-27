@@ -13,19 +13,15 @@ import shiboken6
 from loguru import logger
 from PySide6 import QtCore
 
+from scantailor.core.carried_text import text_layers_of
 from scantailor.core.models import Dpi
 from scantailor.core.pdf_export import BilevelCodec, export_pdf
 from scantailor.core.pdf_import import import_pdf
 from scantailor.core.pdf_pool import PdfCancelled
 from scantailor.core.pdf_source import SOURCE_FILE_NAME, PdfSource
 from scantailor.core.project import LayoutDirection
-from scantailor.core.text_layer import (
-    DewarpSpec,
-    TextGeometry,
-    TextLayer,
-    TextLayerJob,
-    build_text_layers,
-)
+from scantailor.core.text_geometry import TextGeometry, TextLayerJob
+from scantailor.core.text_layer import DewarpSpec, TextLayer
 from scantailor.core.transformation import ImageTransformation
 from scantailor.core.worker_pool import pool_size, spawn_pool
 
@@ -245,7 +241,8 @@ def export_pdf_pages(
     report(0, total, "Reading text")
     with ExitStack() as stack:
         pool = _pool_if_worth_it(stack, total)
-        layers = _text_layers_of(request, pool)
+        jobs = [_text_job_of(request, page) for page in request.pages]
+        layers = text_layers_of(jobs, pool)
         if cancel.is_set():
             raise PdfCancelled
         carries_text = any(layer is not None for layer in layers)
@@ -297,23 +294,12 @@ def _outline_source(request: PdfExportRequest) -> Path | None:
     return source.pdf_path if source.is_available else None
 
 
-def _text_layers_of(
-    request: PdfExportRequest, pool: ProcessPoolExecutor | None
-) -> list[TextLayer | None]:
-    jobs: list[TextLayerJob] = []
-    positions: list[int] = []
-    for position, page in enumerate(request.pages):
-        if not request.carry_text or page.text is None or page.source is None:
-            continue
-        if not page.source.is_available:
-            continue
-        jobs.append(_text_job(page.source, page.text))
-        positions.append(position)
-    built = build_text_layers(jobs, executor=pool)
-    layers: list[TextLayer | None] = [None] * len(request.pages)
-    for position, layer in zip(positions, built, strict=True):
-        layers[position] = layer
-    return layers
+def _text_job_of(request: PdfExportRequest, page: PagePlan) -> TextLayerJob | None:
+    if not request.carry_text or page.text is None or page.source is None:
+        return None
+    if not page.source.is_available:
+        return None
+    return _text_job(page.source, page.text)
 
 
 def _text_job(source: PdfSource, text: TextRequest | StoredTextRequest) -> TextLayerJob:

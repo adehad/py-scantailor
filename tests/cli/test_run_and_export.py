@@ -4,9 +4,12 @@ from pathlib import Path
 
 import numpy as np
 import pikepdf
+import pypdfium2 as pdfium
 import pytest
 
+from scantailor.cli.create import create_project
 from scantailor.cli.errors import CliError, ExitCode
+from scantailor.cli.main import main
 from scantailor.cli.operations import (
     export_pdf_file,
     export_tiff_files,
@@ -14,9 +17,37 @@ from scantailor.cli.operations import (
 )
 from scantailor.cli.run import run_project
 from scantailor.core.batch import output_file_names
+from scantailor.core.carried_text import records_with_text_geometry
 from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi, SubPage
 from scantailor.core.project import Project
+from tests.cli.source_text import add_source_text, write_text_pdf
+
+
+def texts(path: Path) -> list[str]:
+    """Return the text of each page of a PDF.
+
+    Args:
+        path (pathlib.Path): The PDF.
+
+    Returns:
+        list[str]: One per page.
+    """
+    with pdfium.PdfDocument(path) as document:
+        return [page.get_textpage().get_text_range() for page in document]
+
+
+def write_blank_output(project_path: Path) -> None:
+    """Write a blank processed file for every page of a project.
+
+    Args:
+        project_path (pathlib.Path): The project.
+    """
+    project = Project.load(project_path)
+    project.output_directory.mkdir(parents=True, exist_ok=True)
+    for name in output_file_names(project.get_pages(), "LTR").values():
+        blank = np.zeros((100, 300), dtype=bool)
+        write_image(project.output_directory / name, blank, Dpi.uniform(300))
 
 
 def test_export_before_run_has_nothing_to_write(
@@ -58,6 +89,64 @@ def test_pdf_export_of_a_right_to_left_project_says_so_and_starts_with_the_right
     with pikepdf.open(destination) as pdf:
         assert pdf.Root.ViewerPreferences.Direction == pikepdf.Name.R2L
         assert [round(float(page.mediabox[2])) for page in pdf.pages] == [200, 100]
+
+
+def test_pdf_export_keeps_the_text_of_the_source_pdf(project_path, tmp_path):
+    write_blank_output(project_path)
+    add_source_text(project_path, tmp_path)
+
+    export_pdf_file(project_path, tmp_path / "book.pdf", "jbig2")
+
+    assert texts(tmp_path / "book.pdf") == ["source", ""]
+
+    bare = tmp_path / "bare.pdf"
+    main(["export", "pdf", str(project_path), str(bare), "--no-text-layer"])
+
+    assert texts(bare) == ["", ""]
+
+
+def test_pdf_export_leaves_out_the_text_of_a_source_pdf_that_does_not_open(
+    project_path, tmp_path, log_messages
+):
+    write_blank_output(project_path)
+    add_source_text(project_path, tmp_path)
+    (tmp_path / "source.pdf").write_bytes(b"not a PDF")
+
+    report = export_pdf_file(project_path, tmp_path / "book.pdf", "jbig2")
+
+    assert report.exported == 2
+    assert texts(tmp_path / "book.pdf") == ["", ""]
+    assert any("Leaving out the text" in message for message in log_messages)
+
+
+@pytest.mark.slow
+def test_run_stores_what_the_export_needs_to_keep_the_source_text(tmp_path):
+    lines = [f"line number {n} of the page" for n in range(12)]
+    source = write_text_pdf(tmp_path / "book.pdf", (150, 170), *lines)
+    path = tmp_path / "proj" / "project.json"
+    create_project(
+        source,
+        path,
+        dpi=None,
+        layout_direction="LTR",
+        output_directory=None,
+        pages_directory=None,
+        force=False,
+    )
+    run_project(path, max_workers=1)
+    project = Project.load(path)
+    assert len(records_with_text_geometry(project)) == 1
+    # A version that does not store it wrote the page last.
+    (geometry,) = project.text_geometry
+    project.set_text_geometry(geometry.page, geometry.geometry)
+    project.save(path)
+
+    report = run_project(path, max_workers=1)
+    export_pdf_file(path, tmp_path / "out.pdf", "jbig2")
+
+    assert report.kept == 0
+    (text,) = texts(tmp_path / "out.pdf")
+    assert all(line in text for line in lines)
 
 
 @pytest.mark.slow
