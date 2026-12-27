@@ -6,14 +6,16 @@ from threading import Thread, Timer
 
 import pytest
 from loguru import logger
-from scantailor_plugin import PluginError
+from scantailor_plugin import Box, Line, PluginError, Word
 from scantailor_plugin.image_file import read_page
 from scantailor_plugin.settings import TextSetting
 
 from scantailor.core.debug_images import DebugImages
+from scantailor.core.plugins import cache
 from scantailor.core.plugins.pages import page_of
 from scantailor.core.plugins.registry import PluginRegistry
 from scantailor.core.plugins.runner import StepProgress, StepResult, StepRunner
+from scantailor.core.project import FileStamp
 from tests.core.fake_plugin import (
     enabled_plugin,
     install_plugin,
@@ -135,6 +137,44 @@ def test_changed_code_reads_every_page_again(runner, pages, tmp_path, name):
         file.write("# changed\n")
 
     assert starts(runner(), pages)[1] == 1
+
+
+def test_pages_with_a_result_are_picked_without_reading_words_or_images(
+    runner, pages, monkeypatch
+):
+    runner().run(pages)
+    os.utime(pages[1], ns=(1, 1))
+    same, other = runner()._cache, runner(word="other")._cache
+    stamped = []
+    stamp = FileStamp.of
+
+    def count(path: Path) -> FileStamp | None:
+        stamped.append(path.name)
+        return stamp(path)
+
+    monkeypatch.setattr(FileStamp, "of", count)
+    monkeypatch.setattr(cache, "_SavedPage", None)
+    monkeypatch.setattr(cache, "page_of", None)
+
+    assert same.select_done(pages) == {pages[0], pages[2]}
+    assert stamped.count("plugin.py") == 1
+    assert other.select_done(pages) == set()
+
+
+def test_a_saved_page_of_any_length_is_recognised_by_its_start(pages, tmp_path):
+    plugin = enabled_plugin(write_fake_plugin(tmp_path / "plugin"))
+    assert plugin.manifest is not None
+    results = cache.ResultCache(
+        tmp_path, plugin.folder, plugin.manifest, {"program": ""}
+    )
+    box = Box(left=0, top=0, right=1, bottom=1)
+    stamp = FileStamp.of(pages[0])
+    assert stamp is not None
+    # Three bytes a letter, so that the start ends inside one for some of these.
+    for length in range(1, 4):
+        word = Word(text="\u4e00" * length, box=box)
+        results.save(pages[0], stamp, [Line(words=[word] * 500)])
+        assert results.select_done(pages) == {pages[0]}
 
 
 def test_a_saved_word_outside_the_page_is_read_again(runner, pages, tmp_path):

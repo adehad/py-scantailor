@@ -729,7 +729,11 @@ class ApplyChangeDewarpingDialog(ApplyToDialog):
 
 
 class StepPagesDialog(ApplyToDialog):
-    """Asks which pages a plugin step runs on."""
+    """Asks which pages a plugin step runs on.
+
+    When ``keeps_pages`` is true after the dialog is accepted, the step stays as it
+    is and ``pages()`` does not matter.
+    """
 
     # lupdate only reads literal QT_TRANSLATE_NOOP calls, so the labels this
     # dialog shows are listed here under its own context.
@@ -777,7 +781,7 @@ class StepPagesDialog(ApplyToDialog):
         selected_pages: Sequence[PageId],
         parent: QtWidgets.QWidget | None = None,
         *,
-        limited: bool = False,
+        pages_now: int | None = None,
     ) -> None:
         """Build the dialog.
 
@@ -786,7 +790,8 @@ class StepPagesDialog(ApplyToDialog):
             all_pages (Sequence[PageId]): Every page in display order.
             selected_pages (Sequence[PageId]): Selected pages in display order.
             parent (QtWidgets.QWidget | None): Owner of the dialog.
-            limited (bool): Whether the step runs on some pages only until now.
+            pages_now (int | None): How many pages the step is limited to, or None
+                when it runs on all.
         """
         super().__init__(current_page, all_pages, selected_pages, parent)
         self.setWindowTitle(self.tr("Choose pages"))
@@ -794,5 +799,25 @@ class StepPagesDialog(ApplyToDialog):
         self._buttons[ApplyScope.THIS_PAGE].setText(self.tr("This page only"))
         if len(selected_pages) > 1:
             self.scope = ApplyScope.SELECTED_PAGES
-        elif not limited:
+        elif pages_now is None:
             self.scope = ApplyScope.ALL_PAGES
+        self._keep: QtWidgets.QRadioButton | None = None
+        if pages_now:
+            self._offer_to_keep(pages_now, checked=len(selected_pages) < 2)
+
+    def _offer_to_keep(self, count: int, *, checked: bool) -> None:
+        text = (
+            self.tr("Keep the page it has now")
+            if count == 1
+            else self.tr("Keep the {count} pages it has now").format(count=count)
+        )
+        self._keep = QtWidgets.QRadioButton(text, self._group)
+        self._keep.setObjectName("keepPagesRB")
+        cast(QtWidgets.QVBoxLayout, self._group.layout()).insertWidget(0, self._keep)
+        self.setTabOrder(self._keep, self._buttons[ApplyScope.THIS_PAGE])
+        self._keep.setChecked(checked)
+
+    @property
+    def keeps_pages(self) -> bool:
+        """Whether the step is to keep the pages it has."""
+        return self._keep is not None and self._keep.isChecked()

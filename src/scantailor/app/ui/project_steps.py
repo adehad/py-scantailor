@@ -41,6 +41,23 @@ class StepState:
     plugin: RegisteredPlugin | None = None
 
 
+@dataclass(frozen=True)
+class StepPages:
+    """How far a step is with the pages of the project.
+
+    Attributes:
+        total: How many pages the project has.
+        limited: Whether the step is limited to some of them.
+        used: The pages it runs on.
+        waiting: Those of them without a result that still applies.
+    """
+
+    total: int = 0
+    limited: bool = False
+    used: frozenset[PageId] = frozenset()
+    waiting: frozenset[PageId] = frozenset()
+
+
 class ProjectSteps(QtCore.QObject):
     """Changes the project's plugin steps and runs them in the background.
 
@@ -156,20 +173,27 @@ class ProjectSteps(QtCore.QObject):
         """
         return bool(self.steps[step].select([page]))
 
-    def count_pages(self, step: int) -> tuple[int | None, int]:
-        """Count the pages a step runs on.
+    def pages_of(self, step: int, files: Mapping[PageId, Path]) -> StepPages:
+        """Find the pages a step runs on and those it still has to run on.
 
         Args:
             step (int): The step.
+            files (Mapping[PageId, pathlib.Path]): Every page of the project, with
+                the place of its output file.
 
         Returns:
-            tuple[int | None, int]: How many it is limited to, or None, and how many
-                the project has.
+            StepPages: The pages.
         """
-        assert self._project is not None
-        pages, chosen = self._project.get_pages(), self.steps[step]
-        limit = None if chosen.pages is None else len(chosen.select(pages))
-        return limit, len(pages)
+        chosen = self.steps[step]
+        used = chosen.select(files)
+        cache = self._cache_of(step)
+        done = set() if cache is None else cache.select_done(files[p] for p in used)
+        return StepPages(
+            total=len(files),
+            limited=chosen.pages is not None,
+            used=frozenset(used),
+            waiting=frozenset(page for page in used if files[page] not in done),
+        )
 
     def _replace(self, step: int, new: PluginStep) -> None:
         self._set_steps([*self.steps[:step], new, *self.steps[step + 1 :]])
@@ -335,10 +359,15 @@ class ProjectSteps(QtCore.QObject):
             list[Line] | None: The lines, or None when the page was not read with
                 the current settings.
         """
+        cache = self._cache_of(step)
+        return None if cache is None else cache.find(file)
+
+    def _cache_of(self, step: int) -> ResultCache | None:
+        """Open the saved results of a step, or return None when it cannot run."""
         assert self._project is not None
         chosen = self.steps[step]
         try:
-            plugin = PluginRegistry.load().find(chosen.plugin)
+            plugin = PluginRegistry.load().find_enabled(chosen.plugin)
             settings = check_settings(
                 plugin.settings, plugin.settings_for(chosen.settings)
             )
@@ -347,7 +376,7 @@ class ProjectSteps(QtCore.QObject):
         if plugin.manifest is None:
             return None
         folder = self._project.output_directory
-        return ResultCache(folder, plugin.folder, plugin.manifest, settings).find(file)
+        return ResultCache(folder, plugin.folder, plugin.manifest, settings)
 
     def note_of(self, step: int, page: PageId, file: Path) -> str:
         """Say why a page has no result.
@@ -362,6 +391,9 @@ class ProjectSteps(QtCore.QObject):
         """
         if note := self._notes.get((self.steps[step].plugin, file)):
             return note
+        state = self.states()[step]
+        if not state.can_run:
+            return state.problem
         if not self.uses(step, page):
             return self.tr("This step does not use this page.")
         return self.tr("The plugin has not run on this page.")

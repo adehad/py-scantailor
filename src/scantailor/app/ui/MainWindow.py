@@ -908,14 +908,22 @@ class MainWindowManager:
         """Offer the current stages' sort options and incomplete marks."""
         self.thumbnails.bind_stage_sequence(self.stages)
         self.thumbnails.set_incompleteness_provider(self._page_incomplete)
+        self.thumbnails.set_unused_provider(self._page_unused)
+
+    def _page_unused(self, page: PageId) -> bool:
+        """Tell whether the shown plugin step leaves out a page."""
+        panels = self._step_panels
+        return panels is not None and page not in panels.pages.used
 
     def _page_incomplete(self, page: PageId, stage_key: str) -> bool:
-        """Tell whether a stage has no result for a page.
+        """Tell whether the shown plugin step, or else the stage, lacks a page's result.
 
         Output keeps no parameters for a page that a batch rendered with the
         default settings, so a page whose written geometry is on record counts as
         done.
         """
+        if self._step_panels is not None:
+            return page in self._step_panels.pages.waiting
         stage = FilterStage(int(stage_key))
         if not is_page_incomplete(self.stages, stage, page):
             return False
@@ -1272,12 +1280,15 @@ class MainWindowManager:
         """
         panels = self._panels
         previous = panels.stage if panels and panels.sequence is self.stages else None
+        leaves_step = self._step_panels is not None
         self._discard_panels()
         if previous is not None:
             self._propagate_between_stages(previous, stage)
         if stage > FilterStage.PAGE_SPLIT and self.project is not None:
             self._adopt_stored_page_counts([info.id for info in self.project.images])
         self.thumbnails.set_stage(str(int(stage)), stage.lists_images)
+        if leaves_step:
+            self.thumbnails.refresh_marks()
 
     def _place_panels(self, panels: StagePanels | StepPanels) -> None:
         self.optionsFrameLayout.addWidget(panels.options)
@@ -1302,6 +1313,7 @@ class MainWindowManager:
         panels.options.set_selected(len(self.selectedPages()))
         self._place_panels(panels)
         self._step_panels = panels
+        self._refresh_step_pages()
         self._show_current_page()
 
     def _refresh_steps(self) -> None:
@@ -1309,7 +1321,17 @@ class MainWindowManager:
         self._refresh_step_rows()
         if self._step_panels is not None:
             self._step_panels.show_step()
+            self._refresh_step_pages()
             self._step_panels.show_result()
+
+    def _refresh_step_pages(self) -> None:
+        """Look again at which pages the shown step uses and has run on."""
+        panels = self._step_panels
+        if panels is None:
+            return
+        pages = self.plugin_steps.pages_of(panels.step, self._output_files())
+        panels.show_pages(pages)
+        self.thumbnails.refresh_marks()
 
     def _refresh_step_rows(self) -> None:
         if self.project is None:
@@ -1325,6 +1347,7 @@ class MainWindowManager:
     def _on_steps_changed(self) -> None:
         self.modified = True
         self._refresh_step_rows()
+        self._refresh_step_pages()
 
     def _select_step(self, step: int) -> None:
         model = self.filterList.model()
@@ -1352,12 +1375,12 @@ class MainWindowManager:
         """
         if self.plugin_steps.is_running or self.batch_is_running:
             return
-        self.plugin_steps.move(step, place)
         if self._step_panels is not None and self._step_panels.step == step:
             self._step_panels.step = place
         elif self._step_panels is not None:
-            # These belong to a step that may have another number now.
+            # These belong to a step that may get another number.
             self._discard_panels()
+        self.plugin_steps.move(step, place)
         self._select_step(place)
         self._show_step(place)
 
@@ -1371,13 +1394,13 @@ class MainWindowManager:
             self.pages(),
             self.selectedPages(),
             self.ui,
-            limited=self.plugin_steps.steps[panels.step].pages is not None,
+            pages_now=len(panels.pages.used) if panels.pages.limited else None,
         )
-        if self._run_dialog(dialog):
+        if self._run_dialog(dialog) and not dialog.keeps_pages:
             everything = dialog.scope == propagation.ApplyScope.ALL_PAGES
             pages = None if everything else dialog.pages()
             self.plugin_steps.set_pages(panels.step, pages)
-            self._refresh_steps()
+            panels.show_result()
 
     def _on_page_selection_changed(self, pages: list[PageId]) -> None:
         if self._step_panels is not None:
@@ -1455,6 +1478,7 @@ class MainWindowManager:
         if batch is not None:
             self._end_batch(batch, results)
         elif self._step_panels is not None:
+            self._refresh_step_pages()
             self._step_panels.show_result()
         debug, self._step_debug = self._step_debug, None
         if debug is not None:
@@ -1590,6 +1614,7 @@ class MainWindowManager:
         self._current_page = target
         if target is not None:
             self.thumbnails.set_current_page(target)
+        self._refresh_step_pages()
         if target != previous:
             self._update_auto_save_timer()
             self._show_current_page()
@@ -2540,6 +2565,7 @@ class MainWindowManager:
         if result.detected or result.written or result.failed:
             self.modified = True
         self._adopt_stored_page_counts(result.reached_images())
+        self._refresh_step_pages()
         self._invalidate_thumbnails()
         self._remember_aggregate_size()
         if self._step_panels is not None:
@@ -2553,6 +2579,7 @@ class MainWindowManager:
     def _on_batch_failed(self, message: str) -> None:
         self._steps_after_batch = 0
         self._set_batch_ui(False)
+        self._refresh_step_pages()
         self._run_deferred_auto_save()
         _LOG.warning(f"Batch processing failed: {message}")
         self._request_render(visit=True)
@@ -2776,6 +2803,7 @@ class MainWindowManager:
         if dialog is not None:
             dialog.close_finished()
             dialog.deleteLater()
+        self._refresh_step_pages()
         return on_done
 
     def _on_pdf_progress(self, done: int, total: int, text: str) -> None:

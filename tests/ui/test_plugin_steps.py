@@ -19,8 +19,10 @@ from scantailor.app.ui.image_views.words import WordsPageView
 from scantailor.app.ui.MainWindow import MainWindowManager, SaveChoice
 from scantailor.app.ui.options_widgets.plugin_form import PluginForm
 from scantailor.app.ui.theme.tokens import DARK, LIGHT
+from scantailor.app.ui.thumbnails.model import IncompleteRole, UnusedRole
 from scantailor.app.ui.widgets.collapsible_group_box import CollapsibleGroupBox
 from scantailor.app.ui.widgets.stage_list_view import FIRST_STEP_ROW
+from scantailor.core.plugins.cache import ResultCache
 from scantailor.core.plugins.registry import PluginRegistry
 from scantailor.core.plugins.runner import StepResult
 from scantailor.core.project import PluginStep
@@ -151,6 +153,25 @@ def click(window: MainWindowManager, name: str) -> None:
     button.click()
 
 
+def marks(window: MainWindowManager) -> list[str]:
+    """Return how the thumbnail of each page is marked.
+
+    Args:
+        window (MainWindowManager): The window.
+
+    Returns:
+        list[str]: "faded", "?" or nothing, in the project's order.
+    """
+    model = window.thumbnails.model
+    found = []
+    for page in window.pages():
+        index = model.index(model.row_of(page))
+        assert not (index.data(UnusedRole) and index.data(IncompleteRole))
+        faded = "faded" if index.data(UnusedRole) else ""
+        found.append("?" if index.data(IncompleteRole) else faded)
+    return found
+
+
 def test_the_plugins_heading_and_its_button_show_only_while_a_project_is_open(
     qtbot, isolated_application_settings, project_window
 ):
@@ -212,7 +233,7 @@ def test_the_dialog_leads_to_the_plugins_page_when_none_is_enabled(qtbot):
 
 
 def test_moving_a_step_keeps_it_selected_with_its_settings(window, plugin, other):
-    mine = PluginStep(plugin=plugin, settings={"word": "mine"})
+    mine = PluginStep(plugin=plugin, settings={"word": "mine"}, pages=[])
     choose(window, PluginStep(plugin=other), mine)
 
     click(window, "moveStepUp")
@@ -220,6 +241,7 @@ def test_moving_a_step_keeps_it_selected_with_its_settings(window, plugin, other
     assert window.project.plugin_steps == [mine, PluginStep(plugin=other)]
     assert window.filterList.currentIndex().row() == FIRST_STEP_ROW
     assert window.ui.findChild(QtWidgets.QLineEdit, "word").text() == "mine"
+    assert marks(window) == ["faded"] * 3
 
 
 def test_moving_a_step_that_is_not_shown_shows_it(window, plugin, other):
@@ -554,13 +576,114 @@ def label(window: MainWindowManager, name: str) -> QtWidgets.QLabel:
     return found
 
 
+def test_the_thumbnails_show_which_pages_a_step_uses_and_has_run_on(
+    qtbot: QtBot, window, plugin
+):
+    window._select_stage_row(int(FilterStage.OUTPUT))
+    of_the_stage = marks(window)
+    choose(window, PluginStep(plugin=plugin, pages=window.pages()[1:]))
+    assert marks(window) == ["faded", "?", "?"]
+    assert label(window, "stepPages").text() == "2 of 3 pages, 2 not run yet"
+
+    window.goNextPage()
+    with qtbot.waitSignal(window.plugin_steps.finished, timeout=TIMEOUT_MS):
+        click(window, "runStepOnPage")
+    assert marks(window) == ["faded", "", "?"]
+    assert label(window, "stepPages").text() == "2 of 3 pages, 1 not run yet"
+
+    window.thumbnails.set_order(1)
+    first, second, third = window.pages()
+    assert window.thumbnails.pages() == [first, second, third]
+    window.thumbnails.set_sort_reversed(True)
+    assert window.thumbnails.pages()[0] == third
+
+    window._select_stage_row(int(FilterStage.OUTPUT))
+    assert marks(window) == of_the_stage == ["?", "?", "?"]
+
+
+def test_a_page_is_marked_again_when_its_result_no_longer_applies(
+    qtbot: QtBot, window, plugin
+):
+    choose(window, PluginStep(plugin=plugin))
+    window.thumbnails.view.selectAll()
+    with qtbot.waitSignal(window.plugin_steps.finished, timeout=TIMEOUT_MS):
+        click(window, "runStepOnPage")
+    assert marks(window) == ["", "", ""]
+    assert label(window, "stepPages").text() == "All pages"
+
+    window.plugin_steps.change_settings(0, {"word": "other"})
+    assert marks(window) == ["?", "?", "?"]
+    window.plugin_steps.change_settings(0, {})
+    assert marks(window) == ["", "", ""]
+
+    with PluginRegistry.changing() as registry:
+        registry.plugins[0] = registry.plugins[0].model_copy(update={"enabled": False})
+    window._refresh_steps()
+    assert marks(window) == ["?", "?", "?"]
+    assert "turned off" in shown_text(window)
+
+
+def test_the_pages_of_a_step_are_looked_up_once_when_it_is_selected(
+    monkeypatch, window, plugin
+):
+    window.project.plugin_steps = [PluginStep(plugin=plugin)]
+    window._refresh_steps()
+    looked_up = []
+    select = ResultCache.select_done
+    monkeypatch.setattr(
+        ResultCache,
+        "select_done",
+        lambda self, images: looked_up.append(1) or select(self, images),
+    )
+
+    window._select_step(0)
+
+    assert looked_up == [1]
+
+
+@pytest.mark.parametrize(
+    ("pages_now", "selected", "first", "chosen"),
+    [
+        (2, 1, "Keep the 2 pages it has now", "Keep the 2 pages it has now"),
+        (1, 1, "Keep the page it has now", "Keep the page it has now"),
+        (2, 2, "Keep the 2 pages it has now", "Selected pages"),
+        (0, 1, "This page only", "This page only"),
+        (None, 1, "This page only", "All pages"),
+    ],
+)
+def test_the_dialog_opens_on_the_pages_the_step_has(
+    qtbot, window, pages_now, selected, first, chosen
+):
+    pages = window.pages()
+    dialog = StepPagesDialog(pages[0], pages, pages[:selected], pages_now=pages_now)
+    qtbot.addWidget(dialog)
+    layout = dialog.findChild(QtWidgets.QGroupBox).layout()
+    buttons = dialog.findChildren(QtWidgets.QRadioButton)
+
+    assert layout.itemAt(0).widget().text() == first
+    assert [button.text() for button in buttons if button.isChecked()] == [chosen]
+    assert dialog.keeps_pages == chosen.startswith("Keep")
+
+
+def test_keeping_the_pages_of_a_step_changes_nothing(monkeypatch, window, plugin):
+    choose(window, PluginStep(plugin=plugin, pages=window.pages()[1:]))
+    before = window.has_unsaved_changes()
+    steps = list(window.project.plugin_steps)
+    monkeypatch.setattr(StepPagesDialog, "exec", lambda _: StepPagesDialog.Accepted)
+
+    click(window, "chooseStepPages")
+
+    assert window.project.plugin_steps == steps
+    assert window.has_unsaved_changes() == before
+
+
 def test_a_step_is_limited_to_the_chosen_pages_and_back_to_all(
     monkeypatch, window, plugin
 ):
     choose(window, PluginStep(plugin=plugin))
     pages = window.project.get_pages()
     window.goNextPage()
-    assert label(window, "stepPages").text() == "All pages"
+    assert label(window, "stepPages").text() == "All pages, 3 not run yet"
 
     def pick(scope: ApplyScope) -> None:
         def accept(dialog: StepPagesDialog) -> StepPagesDialog.DialogCode:
@@ -573,7 +696,7 @@ def test_a_step_is_limited_to_the_chosen_pages_and_back_to_all(
     pick(ApplyScope.THIS_PAGE_AND_FOLLOWERS)
     assert window.project.plugin_steps == [PluginStep(plugin=plugin, pages=pages[1:])]
     assert window.has_unsaved_changes()
-    assert label(window, "stepPages").text() == "2 of 3 pages"
+    assert label(window, "stepPages").text() == "2 of 3 pages, 2 not run yet"
     assert label(window, "pageNotUsed").isHidden()
 
     window.goFirstPage()
@@ -604,6 +727,7 @@ def test_a_batch_runs_each_step_only_on_its_own_pages(
         "3 done",
         "1 done",
     ]
+    assert marks(window) == ["faded", "", "faded"]
 
 
 def test_the_exported_pdf_uses_a_step_only_on_its_own_pages(

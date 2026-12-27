@@ -68,6 +68,8 @@ from scantailor.app.ui.thumbnails.model import (
     PageRole,
     ThumbnailModel,
     ThumbnailRenderer,
+    UnusedProvider,
+    UnusedRole,
     natural_order,
     order_by_height,
     order_by_width,
@@ -86,6 +88,8 @@ _CURRENT_BORDER = 2
 _FRAME_MARGIN = 3
 _FRAME_RADIUS = 4
 _CAPTION_LEADING = 4
+# How much of the picture of a page that is left out stays visible.
+_UNUSED_OPACITY = 0.3
 # Fraction of the picture the question mark of an incomplete page fills.
 _QUESTION_MARK_FILL = 0.9
 _QUESTION_MARK_ALPHA = 160
@@ -200,7 +204,9 @@ class ThumbnailDelegate(QStyledItemDelegate):
             painter.setPen(palette.mid().color())
             painter.drawRect(picture_area.adjusted(0, 0, -1, -1))
         else:
+            painter.setOpacity(_UNUSED_OPACITY if index.data(UnusedRole) else 1)
             self._paint_picture(painter, picture_area, image)
+            painter.setOpacity(1)
         if index.data(IncompleteRole):
             self._paint_question_mark(painter, picture_area)
         elif index.data(DeviantRole):
@@ -1125,6 +1131,14 @@ class ThumbnailListWidget(QWidget):
         """
         self._model.set_incompleteness_provider(provider)
 
+    def set_unused_provider(self, provider: UnusedProvider | None) -> None:
+        """Choose how the pages that are left out are found.
+
+        Args:
+            provider (UnusedProvider | None): The check; None fades no page.
+        """
+        self._model.set_unused_provider(provider)
+
     def set_deviation_provider(self, provider: DeviantPagesProvider | None) -> None:
         """Choose how the pages that stand out at the shown stage are found.
 
@@ -1134,7 +1148,7 @@ class ThumbnailListWidget(QWidget):
         self._model.set_deviation_provider(provider)
 
     def refresh_marks(self) -> None:
-        """Look again at which pages are incomplete or deviant, rendering nothing."""
+        """Look again at the marks of the pages, rendering nothing."""
         self._model.refresh()
 
     def bind_stage_sequence(self, sequence: StageSequence) -> None:

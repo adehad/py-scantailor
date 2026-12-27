@@ -9,7 +9,7 @@ from scantailor_plugin import PluginError
 
 from scantailor.app.ui.image_views.words import WordsPageView
 from scantailor.app.ui.options_widgets.plugin_step import StepOptions
-from scantailor.app.ui.project_steps import ProjectSteps
+from scantailor.app.ui.project_steps import ProjectSteps, StepPages
 from scantailor.core.models import PageId
 from scantailor.core.plugins.runner import StepProgress
 
@@ -38,6 +38,7 @@ class StepPanels(QtCore.QObject):
         self.step = step
         self.options = StepOptions(parent)
         self.view = WordsPageView(parent)
+        self.pages = StepPages()
         self._page: PageId | None = None
         self._file: Path | None = None
         self.options.settings_changed.connect(self._on_settings_changed)
@@ -57,14 +58,18 @@ class StepPanels(QtCore.QObject):
             state.problem,
             state.can_run,
         )
-        self._show_pages()
         self.options.set_running(self._steps.is_running)
 
-    def _show_pages(self) -> None:
-        used, total = self._steps.count_pages(self.step)
-        page = self._page
-        shown_is_used = page is None or self._steps.uses(self.step, page)
-        self.options.set_pages(used, total, shown_is_used)
+    def show_pages(self, pages: StepPages) -> None:
+        """Say which pages the step runs on and how many are left.
+
+        Args:
+            pages (StepPages): The pages, kept in ``pages``.
+        """
+        self.pages = pages
+        used = len(pages.used) if pages.limited else None
+        shown_is_used = self._page is None or self._page in pages.used
+        self.options.set_pages(used, pages.total, len(pages.waiting), shown_is_used)
 
     def show_page(self, page: PageId | None, file: Path | None) -> None:
         """Show an output page.
@@ -76,7 +81,7 @@ class StepPanels(QtCore.QObject):
         """
         self._page, self._file = page, file
         self.view.show_page(file)
-        self._show_pages()
+        self.show_pages(self.pages)
         self.show_result()
 
     def show_result(self) -> None:

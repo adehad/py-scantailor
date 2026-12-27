@@ -65,6 +65,7 @@ class StepOptions(QtWidgets.QWidget):
 
         self._pages = QtWidgets.QLabel(self)
         self._pages.setObjectName("stepPages")
+        self._pages.setWordWrap(True)
         self._choose = QtWidgets.QPushButton(self.tr("Choose pages..."), self)
         self._choose.setObjectName("chooseStepPages")
         self._choose.clicked.connect(self.pages_requested)
@@ -132,19 +133,27 @@ class StepOptions(QtWidgets.QWidget):
         self._open_plugins.setVisible(bool(problem))
         self._run.setVisible(can_run)
 
-    def set_pages(self, used: int | None, total: int, page_is_used: bool) -> None:
+    def set_pages(
+        self, used: int | None, total: int, waiting: int, page_is_used: bool
+    ) -> None:
         """Say which pages the step runs on.
 
         Args:
             used (int | None): How many, or None when it is not limited.
             total (int): How many pages the project has.
+            waiting (int): On how many of its pages it has yet to run.
             page_is_used (bool): Whether the shown page is one of them.
         """
-        self._pages.setText(
+        text = (
             self.tr("All pages")
             if used is None
             else self.tr("{count} of {total} pages").format(count=used, total=total)
         )
+        if waiting:
+            text = self.tr("{pages}, {count} not run yet").format(
+                pages=text, count=waiting
+            )
+        self._pages.setText(text)
         self._not_used.setVisible(not page_is_used)
 
     def set_selected(self, count: int) -> None:

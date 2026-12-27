@@ -2,11 +2,13 @@
 
 import hashlib
 import json
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
 from loguru import logger
 from pydantic import BaseModel, ValidationError
+from pydantic_core import from_json
 from scantailor_plugin import Line, PluginError
 from scantailor_plugin.manifest import Manifest
 from scantailor_plugin.models import FROM_ANY_VERSION, check_boxes
@@ -17,12 +19,17 @@ from scantailor.core.plugins.pages import page_of
 from scantailor.core.project import FileStamp
 
 CACHE_FOLDER = Path("cache", "plugins")
+# Holds everything a saved page says before its words, which can fill megabytes.
+_ORIGIN_BYTES = 4096
 
 
-class _SavedPage(BaseModel):
+class _Origin(BaseModel):
     image: FileStamp
     version: str
     made_with: str
+
+
+class _SavedPage(_Origin):
     lines: list[Line]
 
 
@@ -70,11 +77,7 @@ class ResultCache:
         try:
             text = self._file_of(image).read_text(encoding="utf-8")
             saved = _SavedPage.model_validate_json(text, context=FROM_ANY_VERSION)
-            if (saved.image, saved.version, saved.made_with) != (
-                FileStamp.of(image),
-                self._version,
-                self._digest(),
-            ):
+            if not self._still_applies(saved, image, self._digest()):
                 return None
             check_boxes(saved.lines, page_of(image))
         except FileNotFoundError:
@@ -89,6 +92,39 @@ class ResultCache:
             logger.warning("Ignoring the saved result of {}: {}", image.name, error)
             return None
         return saved.lines
+
+    def select_done(self, images: Iterable[Path]) -> set[Path]:
+        """Pick the pages whose saved result still applies, without reading its words.
+
+        Args:
+            images (Iterable[pathlib.Path]): Output files.
+
+        Returns:
+            set[pathlib.Path]: Those of them that ``find`` has a result for, unless
+                its words are damaged.
+        """
+        made_with = self._digest()
+        return {
+            image
+            for image in images
+            if (origin := self._origin_of(image)) is not None
+            and self._still_applies(origin, image, made_with)
+        }
+
+    def _origin_of(self, image: Path) -> _Origin | None:
+        try:
+            with self._file_of(image).open("rb") as file:
+                start = from_json(file.read(_ORIGIN_BYTES), allow_partial=True)
+            return _Origin.model_validate(start)
+        except OSError, ValueError:
+            return None
+
+    def _still_applies(self, saved: _Origin, image: Path, made_with: str) -> bool:
+        return (saved.image, saved.version, saved.made_with) == (
+            FileStamp.of(image),
+            self._version,
+            made_with,
+        )
 
     def save(self, image: Path, stamp: FileStamp, lines: list[Line]) -> None:
         """Save what was found on a page.
