@@ -22,7 +22,7 @@ from pytestqt.qtbot import QtBot
 from scantailor.app.ui.dialogs.pdf_export import PdfExportDialog, PdfExportOptions
 from scantailor.app.ui.MainWindow import MainWindowManager
 from scantailor.core.stage_sequence import FilterStage
-from scantailor.core.text_layer import TextGeometry
+from scantailor.core.text_geometry import TextGeometry
 
 if TYPE_CHECKING:
     from conftest import FileDialogStub

@@ -19,6 +19,7 @@ from scantailor.cli.reports import (
     absolute,
 )
 from scantailor.core.batch import output_file_names
+from scantailor.core.carried_text import carried_text_layers
 from scantailor.core.image_io import list_image_pages
 from scantailor.core.models import PageId, page_name
 from scantailor.core.pdf_export import BilevelCodec, export_pdf
@@ -117,7 +118,8 @@ def export_pdf_file(
     """Write the processed pages of a project into one PDF.
 
     Only the processed files are used, so the batch does not run again.
-    Pages with no processed file are listed as skipped.
+    Pages with no processed file are listed as skipped. Each page carries the text
+    of its source PDF.
 
     Args:
         project_path (pathlib.Path): The project JSON file.
@@ -132,9 +134,8 @@ def export_pdf_file(
     """
     project, _ = load_project(project_path)
     found = _processed_files(project, project_path)
-    included = [
-        (file, _output_dpi(file)) for file in found.values() if file is not None
-    ]
+    files = {page: file for page, file in found.items() if file is not None}
+    included = [(file, _output_dpi(file)) for file in files.values()]
     if not included:
         raise CliError(ExitCode.NOTHING_TO_EXPORT, "no processed pages to export")
     destination = destination.resolve()
@@ -143,6 +144,7 @@ def export_pdf_file(
         included,
         destination,
         bilevel_codec=bilevel_codec,
+        text_layers=carried_text_layers(project, list(files)),
         outline_source=_source_pdf_of(project),
         layout_direction=project.layout_direction,
     )

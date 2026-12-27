@@ -22,7 +22,7 @@ from scantailor.app.ui.pdf_worker import (
 from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi
 from scantailor.core.pdf_pool import PdfCancelled
-from scantailor.core.text_layer import TextGeometry
+from scantailor.core.text_geometry import TextGeometry
 from scantailor.core.transformation import ImageTransformation
 
 WORDS = ["alpha", "bravo"]
