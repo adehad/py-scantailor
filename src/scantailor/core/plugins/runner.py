@@ -19,6 +19,7 @@ from scantailor_plugin.settings import check_settings
 from scantailor.core.debug_images import DebugImages
 from scantailor.core.image_io import ImageLoadError
 from scantailor.core.plugins.cache import ResultCache
+from scantailor.core.plugins.document import DocumentFolder, DocumentResult
 from scantailor.core.plugins.environments import Stopper
 from scantailor.core.plugins.pages import page_of
 from scantailor.core.plugins.registry import PluginRegistry, RegisteredPlugin
@@ -37,6 +38,7 @@ class StepProgress:
         done: Pages finished, including failed ones.
         total: Pages to read.
         starting: Whether the plugin is loading, which can take a while.
+        writing: Whether it is writing its files for the whole book.
         image: The page that just finished, or None while the plugin loads.
         error: Why that page has no result, or empty when it has one.
     """
@@ -44,6 +46,7 @@ class StepProgress:
     done: int
     total: int
     starting: bool = False
+    writing: bool = False
     image: Path | None = None
     error: str = ""
 
@@ -58,6 +61,8 @@ class StepProgress:
         """
         if self.starting:
             return f"Starting {plugin}"
+        if self.writing:
+            return f"{plugin} is writing files"
         return f"{plugin}: {self.done} of {self.total} pages"
 
 
@@ -70,12 +75,15 @@ class StepResult:
         failed: Why a page has no result, by output file.
         cancelled: Whether the step was stopped before its last page.
         problem: Why the plugin could not run at all, or empty.
+        document: What became of its files for the whole book, or None when it had
+            none to write.
     """
 
     lines: dict[Path, list[Line]] = field(default_factory=dict)
     failed: dict[Path, str] = field(default_factory=dict)
     cancelled: bool = False
     problem: str = ""
+    document: DocumentResult | None = None
 
     @property
     def empty(self) -> list[Path]:
@@ -86,8 +94,8 @@ class StepResult:
 class StepRunner:
     """Runs one plugin over pages in order, in one process at a time.
 
-    The plugin starts when a page has no saved result or when its debug images are
-    wanted. It starts once more after it stopped.
+    The plugin starts when a page has no saved result, when its debug images are
+    wanted, or when it has files to write. It starts once more after it stopped.
     """
 
     def __init__(
@@ -157,7 +165,7 @@ class StepRunner:
         """Read pages, taking saved results where they still apply.
 
         Args:
-            images (Sequence[pathlib.Path]): Output files.
+            images (Sequence[pathlib.Path]): Output files, in book order.
             on_progress (Callable[[StepProgress], None]): Called on this thread
                 before the plugin starts and after each page.
             debug (DebugImages | None): Receives the images the plugin draws of its
@@ -170,9 +178,45 @@ class StepRunner:
             StepResult: What was found and what failed. A failed page does not stop
                 the others.
         """
+        with self._outcome() as result:
+            self._read_all(_numbered(images, numbers), result, on_progress, debug)
+        return result
+
+    def run_book(
+        self,
+        images: Sequence[Path],
+        on_progress: Callable[[StepProgress], None] = lambda _: None,
+        numbers: Mapping[Path, int] | None = None,
+    ) -> StepResult:
+        """Read every page of the step, then have the plugin write its files.
+
+        Args:
+            images (Sequence[pathlib.Path]): Output files of those pages, in book order.
+            on_progress (Callable[[StepProgress], None]): As for ``run``. Also called
+                before the plugin writes.
+            numbers (Mapping[pathlib.Path, int] | None): As for ``run``.
+
+        Returns:
+            StepResult: As for ``run``, with what became of the files.
+        """
+        with self._outcome() as result:
+            numbered = _numbered(images, numbers)
+            self._read_all(numbered, result, on_progress, None)
+            if not self._stopper.is_stopped:
+                total = len(numbered)
+                result.document = self._update_document(
+                    numbered,
+                    result,
+                    lambda: on_progress(StepProgress(total, total, writing=True)),
+                )
+        return result
+
+    @contextmanager
+    def _outcome(self) -> Iterator[StepResult]:
+        """Collect a result, and end the plugin afterwards."""
         result = StepResult()
         try:
-            self._read_all(_numbered(images, numbers), result, on_progress, debug)
+            yield result
         except PluginError as error:
             if not self._stopper.is_stopped:
                 logger.warning("{} cannot run: {}", self._plugin.id, error)
@@ -180,7 +224,6 @@ class StepRunner:
         finally:
             self._stop()
         result.cancelled = self._stopper.is_stopped
-        return result
 
     def _read_all(
         self,
@@ -264,6 +307,51 @@ class StepRunner:
             yield
         finally:
             timer.cancel()
+
+    def _update_document(
+        self,
+        images: Mapping[Path, int],
+        result: StepResult,
+        before_write: Callable[[], None],
+    ) -> DocumentResult | None:
+        """Have the plugin write its files, with a failed page as one without words.
+
+        A page whose file cannot be read is left out. A plugin that was given up on
+        writes none, because most of the book's words may be missing then.
+        """
+        manifest = self._plugin.manifest
+        if manifest is None or not manifest.writes_document:
+            return None
+        words = [
+            (image, number, result.lines.get(image, []))
+            for image, number in images.items()
+        ]
+
+        def write(folder: Path) -> None:
+            before_write()
+            process = self._running(lambda: None)
+            pages = []
+            for image, number, lines in words:
+                try:
+                    pages.append((page_of(image, number), lines))
+                except (OSError, ImageLoadError) as error:
+                    logger.warning("Left {} out of the book: {}", image.name, error)
+            try:
+                process.write_document(pages, folder, self._settings)
+            except PluginExitedError:
+                self._stop()
+                raise
+
+        folder = DocumentFolder(
+            self._output_directory, self._cache.folder, self._plugin.id
+        )
+        try:
+            return folder.update(words, self._cache.fingerprint, write)
+        except (PluginError, OSError) as error:
+            if self._stopper.is_stopped:
+                return None
+            logger.warning("{} wrote no files: {}", self._plugin.id, error)
+            return DocumentResult(error=str(error))
 
     def _fail(self, image: Path, reason: object, result: StepResult) -> None:
         if not self._stopper.is_stopped:

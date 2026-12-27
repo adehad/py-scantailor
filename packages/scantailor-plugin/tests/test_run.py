@@ -17,16 +17,23 @@ def folder(tmp_path, copy_plugin):
     return copy_plugin("reader", tmp_path / "plugin")
 
 
-def test_run_prints_the_words_and_writes_debug_images(run_command, folder, tmp_path):
+def test_run_prints_the_words_and_writes_debug_images_and_book_files(
+    run_command, folder, tmp_path
+):
     pages = [shutil.copy(SAMPLE, tmp_path / name) for name in ("no.tif", "words.tif")]
-    debug = tmp_path / "debug"
+    book, debug = tmp_path / "book", tmp_path / "debug"
 
     for _ in range(2):
-        done = run_command("run", folder, *pages, "--debug", debug)
+        done = run_command("run", folder, *pages, "--book", book, "--debug", debug)
 
     assert done.returncode == 0, done.stderr
     assert "no.tif: 0 words" in done.stdout
     assert "words.tif: 1 words in 1 lines\n  The (0.46)\n" in done.stdout
+    written = (book / "book.txt").read_text(encoding="utf-8").splitlines()
+    assert [Path(line).as_posix() for line in written] == [
+        "1 ../no.tif",
+        "2 ../words.tif",
+    ]
     assert done.stdout.count("debug image 'threshold'") == 2
     assert sorted(
         file.relative_to(debug).as_posix() for file in debug.rglob("*.png")

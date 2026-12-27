@@ -100,6 +100,9 @@ class StepsRun:
     ) -> list[StepResult]:
         """Run each step on its own pages of the project.
 
+        A step whose pages all have an output file also writes its files for the
+        whole book. It does so before the next step starts, which may read them.
+
         Args:
             files (Mapping[PageId, pathlib.Path | None]): Every page of the project
                 in book order, with its output file or None when it has none.
@@ -121,6 +124,8 @@ class StepsRun:
         ) -> StepResult:
             own = [files[page] for page in step.select(files)]
             images = [file for file in own if file is not None]
+            if images and len(images) == len(own):
+                return runner.run_book(images, report, numbers)
             return runner.run(images, report, numbers=numbers)
 
         return self._run_each(run, on_progress)

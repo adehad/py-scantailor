@@ -11,7 +11,7 @@ def test_a_working_plugin_passes_every_step(run_command, reader):
     done = run_command("check", reader)
 
     assert done.returncode == 0, done.stdout + done.stderr
-    assert done.stdout.count("passed") == 3
+    assert done.stdout.count("passed") == 4
     assert "found 1 of the 13 words" in done.stdout
 
 
@@ -21,6 +21,8 @@ def test_a_working_plugin_passes_every_step(run_command, reader):
         ("shift=500", "Sample pages  passed", "1 words are in the wrong place"),
         ("shift=-140", "Sample pages  passed", "1 box crosses the edge of the page"),
         ("shift=5000", "Sample pages  failed", "outside the page"),
+        ("shift=5000", "Book files    skipped", ""),
+        ("disk_full=true", "Book files    failed", "no space left"),
         ("ink=maybe", "Settings      failed", "'ink' must be true or false"),
     ],
 )

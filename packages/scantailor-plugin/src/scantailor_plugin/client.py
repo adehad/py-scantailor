@@ -18,9 +18,13 @@ from .errors import PluginError, explain
 from .manifest import Manifest
 from .messages import (
     PLUGIN_MESSAGE,
+    DocumentPage,
+    DocumentReply,
+    DocumentRequest,
     PageError,
     PageRequest,
     PluginMessage,
+    WordsReply,
     is_unknown,
     read_hello,
 )
@@ -134,9 +138,45 @@ class PluginProcess:
             PluginError: When this page failed. The next one may work.
         """
         self._requests += 1
-        request = PageRequest(
-            request=self._requests, page=page, settings=dict(settings)
+        reply = self._ask(
+            PageRequest(request=self._requests, page=page, settings=dict(settings))
         )
+        if not isinstance(reply, WordsReply):
+            raise PluginError("the plugin answered a page without words")
+        check_boxes(reply.lines, page)
+        return reply.lines
+
+    def write_document(
+        self,
+        pages: Sequence[tuple[Page, list[Line]]],
+        folder: Path,
+        settings: Mapping[str, Any],
+    ) -> None:
+        """Have the plugin write its files for the whole book.
+
+        Args:
+            pages (Sequence[tuple[Page, list[Line]]]): Every page in book order, with
+                its lines.
+            folder (Path): An empty folder to write into.
+            settings (Mapping[str, Any]): A value for every setting.
+
+        Raises:
+            PluginExitedError: When the process ended.
+            PluginError: When the plugin failed.
+        """
+        self._requests += 1
+        reply = self._ask(
+            DocumentRequest(
+                request=self._requests,
+                pages=[DocumentPage(page=page, lines=lines) for page, lines in pages],
+                folder=folder,
+                settings=dict(settings),
+            )
+        )
+        if not isinstance(reply, DocumentReply):
+            raise PluginError("the plugin did not say that it wrote its files")
+
+    def _ask(self, request: PageRequest | DocumentRequest) -> PluginMessage:
         assert self._process.stdin is not None
         try:
             self._process.stdin.write(request.model_dump_json() + "\n")
@@ -144,12 +184,11 @@ class PluginProcess:
         except OSError:
             raise self._exited() from None
         reply = self._receive()
-        if reply.request != self._requests:
+        if reply.request != request.request:
             raise PluginError("the plugin answered a request that was not made")
         if isinstance(reply, PageError):
             raise PluginError(reply.message)
-        check_boxes(reply.lines, page)
-        return reply.lines
+        return reply
 
     def kill(self) -> None:
         """End the plugin and every program it started."""

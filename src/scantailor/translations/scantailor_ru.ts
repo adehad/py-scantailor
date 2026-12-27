@@ -806,6 +806,12 @@
         <translation>Запуск</translation>
     </message>
     <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="191"/>
+        <source>Writing files</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Запись файлов</translation>
+    </message>
+    <message>
         <location filename="../app/ui/dialogs/batch_progress.py" line="196"/>
         <source>{plugin}: failed on {file} ({error})</source>
         <extracomment>Machine draft, pending native review.</extracomment>
@@ -6133,6 +6139,27 @@ Process them now? Export the PDF again once processing is done.</source>
         <source>Run on this page</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Запустить на этой странице</translation>
+    </message>
+</context>
+<context>
+    <name>PluginDocuments</name>
+    <message>
+        <location filename="../app/ui/plugin_documents.py" line="22"/>
+        <source>{plugin}: could not write its files ({error})</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{plugin}: не удалось записать файлы ({error})</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/plugin_documents.py" line="29"/>
+        <source>{plugin}: wrote {files}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{plugin}: записано {files}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/plugin_documents.py" line="32"/>
+        <source>{plugin}: kept your changes in {kept}, the new file is {file}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{plugin}: ваши изменения в {kept} сохранены, новый файл: {file}</translation>
     </message>
 </context>
 <context>

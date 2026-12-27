@@ -13,6 +13,7 @@ import shiboken6
 from loguru import logger
 from PySide6 import QtCore
 
+from scantailor.app.ui.plugin_documents import describe_document
 from scantailor.core.models import Dpi, PageId
 from scantailor.core.pdf_export import BilevelCodec, export_pdf
 from scantailor.core.pdf_import import import_pdf
@@ -211,12 +212,14 @@ class PdfExportResult:
         pages: Number of pages written.
         text_pages: Number of pages that carry a text layer.
         plugin_failures: Number of pages a plugin failed on.
+        plugin_documents: What to tell the user about the files plugins wrote.
     """
 
     out_path: Path
     pages: int = 0
     text_pages: int = field(default=0)
     plugin_failures: int = 0
+    plugin_documents: tuple[str, ...] = ()
 
 
 def export_pdf_pages(
@@ -251,16 +254,22 @@ def export_pdf_pages(
     with ExitStack() as stack:
         pool = _pool_if_worth_it(stack, total)
         layers = _text_layers_of(request, pool)
-        failures = 0
+        failures, documents = 0, ()
         if request.steps is not None:
-            layers, failures = _with_words(request, layers, request.steps, report)
+            layers, failures, documents = _with_words(
+                request, layers, request.steps, report
+            )
         if cancel.is_set():
             raise PdfCancelled
         carries_text = any(layer is not None for layer in layers)
         _write_pdf(request, layers if carries_text else None, pool, cancel, report)
     logger.info("Exported {} pages to {}", total, request.out_path)
     return PdfExportResult(
-        request.out_path, total, sum(layer is not None for layer in layers), failures
+        request.out_path,
+        total,
+        sum(layer is not None for layer in layers),
+        failures,
+        documents,
     )
 
 
@@ -269,17 +278,22 @@ def _with_words(
     layers: list[TextLayer | None],
     steps: StepsRun,
     report: Report,
-) -> tuple[list[TextLayer | None], int]:
+) -> tuple[list[TextLayer | None], int, tuple[str, ...]]:
     def show(number: int, progress: StepProgress) -> None:
         text = progress.describe(steps.runners[number].plugin.name)
-        done = (0, 0) if progress.starting else (progress.done, progress.total)
-        report(*done, text)
+        busy = progress.starting or progress.writing
+        report(*((0, 0) if busy else (progress.done, progress.total)), text)
 
     pages = [(page.image, page.dpi) for page in request.pages]
     results = steps.run_book(request.step_files, show)
     raise_for_problem(results)
     failed = {image for result in results for image in result.failed}
-    return add_words(pages, layers, results), len(failed)
+    documents = [
+        text
+        for runner, result in zip(steps.runners, results, strict=True)
+        for text in describe_document(runner.plugin.name, result.document)
+    ]
+    return add_words(pages, layers, results), len(failed), tuple(documents)
 
 
 def _pool_if_worth_it(stack: ExitStack, pages: int) -> ProcessPoolExecutor | None:

@@ -6,6 +6,7 @@ with an error. A new key therefore needs a default, and every request one answer
 """
 
 import json
+from pathlib import Path
 from typing import Annotated, Any, Literal, Union
 
 from pydantic import Field, TypeAdapter, ValidationError
@@ -64,6 +65,28 @@ class PageRequest(PluginModel):
     settings: dict[str, Any]
 
 
+class DocumentPage(PluginModel):
+    """A page with the words the plugin found on it."""
+
+    page: Page
+    lines: list[Line]
+
+
+class DocumentRequest(PluginModel):
+    """ScanTailor asks for the files of the whole book.
+
+    Attributes:
+        pages: Every page in book order.
+        folder: An empty folder to write into.
+    """
+
+    type: Literal["document"] = "document"
+    request: int
+    pages: list[DocumentPage]
+    folder: Path
+    settings: dict[str, Any]
+
+
 class WordsReply(PluginModel):
     """The words the plugin found."""
 
@@ -72,20 +95,33 @@ class WordsReply(PluginModel):
     lines: list[Line]
 
 
+class DocumentReply(PluginModel):
+    """The plugin has written its files."""
+
+    type: Literal["document"] = "document"
+    request: int
+
+
 class PageError(PluginModel):
-    """The plugin failed on this page and is ready for the next."""
+    """The plugin failed on this request and is ready for the next."""
 
     type: Literal["error"] = "error"
     request: int
     message: str
 
 
-PluginMessage = Annotated[
-    Union[WordsReply, PageError],  # noqa: UP007
+Request = Annotated[
+    Union[PageRequest, DocumentRequest],  # noqa: UP007
     Field(discriminator="type"),
 ]
-PLUGIN_MESSAGE: TypeAdapter[WordsReply | PageError] = TypeAdapter(PluginMessage)
-REQUEST: TypeAdapter[PageRequest] = TypeAdapter(PageRequest)
+REQUEST: TypeAdapter[PageRequest | DocumentRequest] = TypeAdapter(Request)
+PluginMessage = Annotated[
+    Union[WordsReply, DocumentReply, PageError],  # noqa: UP007
+    Field(discriminator="type"),
+]
+PLUGIN_MESSAGE: TypeAdapter[WordsReply | DocumentReply | PageError] = TypeAdapter(
+    PluginMessage
+)
 
 
 def is_unknown(error: ValidationError) -> bool:
@@ -95,7 +131,4 @@ def is_unknown(error: ValidationError) -> bool:
         error (ValidationError): The refusal.
     """
     (first, *_) = error.errors(include_url=False)
-    return (first["type"], first["loc"]) in (
-        ("union_tag_invalid", ()),
-        ("literal_error", ("type",)),
-    )
+    return first["type"] == "union_tag_invalid" and not first["loc"]

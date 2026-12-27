@@ -2769,6 +2769,8 @@ class MainWindowManager:
             message += self.tr(". Plugins failed on {count} pages, see the log").format(
                 count=result.plugin_failures
             )
+        for text in result.plugin_documents:
+            message += f". {text}"
         if self._step_panels is not None:
             self._step_panels.show_result()
         get_cwidget(self.ui, QtWidgets.QStatusBar, "statusBar").showMessage(

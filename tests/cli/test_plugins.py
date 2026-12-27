@@ -134,7 +134,7 @@ def test_export_writes_the_words_the_plugin_finds(
     assert code == ExitCode.OK
     (step,) = report["plugins"]
     assert (step["plugin"], step["pages"]) == ("fake-words", 2)
-    assert not step["empty"] and not step["failed"]
+    assert not step["empty"] and not step["failed"] and not step["files"]
     assert texts(pdf) == ["كتاب", "كتاب"]
 
 
@@ -309,6 +309,60 @@ def test_run_saves_words_for_the_export_and_leaves_the_steps_of_the_project_alon
     assert len(list(saved.iterdir())) == 2
 
 
+def test_run_reports_its_pages_although_a_plugin_does_not_start(
+    enabled, plugin_folder, command, project_path
+):
+    switch_plugin(plugin_folder, error="no engine")
+
+    code, report = command(
+        "run", project_path, "--workers", "1", "--plugin", "fake-words"
+    )
+
+    assert code == ExitCode.PLUGIN
+    assert report["written"] == 2
+    assert "no engine" in report["plugins"][0]["problem"]
+
+
+def test_run_and_export_let_a_plugin_write_one_file_for_the_whole_book(
+    plugin_folder, command, project_path, tmp_path
+):
+    install_plugin(write_fake_plugin(tmp_path / "writer", "hocr_writer"))
+    plugin = ("--plugin", "hocr-writer")
+    book = "plugins/hocr-writer/book.html"
+
+    _, report = command("run", project_path, "--workers", "1", *plugin)
+    assert report["plugins"][0]["files"] == [book]
+
+    pdf = tmp_path / "book.pdf"
+    _, report = command("export", "pdf", project_path, pdf, *plugin)
+    assert report["plugins"][0]["files"] == []
+
+    output = Project.load(project_path).output_directory
+    file = output / book
+    file.write_text(file.read_text("utf-8") + "<!-- mine -->", "utf-8")
+    other_words = ("--set", "hocr-writer.first_word=other")
+    code, report = command("export", "pdf", project_path, pdf, *plugin, *other_words)
+    assert code == ExitCode.OK
+    assert report["plugins"][0]["kept_files"] == {
+        book: "plugins/hocr-writer/book-2.html"
+    }
+    assert file.read_text("utf-8").endswith("mine -->")
+
+
+def test_an_export_without_every_page_leaves_the_files_of_the_book_alone(
+    plugin_folder, command, processed, tmp_path
+):
+    install_plugin(write_fake_plugin(tmp_path / "writer", "hocr_writer"))
+    output = Project.load(processed).output_directory
+    (output / "page_02.tif").unlink()
+
+    pdf = tmp_path / "book.pdf"
+    _, report = command("export", "pdf", processed, pdf, "--plugin", "hocr-writer")
+
+    assert report["plugins"][0]["pages"] == 1
+    assert not (output / "plugins").exists()
+
+
 def test_check_reads_the_words_back_from_a_pdf_and_stores_the_settings(
     plugin_folder, command
 ):
@@ -369,17 +423,3 @@ def test_check_of_a_folder_asks_what_should_run_it(plugin_folder, command):
 
     assert code == ExitCode.USAGE
     assert "--app-python" in error
-
-
-def test_run_reports_its_pages_although_a_plugin_does_not_start(
-    enabled, plugin_folder, command, project_path
-):
-    switch_plugin(plugin_folder, error="no engine")
-
-    code, report = command(
-        "run", project_path, "--workers", "1", "--plugin", "fake-words"
-    )
-
-    assert code == ExitCode.PLUGIN
-    assert report["written"] == 2
-    assert "no engine" in report["plugins"][0]["problem"]

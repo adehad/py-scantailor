@@ -9,6 +9,7 @@ from scantailor.app.ui.dialogs.batch_progress import BatchProgressDialog
 from scantailor.app.ui.MainWindow import MainWindowManager
 from scantailor.core.batch import BatchResult, PageDetected, PageDone, PageFailed
 from scantailor.core.models import ImageId, PageId
+from scantailor.core.plugins.document import DocumentResult
 from scantailor.core.plugins.runner import StepProgress, StepResult
 
 
@@ -156,6 +157,22 @@ def test_each_plugin_has_its_own_progress_and_failures(qtbot: QtBot):
         "Handwriting: Cannot run",
     ]
     assert dialog.result_lines()[-1] == "Handwriting: uv is missing"
+
+
+def test_a_file_the_user_changed_is_named_with_the_new_one(qtbot: QtBot):
+    dialog = BatchProgressDialog(2)
+    qtbot.addWidget(dialog)
+    dialog.set_steps(["Tesseract"])
+    dialog.show_step(0, StepProgress(done=2, total=2, writing=True))
+    assert dialog.step_lines() == ["Tesseract: Writing files"]
+    changed, new = Path("book.html"), Path("book-2.html")
+
+    document = DocumentResult(written=[new], kept={changed: new})
+    dialog.finish(BatchResult(), [StepResult(document=document)])
+
+    assert dialog.result_lines() == [
+        "Tesseract: kept your changes in book.html, the new file is book-2.html"
+    ]
 
 
 def test_a_batch_stopped_before_its_plugins_says_they_were_stopped(qtbot: QtBot):

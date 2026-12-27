@@ -12,6 +12,7 @@ from scantailor.cli.errors import CliError, ExitCode
 from scantailor.cli.plugin_choice import PluginChoice
 from scantailor.cli.reports import StepReport
 from scantailor.core.models import PageId
+from scantailor.core.plugins.document import DocumentResult
 from scantailor.core.plugins.registry import PluginRegistry
 from scantailor.core.plugins.runner import StepProgress, StepResult
 from scantailor.core.plugins.steps import StepsRun
@@ -103,17 +104,26 @@ class CommandSteps:
         Returns:
             list[StepReport]: One per step.
         """
-        return [
-            StepReport(
-                plugin=step.plugin,
-                limited_to=None if step.pages is None else len(step.select(files)),
-                pages=len(result.lines) - len(result.empty),
-                empty=[image.name for image in result.empty],
-                failed={image.name: error for image, error in result.failed.items()},
-                problem=result.problem,
+        reports = []
+        for step, result in zip(self._steps.steps, results, strict=True):
+            document = result.document or DocumentResult()
+            reports.append(
+                StepReport(
+                    plugin=step.plugin,
+                    limited_to=None if step.pages is None else len(step.select(files)),
+                    pages=len(result.lines) - len(result.empty),
+                    empty=[image.name for image in result.empty],
+                    failed={file.name: error for file, error in result.failed.items()},
+                    files=[file.as_posix() for file in document.written],
+                    kept_files={
+                        kept.as_posix(): new.as_posix()
+                        for kept, new in document.kept.items()
+                    },
+                    files_error=document.error,
+                    problem=result.problem,
+                )
             )
-            for step, result in zip(self._steps.steps, results, strict=True)
-        ]
+        return reports
 
 
 def _steps_of(project: Project, choice: PluginChoice) -> list[PluginStep]:

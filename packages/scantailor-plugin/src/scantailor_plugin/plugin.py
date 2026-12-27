@@ -11,7 +11,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from .errors import PluginError, explain
 from .manifest import WORDS, Manifest
-from .messages import PageRequest, WordsReply
+from .messages import DocumentReply, DocumentRequest, PageRequest, WordsReply
 from .models import Line, Page, PluginModel
 from .settings import PluginSettings, describe_settings
 
@@ -64,11 +64,12 @@ class Plugin(ABC, Generic[SettingsT, FunctionT]):
         return function
 
     @abstractmethod
-    def answer(self, request: PageRequest) -> PluginModel:
-        """Call the decorated function for one page.
+    def answer(self, request: PageRequest | DocumentRequest) -> PluginModel:
+        """Call the decorated function that a request is for.
 
         Args:
-            request (PageRequest): The page and the setting values as JSON data.
+            request (PageRequest | DocumentRequest): The page or the whole book, and
+                the setting values as JSON data.
 
         Returns:
             The reply to send, checked.
@@ -81,8 +82,11 @@ class Plugin(ABC, Generic[SettingsT, FunctionT]):
     def _ready(self, settings: Mapping[str, Any]) -> tuple[FunctionT, SettingsT]:
         if self._function is None:
             raise PluginError("no function is marked with @plugin.on_page")
+        return self._function, self._typed(settings)
+
+    def _typed(self, settings: Mapping[str, Any]) -> SettingsT:
         try:
-            return self._function, self._settings.model_validate(settings)
+            return self._settings.model_validate(settings)
         except ValidationError as error:
             raise PluginError(
                 f"the settings are not valid: {explain(error)}"
@@ -96,9 +100,38 @@ class WordsPlugin(Plugin[SettingsT, Callable[[Page, SettingsT], list[Line]]]):
     """
 
     kind = WORDS
+    _on_document: (
+        Callable[[list[tuple[Page, list[Line]]], Path, SettingsT], None] | None
+    ) = None
 
-    def answer(self, request: PageRequest) -> WordsReply:
-        """Find the words on one page."""
+    def on_document(
+        self,
+        function: Callable[[list[tuple[Page, list[Line]]], Path, SettingsT], None],
+    ) -> Callable[[list[tuple[Page, list[Line]]], Path, SettingsT], None]:
+        """Decorate a function that writes files for the whole book. Optional.
+
+        ScanTailor calls it after `on_page` has seen every page the step uses. It
+        takes those pages in book order, each with its lines, an empty folder to write
+        into, and the settings. ScanTailor then moves the files. A path to a page
+        that is relative to the folder still leads there afterwards.
+        """
+        self._on_document = function
+        self.manifest = self.manifest.model_copy(update={"writes_document": True})
+        return function
+
+    def _write_document(self, request: DocumentRequest) -> DocumentReply:
+        if self._on_document is None:
+            raise PluginError("no function is marked with @plugin.on_document")
+        pages = [(each.page, each.lines) for each in request.pages]
+        self._on_document(pages, request.folder, self._typed(request.settings))
+        return DocumentReply(request=request.request)
+
+    def answer(
+        self, request: PageRequest | DocumentRequest
+    ) -> WordsReply | DocumentReply:
+        """Find the words on one page, or write the files for the whole book."""
+        if isinstance(request, DocumentRequest):
+            return self._write_document(request)
         function, settings = self._ready(request.settings)
         found = function(request.page, settings)
         try:

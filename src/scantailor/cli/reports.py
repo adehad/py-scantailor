@@ -66,6 +66,11 @@ class StepReport(BaseModel):
         pages (int): Pages it found something on, saved results included.
         empty (list[str]): File names of the pages it found nothing on.
         failed (dict[str, str]): Error text per page without a result, by file name.
+        files (list[str]): Files it wrote for the whole book this time, relative to
+            the output folder.
+        kept_files (dict[str, str]): Files changed since it wrote them, which were
+            kept, each with the new file beside it.
+        files_error (str): Why it wrote no files, or empty.
         problem (str): Why it could not run at all, or empty.
     """
 
@@ -74,6 +79,9 @@ class StepReport(BaseModel):
     pages: int
     empty: list[str] = Field(default_factory=list)
     failed: dict[str, str] = Field(default_factory=dict)
+    files: list[str] = Field(default_factory=list)
+    kept_files: dict[str, str] = Field(default_factory=dict)
+    files_error: str = ""
     problem: str = ""
 
     @property
@@ -81,7 +89,7 @@ class StepReport(BaseModel):
         """What a command with this result ends with."""
         if self.problem:
             return ExitCode.PLUGIN
-        return ExitCode.FAILED if self.failed else ExitCode.OK
+        return ExitCode.FAILED if self.failed or self.files_error else ExitCode.OK
 
 
 class BatchReport(Report):
@@ -128,7 +136,7 @@ class ExportReport(Report):
 
     @property
     def exit_code(self) -> ExitCode:
-        """FAILED when a plugin failed on a page."""
+        """FAILED when a plugin failed on a page or on its files."""
         return max((step.exit_code for step in self.plugins), default=ExitCode.OK)
 
 

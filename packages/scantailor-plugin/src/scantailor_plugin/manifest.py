@@ -25,6 +25,7 @@ class Manifest(PluginModel):
         id: Name used in projects and on the command line.
         name: Name shown to the user.
         version: The plugin's own version. Changing it discards saved results.
+        writes_document: Whether it also writes files for the whole book.
         settings: The plugin's settings.
     """
 
@@ -32,6 +33,7 @@ class Manifest(PluginModel):
     id: str = Field(pattern=PLUGIN_ID)
     name: str = Field(min_length=1)
     version: str = Field(min_length=1)
+    writes_document: bool = False
     settings: list[Setting] = Field(default_factory=list)
 
     @field_validator("id")

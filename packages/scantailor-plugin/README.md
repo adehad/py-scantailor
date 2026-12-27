@@ -41,10 +41,11 @@ that ScanTailor calls for each page.
 | Command | What it does |
 |---|---|
 | `python -m scantailor_plugin run FOLDER IMAGE...` | Prints the lines found on TIFF or PNG files. It calls your functions in its own process, so `breakpoint()` and an editor's debugger work. |
-| `python -m scantailor_plugin check FOLDER` | Starts the plugin as ScanTailor does and sends it two sample pages. |
+| `python -m scantailor_plugin check FOLDER` | Starts the plugin as ScanTailor does, sends it two sample pages and lets it write its book files. |
 
 Both take `--set NAME=VALUE` to try a setting, and end with exit code 1 when something
-failed. `run --debug FOLDER` writes the debug images.
+failed. `run --debug FOLDER` writes the debug images, and `run --book FOLDER` calls
+`on_document`.
 
 The plugin describes itself to ScanTailor each time it starts, and ScanTailor draws
 the settings from that. Each setting needs a default value and one of these types:

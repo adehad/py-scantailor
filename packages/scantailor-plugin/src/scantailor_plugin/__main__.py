@@ -32,6 +32,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--debug", type=Path, metavar="FOLDER", help="write the debug images here"
     )
+    run.add_argument(
+        "--book", type=Path, metavar="FOLDER", help="write the book files here"
+    )
     check = commands.add_parser("check", help="test the plugin and say what is wrong")
     answer = commands.add_parser("serve", help="answer ScanTailor's requests")
     for command in (check, answer):
@@ -61,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
             serve(args.folder)
         elif args.command == "check":
             return _check(args.folder, args.set)
-        elif not run_plugin(args.folder, args.images, args.set, args.debug):
+        elif not run_plugin(args.folder, args.images, args.set, args.debug, args.book):
             return 1
     except PluginError as error:
         print(f"error: {error}", file=sys.stderr)

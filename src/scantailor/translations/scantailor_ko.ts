@@ -859,6 +859,12 @@
         <translation>시작 중</translation>
     </message>
     <message>
+        <location filename="../app/ui/dialogs/batch_progress.py" line="191"/>
+        <source>Writing files</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>파일 쓰는 중</translation>
+    </message>
+    <message>
         <location filename="../app/ui/dialogs/batch_progress.py" line="196"/>
         <source>{plugin}: failed on {file} ({error})</source>
         <extracomment>Machine draft, pending native review.</extracomment>
@@ -7106,6 +7112,27 @@ Process them now? Export the PDF again once processing is done.</source>
         <source>Run on this page</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>이 페이지에서 실행</translation>
+    </message>
+</context>
+<context>
+    <name>PluginDocuments</name>
+    <message>
+        <location filename="../app/ui/plugin_documents.py" line="22"/>
+        <source>{plugin}: could not write its files ({error})</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{plugin}: 파일을 쓸 수 없었습니다({error})</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/plugin_documents.py" line="29"/>
+        <source>{plugin}: wrote {files}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{plugin}: {files} 저장함</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/plugin_documents.py" line="32"/>
+        <source>{plugin}: kept your changes in {kept}, the new file is {file}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{plugin}: {kept}의 변경 내용을 유지했습니다. 새 파일은 {file}입니다</translation>
     </message>
 </context>
 <context>

@@ -521,6 +521,23 @@ def test_a_batch_runs_the_steps_up_to_the_selected_one(
     assert shown_text(window) == "The plugin has not run on this page."
 
 
+def test_only_a_batch_writes_the_file_for_the_whole_book_and_names_it(
+    qtbot: QtBot, window, tmp_path
+):
+    writer = install_plugin(write_fake_plugin(tmp_path / "writer", "hocr_writer"))
+    choose(window, PluginStep(plugin=writer.id))
+    book = Path("plugins", "hocr-writer", "book.html")
+
+    with qtbot.waitSignal(window.plugin_steps.finished, timeout=TIMEOUT_MS):
+        click(window, "runStepOnPage")
+    assert not (window.project.output_directory / book).exists()
+
+    with qtbot.waitSignal(window.plugin_steps.finished, timeout=TIMEOUT_MS):
+        window.startBatchProcessing()
+    assert batch_dialog(window).result_lines()[-1] == f"hOCR writer: wrote {book}"
+    assert (window.project.output_directory / book).is_file()
+
+
 def test_a_project_with_a_missing_plugin_opens_and_says_which(
     isolated_application_settings, project_window, warnings
 ):

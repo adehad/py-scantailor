@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from PySide6 import QtCore, QtWidgets
 
 from scantailor.app.ui.panels.batch_processing import BatchProcessingLowerPanel
+from scantailor.app.ui.plugin_documents import describe_document
 from scantailor.app.ui.thumbnails.model import page_label
 from scantailor.core.batch import BatchResult, PageDetected, PageDone, ProgressEvent
 from scantailor.core.plugins.runner import StepProgress, StepResult
@@ -186,6 +187,9 @@ class BatchProgressDialog(QtWidgets.QDialog):
         if progress.starting:
             row.show(progress.done, 0, self.tr("Starting"))
             return
+        if progress.writing:
+            row.show(progress.done, 0, self.tr("Writing files"))
+            return
         if progress.error and progress.image is not None:
             row.failed += 1
             self._add_line(
@@ -218,6 +222,8 @@ class BatchProgressDialog(QtWidgets.QDialog):
         if result.problem:
             text = self.tr("Cannot run")
             self._add_line(f"{row.name.text()}: {result.problem}")
+        for line in describe_document(row.name.text(), result.document):
+            self._add_line(line)
         row.finish(text)
 
     def _add_line(self, text: str) -> None:

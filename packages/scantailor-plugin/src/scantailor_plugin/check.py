@@ -4,6 +4,8 @@ import json
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from importlib.resources import as_file, files
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Literal
 
 from pydantic import Field, TypeAdapter
@@ -147,7 +149,7 @@ def check_plugin(
     start: Callable[[], PluginProcess],
     choose_settings: Callable[[Manifest], Mapping[str, Any]],
 ) -> CheckReport:
-    """Start a plugin and send it the sample pages.
+    """Start a plugin, send it the sample pages and let it write its book files.
 
     Args:
         start (Callable[[], PluginProcess]): Starts it and waits until it
@@ -156,7 +158,7 @@ def check_plugin(
             settings that should not have their default.
 
     Returns:
-        The report.
+        The report. The step for the book files is there only when the plugin has some.
     """
     manifest: Manifest | None = None
     values: dict[str, Any] = {}
@@ -191,10 +193,16 @@ def check_plugin(
                     findings.append(_warning("found words on a blank page"))
             return findings
 
+        def write_book() -> list[Finding]:
+            _write_document(process, lines, values)
+            return []
+
         steps: list[StepReport] = []
         _run_step(steps, "Start", start_plugin)
         _run_step(steps, "Settings", accept_settings)
         _run_step(steps, "Sample pages", read_samples)
+        if manifest is not None and manifest.writes_document:
+            _run_step(steps, "Book files", write_book)
     return CheckReport(steps=steps, manifest=manifest, sample_lines=lines)
 
 
@@ -228,6 +236,19 @@ def _run_step(
     except PluginError as error:
         problem = Finding(level="error", message=str(error))
         reports.append(StepReport(name=name, status="failed", findings=[problem]))
+
+
+def _write_document(
+    process: PluginProcess, lines: list[Line], values: dict[str, Any]
+) -> None:
+    # The page is as near the folder as a project's pages are, on the same drive.
+    with TemporaryDirectory(prefix="scantailor-plugin-") as name, sample_page() as page:
+        image = Path(name, page.image.name)
+        image.write_bytes(page.image.read_bytes())
+        folder = Path(name, "plugins", "new")
+        folder.mkdir(parents=True)
+        moved = page.model_copy(update={"image": image})
+        process.write_document([(moved, lines)], folder, values)
 
 
 def _same_place(expected: Word, found: Word) -> bool:

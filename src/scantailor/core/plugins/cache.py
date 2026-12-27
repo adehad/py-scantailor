@@ -144,6 +144,16 @@ class ResultCache:
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(saved.model_dump_json(), encoding="utf-8")
 
+    @property
+    def folder(self) -> Path:
+        """Where the results are saved."""
+        return self._folder
+
+    @property
+    def fingerprint(self) -> str:
+        """Changes with the plugin, a setting, or a file that a setting names."""
+        return f"{self._version} {self._digest()}"
+
     def _digest(self) -> str:
         # Taken anew each time, because a plugin may download a model on its first
         # page. Hashed, because the output folder may be shared and paths are private.

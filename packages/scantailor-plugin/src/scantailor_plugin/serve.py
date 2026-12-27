@@ -11,13 +11,20 @@ from pydantic import ValidationError
 
 from .errors import describe_failure
 from .manifest import API_VERSION
-from .messages import REQUEST, Hello, PageError, PageRequest, is_unknown
+from .messages import (
+    REQUEST,
+    DocumentRequest,
+    Hello,
+    PageError,
+    PageRequest,
+    is_unknown,
+)
 from .models import FROM_ANY_VERSION, PluginModel
 from .plugin import Plugin, load_plugin
 
 
 def serve(folder: Path) -> None:
-    """Load a plugin and answer page requests on standard input and output.
+    """Load a plugin and answer requests on standard input and output.
 
     Args:
         folder (Path): The plugin folder.
@@ -64,7 +71,9 @@ def _refuse(request: dict[str, Any]) -> PageError:
     return PageError(request=request["request"], message=message)
 
 
-def _answer(plugin: Plugin, request: PageRequest, folder: Path) -> PluginModel:
+def _answer(
+    plugin: Plugin, request: PageRequest | DocumentRequest, folder: Path
+) -> PluginModel:
     try:
         return plugin.answer(request)
     except Exception as error:
