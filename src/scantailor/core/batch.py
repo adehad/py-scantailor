@@ -1673,6 +1673,9 @@ def run_batch(
             defaults["page_layout_frozen_aggregate_size"] = aggregate_mm().model_dump(
                 mode="json"
             )
+            # A detected angle makes the sheet larger than the first price allows
+            # for when the content fills the page.
+            page_bytes = max(page_bytes, price(ready))
             _render_ready_pages(
                 ready,
                 _PhaseConfig(

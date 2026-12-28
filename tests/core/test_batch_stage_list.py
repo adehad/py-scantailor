@@ -255,3 +255,30 @@ def test_a_page_is_priced_as_its_whole_scan_when_split_pages_is_dropped(tmp_path
     )
 
     assert whole > 1.5 * as_a_half
+
+
+def test_the_sheet_a_detected_angle_enlarges_is_priced_before_the_render(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "tilted.tif"
+    write_image(path, printed_page(600, 800, angle=6.0), Dpi.uniform(300))
+    page = PageId(image_id=ImageId(file_path=path))
+    sequence, order = StageSequence(), _without(pipeline.select_content)
+    prices = []
+    monkeypatch.setattr(
+        "scantailor.core.batch.memory_worker_limit",
+        lambda workers, page_bytes: prices.append(page_bytes) or 1,
+    )
+
+    run_batch(
+        sequence,
+        [page],
+        tmp_path / "out",
+        max_workers=1,
+        executor=InlinePool(),
+        keep_scans=False,
+        stage_list=order,
+    )
+
+    assert prices[-1] == largest_page_bytes(sequence, [page], stage_list=order)
+    assert prices[-1] > prices[0]
