@@ -1,5 +1,7 @@
 """Tests for the mask of view pixels that have no source pixel."""
 
+from dataclasses import replace
+
 import cv2
 import numpy as np
 
@@ -20,7 +22,7 @@ def test_unrotated_view_has_no_outside_pixels() -> None:
 def test_rotated_view_marks_the_exposed_corners_only() -> None:
     """Deskew rotation exposes corners; the centre stays covered."""
     state = _PageState(np.full((300, 400), 128, dtype=np.uint8), dpi=300)
-    state.xform.set_post_rotation(10.0)
+    state.store(replace(state.stored, rotation_deg=10.0))
     view = state.view()
 
     mask = state.outside_source_mask()
@@ -32,9 +34,10 @@ def test_rotated_view_marks_the_exposed_corners_only() -> None:
 
 def test_the_mask_differs_from_resampling_a_blank_source_only_along_its_edges() -> None:
     state = _PageState(np.full((240, 180, 3), 90, dtype=np.uint8), dpi=300)
-    state.crop_to(np.array([(10.0, 5.0), (170.0, 20.0), (160.0, 230.0), (0.0, 220.0)]))
-    state.xform.set_post_rotation(7.5)
-    state.xform.set_post_oblique(3.0)
+    area = np.array([(10.0, 5.0), (170.0, 20.0), (160.0, 230.0), (0.0, 220.0)])
+    state.store(
+        replace(state.stored, page_area=area, rotation_deg=7.5, oblique_deg=3.0)
+    )
     resampled = render_transformed(np.zeros((240, 180), np.uint8), state.xform) > 127
 
     mask = state.outside_source_mask()
@@ -49,7 +52,7 @@ def test_the_mask_differs_from_resampling_a_blank_source_only_along_its_edges() 
 def test_colour_source_gives_a_two_dimensional_mask() -> None:
     """Colour sources collapse to one boolean plane."""
     state = _PageState(np.full((100, 100, 3), 90, dtype=np.uint8), dpi=300)
-    state.xform.set_post_rotation(5.0)
+    state.store(replace(state.stored, rotation_deg=5.0))
 
     mask = state.outside_source_mask()
 
@@ -59,7 +62,7 @@ def test_colour_source_gives_a_two_dimensional_mask() -> None:
 
 def test_a_mask_at_a_lower_resolution_has_the_shrunk_view_size() -> None:
     state = _PageState(np.full((1200, 900), 90, dtype=np.uint8), dpi=600)
-    state.xform.set_post_rotation(4.0)
+    state.store(replace(state.stored, rotation_deg=4.0))
 
     mask = state.outside_source_mask(150)
 

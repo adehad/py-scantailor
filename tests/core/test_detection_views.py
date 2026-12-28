@@ -1,5 +1,6 @@
 """Detection reads views resampled straight to the size each finder works at."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -13,7 +14,6 @@ from scantailor.core.pipeline import PipelineOptions, _PageState, process_page
 from scantailor.core.settings import BlackOnWhiteDetection
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.core.transformation import ImageTransformation, render_transformed
-from scantailor.filters.deskew.params import Params as DeskewParams
 from scantailor.filters.select_content.content_finder import find_content_box
 from scantailor.filters.select_content.page_finder import find_page_box
 from scantailor.imageproc import filters
@@ -78,27 +78,12 @@ def test_a_detection_view_is_kept_until_the_geometry_changes(
 
     first = state.detection_view(detection, dpi=150)
     again = state.detection_view(detection, dpi=150)
-    state.apply_deskew(_DeskewStub(), DeskewParams(deskew_angle_deg=1.0))
+    state.store(replace(state.stored, rotation_deg=1.0))
     after_deskew = state.detection_view(detection, dpi=150)
 
     assert again is first
     assert after_deskew is not first
     assert after_deskew.shape != first.shape
-
-
-class _DeskewStub:
-    """Applies deskew parameters to a transformation, as the filter does."""
-
-    def apply_geometry(
-        self, transformation: ImageTransformation, params: DeskewParams
-    ) -> None:
-        """Rotate ``transformation`` by the parameters' angle.
-
-        Args:
-            transformation (ImageTransformation): Transformation to update.
-            params (DeskewParams): Angle to apply.
-        """
-        transformation.set_post_rotation(params.deskew_angle_deg)
 
 
 def test_a_view_rendered_at_a_quarter_size_is_the_full_view_averaged_by_area() -> None:

@@ -15,7 +15,6 @@ from numpy.typing import NDArray
 
 from scantailor.core.debug_images import DebugImages
 from scantailor.core.models import Dpi, PageId
-from scantailor.core.transformation import ImageTransformation
 from scantailor.filters.deskew.dependencies import Dependencies
 from scantailor.filters.deskew.oblique import find_oblique
 from scantailor.filters.deskew.params import MAX_OBLIQUE_DEG, Params
@@ -367,18 +366,6 @@ class Filter:
             page_id: The page to reset.
         """
         self._settings.clear_page(page_id)
-
-    def apply_geometry(
-        self, transformation: ImageTransformation, params: Params
-    ) -> None:
-        """Set the rotation and the shear of a transformation from parameters.
-
-        Args:
-            transformation: The transformation to update; later steps reset.
-            params: The page's parameters.
-        """
-        transformation.set_post_rotation(params.deskew_angle_deg)
-        transformation.set_post_oblique(params.oblique_angle_deg)
 
     def apply_to_pages(self, page_ids: list[PageId], params: Params) -> None:
         """Apply parameters to multiple pages.

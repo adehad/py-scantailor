@@ -11,9 +11,11 @@ The pipeline stages are:
 5. Page Layout - Apply margins and alignment, fixing the final page size
 6. Output - Generate final output with binarization
 
-Stages 2, 3 and 5 only edit an ImageTransformation. Pixels are resampled from
-the oriented source image through the accumulated transformation, either to
-give a later stage something to detect on or to produce the result.
+Stages 2, 3 and 5 only store numbers. After each, the page's transformation is
+composed again from all the numbers so far (see
+:mod:`scantailor.core.page_geometry`). Pixels are resampled from the oriented
+source image through it, either to give a later stage something to detect on or to
+produce the result.
 """
 
 import pickle
@@ -31,8 +33,9 @@ from scantailor.core.debug_images import DebugImages
 from scantailor.core.estimate_background import working_size
 from scantailor.core.models import Dpi, OrthogonalDegrees, PageId, SubPage, page_name
 from scantailor.core.page_geometry import (
+    PageFrame,
+    PageGeometry,
     page_crop_area,
-    page_polygon,
     selection_rects,
     transformation_dpi,
 )
@@ -57,8 +60,7 @@ from scantailor.dewarping.page_dewarper import (
     dewarper_from_polylines,
 )
 from scantailor.filters.deskew.dependencies import Dependencies as DeskewDependencies
-from scantailor.filters.deskew.filter import Filter as DeskewFilter
-from scantailor.filters.deskew.params import Params as DeskewParams
+from scantailor.filters.fix_orientation.image_trim import merge_with_trim
 from scantailor.filters.output.dewarping_options import DewarpingMode
 from scantailor.filters.output.generator import (
     DewarperSource,
@@ -151,7 +153,7 @@ class PipelineResult:
         metadata: Additional metadata from processing.
         dpi: Resolution of ``image`` once the output stage has run; None before.
         split: Foreground and background layers when the output splits them.
-        transformation: Source pixels to output pixels as accumulated by the
+        transformation: Source pixels to output pixels as composed from the
             geometry stages; None only when no stage ran.
         distortion_model: Page edges that automatic or marginal dewarping
             found, in the coordinates ``Params.distortion_model`` uses; None
@@ -261,7 +263,7 @@ class PipelineOptions:
 
 
 class _PageState:
-    """Oriented source pixels plus the transformation accumulated so far.
+    """Oriented source pixels plus the geometry the stages stored so far.
 
     The transformed view is rendered on demand and cached until the
     transformation changes, and so are the views detection works on, which are
@@ -303,13 +305,10 @@ class _PageState:
         """
         self._set_source(source)
         turned = rotation_degrees % 180 != 0
-        full_width, full_height = full_size or self._source_size
-        self._decoded_size = (
-            (full_height, full_width) if turned else (full_width, full_height)
-        )
+        width, height = full_size or self._source_size
+        self._decoded_size = (height, width) if turned else (width, height)
         self._decoded_dpi = dpi
         self._rotation_degrees = rotation_degrees
-        self._source_dpi = transformation_dpi(dpi, rotation_degrees)
         self._view: NDArray[np.uint8] | None = None
         self._gray_view: NDArray[np.uint8] | None = None
         self._gray_cut: SheetCut | None = None
@@ -321,19 +320,27 @@ class _PageState:
         self._black_on_white: bool | None = None
         self._polarity_recorded = False
         self._owns_source = owns_source
-        self.full_size = (full_width, full_height)
-        self.xform = self._new_transformation()
+        self.stored = PageGeometry(
+            (width, height), transformation_dpi(dpi, rotation_degrees)
+        )
+        self._xform: ImageTransformation | None = None
         # Content rectangle in source coordinates, set by the page layout stage;
         # kept there because the later transformation changes the view's frame.
         # Without content it is Page Layout's stand-in, a speck at the page's
         # centre, which tells Output to leave the page blank.
         self.content_polygon_source: NDArray[np.float64] | None = None
-        # Region Fix Orientation's manual trim keeps, in source coordinates.
-        self.trim_area: NDArray[np.float64] | None = None
 
-    def _new_transformation(self) -> ImageTransformation:
-        width, height = self.full_size
-        return ImageTransformation.from_size(width, height, self._source_dpi)
+    @property
+    def xform(self) -> ImageTransformation:
+        """The transformation ``stored`` composes, built when first read."""
+        if self._xform is None:
+            self._xform = self.stored.compose()
+        return self._xform
+
+    @property
+    def full_size(self) -> tuple[int, int]:
+        """Width and height of the full-size image, turned as ``source`` is."""
+        return self.stored.oriented_size
 
     def _set_source(
         self, source: NDArray[np.uint8] | Callable[[], NDArray[np.uint8]]
@@ -399,7 +406,7 @@ class _PageState:
     @property
     def source_dpi(self) -> Dpi:
         """Resolution of the full-size image ``source`` shows; its axes may differ."""
-        return self._source_dpi
+        return self.stored.dpi
 
     @property
     def dpi(self) -> Dpi:
@@ -411,7 +418,7 @@ class _PageState:
         turn: Callable[[NDArray[np.uint8]], NDArray[np.uint8]],
         rotation_degrees: int,
     ) -> None:
-        """Turn the decoded image and discard the accumulated transformation.
+        """Turn the decoded image and discard the geometry stored so far.
 
         Args:
             turn (Callable[[NDArray[np.uint8]], NDArray[np.uint8]]): Returns
@@ -425,24 +432,29 @@ class _PageState:
         else:
             self._set_source(lambda: turn(deferred()))
         self._rotation_degrees = rotation_degrees
-        self._source_dpi = transformation_dpi(self._decoded_dpi, rotation_degrees)
         width, height = self._decoded_size
-        self.full_size = (height, width) if rotation_degrees % 180 else (width, height)
-        self.xform = self._new_transformation()
         self.content_polygon_source = None
-        self.trim_area = None
-        self._forget_views()
         self._source_gray = None
-        self._black_on_white = None
-        self._polarity_recorded = False
+        self._forget_polarity()
+        self.store(
+            PageGeometry(
+                (height, width) if rotation_degrees % 180 else (width, height),
+                transformation_dpi(self._decoded_dpi, rotation_degrees),
+            )
+        )
 
     def geometry(self) -> bytes:
-        """Return everything the state holds except pixels, by value."""
+        """Return everything the state holds except pixels, by value.
+
+        The stored numbers are left out: the transformation is all that later
+        steps see of them.
+        """
         views = {"_view", "_gray_view", "_gray_cut", "_detection_views"}
         pixels = {"_source", "_deferred", "_source_gray"} | views
         measured = {"_outside_masks", "_black_on_white", "_polarity_recorded"}
-        skipped = pixels | measured | {"_owns_source"}
-        return pickle.dumps({k: v for k, v in vars(self).items() if k not in skipped})
+        skipped = pixels | measured | {"_owns_source", "stored", "_xform"}
+        held = {k: v for k, v in vars(self).items() if k not in skipped}
+        return pickle.dumps((self.xform, held))
 
     @property
     def source_gray(self) -> NDArray[np.uint8]:
@@ -550,7 +562,7 @@ class _PageState:
             source_key,
             self.source_scale,
             self._rotation_degrees,
-            self._source_dpi,
+            self.source_dpi,
             self.xform.pre_crop_area.tobytes(),
         )
 
@@ -577,7 +589,7 @@ class _PageState:
         Sizes round as the finders round theirs, so that a view of this size
         reaches a finder already at the resolution it works at. The view's
         resolution is ``xform.pre_scaled_dpi``, which holds only until
-        ``scale_to_dpi`` resamples the view for Output.
+        Output's resolution is stored.
 
         Args:
             dpi (float | None): Resolution wanted; None, or one at or above the
@@ -694,27 +706,21 @@ class _PageState:
         rect = self.xform.resulting_rect
         return max(1, round(rect.width)), max(1, round(rect.height))
 
-    def crop_to(self, area: NDArray[np.float64]) -> None:
-        """Crop to a polygon given in source coordinates."""
-        self.xform.set_pre_crop_area(self.xform.orig_polygon_to_pre_crop_space(area))
+    def store(self, geometry: PageGeometry) -> None:
+        """Take the page's numbers, from which ``xform`` is composed again.
+
+        Args:
+            geometry (PageGeometry): ``stored`` with a stage's numbers replaced.
+        """
+        if not geometry.keeps_same_area_as(self.stored):
+            self._forget_polarity()
+        self.stored = geometry
+        self._xform = None
         self._forget_views()
+
+    def _forget_polarity(self) -> None:
         self._black_on_white = None
         self._polarity_recorded = False
-
-    def apply_deskew(self, filter_: DeskewFilter, params: DeskewParams) -> None:
-        """Rotate by the deskew angle, then shear by the oblique angle."""
-        filter_.apply_geometry(self.xform, params)
-        self._forget_views()
-
-    def crop_to_page(self, area: NDArray[np.float64]) -> None:
-        """Crop to a polygon given in the current transformed coordinates."""
-        self.xform.set_post_crop_area(area)
-        self._forget_views()
-
-    def scale_to_dpi(self, dpi: Dpi) -> None:
-        """Resample the view to a resolution; pixels are still taken from the source."""
-        self.xform.post_scale_to_dpi(dpi)
-        self._forget_views()
 
     def to_view(self, polygon: NDArray[np.float64]) -> NDArray[np.float64]:
         """Map a polygon from source coordinates to the view's pixel grid."""
@@ -757,8 +763,9 @@ def process_page(
     """Process an image through the filter pipeline.
 
     This function executes the specified stages of the pipeline in order.
-    Geometry stages accumulate an ImageTransformation; the returned image is
-    the source resampled once through it (and binarized etc. by OUTPUT).
+    Geometry stages store numbers that compose an ImageTransformation; the
+    returned image is the source resampled once through it (and binarized etc.
+    by OUTPUT).
 
     Args:
         image: Input image to process, which stays the caller's and is only
@@ -1062,7 +1069,7 @@ def _process_stage(
     """Process a single stage of the pipeline.
 
     Args:
-        state: Source pixels and accumulated transformation.
+        state: Source pixels and the geometry stored so far.
         page_id: The page ID.
         sequence: The stage sequence.
         stage: The stage to execute.
@@ -1127,8 +1134,7 @@ def _apply_trim(
         page_id.image_id, (width, height)
     )
     if trim_area is not None:
-        state.trim_area = trim_area
-        state.crop_to(trim_area)
+        state.store(replace(state.stored, trim_area=trim_area))
     return trim_area
 
 
@@ -1147,16 +1153,17 @@ def _process_page_split(
     ).degrees
 
     width, height = state.full_size
+    trim_area = state.stored.trim_area
     detected = False
     if detect and not filter_.keeps_stored_layout(
-        page_id, (width, height), rotation_degrees, state.trim_area
+        page_id, (width, height), rotation_degrees, trim_area
     ):
         detected = filter_.settle(
             state.source_gray,
             page_id,
             dpi=state.source_dpi,
             rotation_degrees=rotation_degrees,
-            trim_area=state.trim_area,
+            trim_area=trim_area,
             dbg=dbg,
             full_size=state.full_size,
         ).detected
@@ -1167,7 +1174,7 @@ def _process_page_split(
             dpi=state.source_dpi,
             store_result=False,
             rotation_degrees=rotation_degrees,
-            trim_area=state.trim_area,
+            trim_area=trim_area,
             dbg=dbg,
             full_size=state.full_size,
         )
@@ -1185,9 +1192,7 @@ def _process_page_split(
     metadata["page_layout"] = params.page_layout.layout_type.value
     metadata["cutters_x"] = _cutters_x(params.page_layout)
     metadata["image_width"] = width
-    area = page_crop_area(
-        params.page_layout, page_id.sub_page, (width, height), state.trim_area
-    )
+    area = page_crop_area(params.page_layout, page_id.sub_page, (width, height))
     if area is None:
         logger.debug(
             "No usable {} region in layout {}; keeping the whole image",
@@ -1196,8 +1201,8 @@ def _process_page_split(
         )
         return metadata
 
-    state.crop_to(area)
-    metadata["crop_area"] = area.tolist()
+    state.store(replace(state.stored, page_area=area))
+    metadata["crop_area"] = merge_with_trim(area, trim_area).tolist()
     return metadata
 
 
@@ -1258,7 +1263,13 @@ def _process_deskew(
             params = recorded
         else:
             params = filter_.get_params(page_id)
-    state.apply_deskew(filter_, params)
+    state.store(
+        replace(
+            state.stored,
+            rotation_deg=params.deskew_angle_deg,
+            oblique_deg=params.oblique_angle_deg,
+        )
+    )
     return {
         "skew_angle": params.deskew_angle_deg,
         "oblique_angle": params.oblique_angle_deg,
@@ -1392,8 +1403,8 @@ def _process_page_layout(
 ) -> dict:
     """Process the Page Layout stage, fixing the final page rectangle.
 
-    Margins and alignment decide the page polygon around the content box; that
-    polygon becomes the transformation's post-crop area.
+    Margins and alignment decide the page around the content box, which the
+    transformation is then cropped to.
     """
     filter_ = sequence.page_layout_filter
     selection = sequence.select_content_filter.get_params(page_id)
@@ -1417,16 +1428,9 @@ def _process_page_layout(
     )
     params = update.params
     aggregate = update.aggregate_after
-    content_polygon_source = xform.map_polygon_back(adapted_content.to_polygon())
-    state.crop_to_page(
-        page_polygon(
-            xform,
-            content_rect,
-            params,
-            (aggregate.width_mm, aggregate.height_mm),
-        )
-    )
-    state.content_polygon_source = content_polygon_source
+    state.content_polygon_source = xform.map_polygon_back(adapted_content.to_polygon())
+    frame = PageFrame(content_rect, params, (aggregate.width_mm, aggregate.height_mm))
+    state.store(replace(state.stored, frame=frame))
 
     margins = params.hard_margins_mm
     final_rect = state.xform.resulting_rect
@@ -1465,7 +1469,7 @@ def _process_output(
 ]:
     """Process the Output stage.
 
-    The view is resampled at the output resolution through the accumulated
+    The view is resampled at the output resolution through the page's
     transformation, in gray when the output takes no colour from the page, and
     then only in the area ``black_and_white_area`` gives. The page for the view's
     tabs is whole and has the scan's colours. Content, page outline and zones are
@@ -1520,7 +1524,7 @@ def _process_output(
     if options.detect_only:
         return metadata, None, None, None, None, None
 
-    state.scale_to_dpi(params.output_dpi)
+    state.store(replace(state.stored, output_dpi=params.output_dpi))
     polygon = state.content_polygon_source
     content_polygon = (
         None if polygon is None else _polygon_points(state.to_view(polygon))

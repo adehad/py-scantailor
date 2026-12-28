@@ -1,5 +1,6 @@
 """A run that ends before Output can skip resampling the page it ends with."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -98,9 +99,8 @@ def test_with_every_parameter_stored_a_run_without_render_image_never_resamples(
 
 def test_the_view_size_matches_the_view_without_making_it() -> None:
     state = pipeline._PageState(_source(), 300)
-    state.apply_deskew(
-        _stages().deskew_filter, _stages().deskew_filter.get_params(PAGE)
-    )
+    angle = _stages().deskew_filter.get_deskew_angle(PAGE)
+    state.store(replace(state.stored, rotation_deg=angle))
 
     size = state.view_size()
 

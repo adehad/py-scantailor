@@ -1,5 +1,6 @@
 """Transformations rebuilt from stored parameters match what the pipeline renders."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -7,12 +8,16 @@ import pytest
 
 from scantailor.core.models import ImageId, Margins, PageId, SubPage
 from scantailor.core.page_geometry import (
+    PageFrame,
+    PageGeometry,
     build_transformation,
     content_rect_of,
     transformation_dpi,
 )
 from scantailor.core.pipeline import PipelineOptions, process_page
 from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.core.transformation import Rect
+from scantailor.filters.fix_orientation.image_trim import ImageTrim
 from scantailor.filters.page_split.layout_type import LayoutType
 from scantailor.filters.page_split.page_layout import PageLayout, PageLayoutType
 from scantailor.filters.page_split.params import Params as SplitParams
@@ -135,6 +140,37 @@ def test_the_final_transformation_places_the_content_box_inside_the_page():
     x, y = xform.transform_point(60, 80)
     assert x == pytest.approx(left_margin_px, abs=1)
     assert y == pytest.approx(top_margin_px, abs=1)
+
+
+def test_the_pipeline_stores_the_numbers_that_compose_its_transformation():
+    page = _page(SubPage.LEFT_PAGE)
+    sequence = _sequence_with_manual_geometry(page, 2.5)
+    sequence.deskew_filter.set_manual_oblique(page, -1.5)
+    sequence.page_split_filter.set_manual_split(page, 500.0, WIDTH, HEIGHT)
+    sequence.fix_orientation_filter.set_trim(
+        page.image_id, ImageTrim(enabled=True, left=20, top=10, right=30, bottom=15)
+    )
+    ran = process_page(_scan(), page, sequence, PipelineOptions(dpi=DPI)).transformation
+    margins = sequence.page_layout_filter.get_params(page)
+    aggregate = sequence.page_layout_filter.get_aggregate_hard_size()
+
+    geometry = PageGeometry((WIDTH, HEIGHT), transformation_dpi(DPI))
+    for numbers in (
+        {"output_dpi": sequence.output_filter.get_params(page).output_dpi},
+        {
+            "frame": PageFrame(
+                Rect(x=60, y=80, width=400, height=600),
+                margins,
+                (aggregate.width_mm, aggregate.height_mm),
+            )
+        },
+        {"rotation_deg": 2.5, "oblique_deg": -1.5},
+        {"page_area": Rect.from_size(500, HEIGHT).to_polygon()},
+        {"trim_area": Rect(x=20, y=10, width=550, height=775).to_polygon()},
+    ):
+        geometry = replace(geometry, **numbers)
+
+    np.testing.assert_allclose(geometry.compose().transform, ran.transform, atol=1e-9)
 
 
 def test_building_a_transformation_does_not_change_any_parameters():
