@@ -169,6 +169,8 @@ class RenderInfo:
             before Fix Orientation; None when not reported.
         dewarp_metrics: What automatic dewarping found, to be noted in the
             page's record; None when it did not run or had nothing to work on.
+        rotation_degrees: Clockwise turn Fix Orientation gave the source image.
+            ``transformation`` and ``dewarp`` take its pixels as turned.
     """
 
     transformation: ImageTransformation
@@ -182,6 +184,7 @@ class RenderInfo:
     seconds: float = 0.0
     source_size: tuple[int, int] | None = None
     dewarp_metrics: DewarpMetrics | None = None
+    rotation_degrees: OrthogonalDegrees = 0
 
 
 @dataclass(frozen=True)
@@ -1348,6 +1351,9 @@ def _render_page(job: _PageJob) -> tuple[Path, RenderInfo, tuple[Path, ...]]:
             seconds=time.perf_counter() - started,
             source_size=source_size,
             dewarp_metrics=rendered.dewarp_metrics,
+            rotation_degrees=stages.fix_orientation_filter.get_rotation(
+                job.page.image_id
+            ).degrees,
         )
         return job.output_path, info, tuple(written)
 

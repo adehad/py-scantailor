@@ -26,10 +26,13 @@ from loguru import logger
 from numpy.typing import NDArray
 
 from scantailor.core.dewarp_spec import DewarpSpec
-from scantailor.core.models import Dpi
+from scantailor.core.models import Dpi, OrthogonalRotation
 from scantailor.core.pdf_pool import map_pool_progress
-from scantailor.core.text_geometry import TextLayerJob
-from scantailor.core.transformation import ImageTransformation
+from scantailor.core.text_geometry import TextGeometry, TextLayerJob
+from scantailor.core.transformation import (
+    ImageTransformation,
+    orthogonal_rotation_matrix,
+)
 from scantailor.dewarping.point_mapper import DewarpingPointMapper
 
 _POINTS_PER_INCH: Final = 72.0
@@ -294,37 +297,17 @@ def _output_points_matrix(
     )
 
 
-def source_to_output_points(
-    page: pikepdf.Page,
-    source_to_output_px: NDArray[np.float64],
-    source_dpi: Dpi,
-    output_dpi: Dpi,
-    output_height_px: float,
-) -> NDArray[np.float64]:
-    """Compose the matrix taking source user space to output user space.
-
-    Args:
-        page (pikepdf.Page): Source page; its CropBox (MediaBox when absent) and
-            /Rotate fix the pixel grid the page was rendered to.
-        source_to_output_px (numpy.ndarray of numpy.float64):
-            3x3 matrix from source pixels
-            (y down, at ``source_dpi``) to output pixels (y down, origin at the
-            output's top-left corner).
-        source_dpi (Dpi): Resolution the source page was rendered at.
-        output_dpi (Dpi): Resolution of the output image.
-        output_height_px (float): Height of the output image in pixels.
-
-    Returns:
-        numpy.ndarray of numpy.float64:
-            3x3 matrix in column-vector form, source points to
-        output points (y up in both).
-    """
-    return (
-        _output_points_matrix(output_dpi, output_height_px)
-        @ source_to_output_px
-        @ _source_pixels_matrix(source_dpi)
-        @ _page_orientation_matrix(page)
+def _source_points_matrix(page: pikepdf.Page, job: TextLayerJob) -> NDArray[np.float64]:
+    """Map PDF user space to the source pixels of ``job``, turned as it says."""
+    dpi = Dpi(horizontal=job.source_dpi[0], vertical=job.source_dpi[1])
+    to_pixels = _source_pixels_matrix(dpi) @ _page_orientation_matrix(page)
+    left, bottom, right, top = (float(v) for v in page.cropbox)
+    corners = np.array([[left, right], [bottom, top], [1, 1]], dtype=np.float64)
+    width, height = (to_pixels @ corners).max(axis=1)[:2]
+    turn = orthogonal_rotation_matrix(
+        OrthogonalRotation(degrees=job.rotation), width, height
     )
+    return turn @ to_pixels
 
 
 @dataclass(frozen=True)
@@ -395,12 +378,12 @@ def _extract_layer(source: pikepdf.Pdf, job: TextLayerJob) -> TextLayerData | No
         logger.info("Page {}: no text to carry over", job.page_index)
         return None
 
-    cm = source_to_output_points(
-        page,
-        to_output_origin @ matrix,
-        Dpi(horizontal=job.source_dpi[0], vertical=job.source_dpi[1]),
-        Dpi(horizontal=job.output_dpi[0], vertical=job.output_dpi[1]),
-        job.rect_height,
+    output_dpi = Dpi(horizontal=job.output_dpi[0], vertical=job.output_dpi[1])
+    cm = (
+        _output_points_matrix(output_dpi, job.rect_height)
+        @ to_output_origin
+        @ matrix
+        @ _source_points_matrix(page, job)
     )
     content = pikepdf.unparse_content_stream(
         [
@@ -507,9 +490,8 @@ def _extract_dewarped_layer(
         return None
 
     page = source.pages[job.page_index]
-    source_dpi = Dpi(horizontal=job.source_dpi[0], vertical=job.source_dpi[1])
     output_dpi = Dpi(horizontal=job.output_dpi[0], vertical=job.output_dpi[1])
-    user_to_pixels = _source_pixels_matrix(source_dpi) @ _page_orientation_matrix(page)
+    user_to_pixels = _source_points_matrix(page, job)
     to_points = _output_points_matrix(output_dpi, job.rect_height)
 
     # Origin, end of the baseline and top of the left edge of every character box.
@@ -699,15 +681,10 @@ def build_text_layer(
             The layer, or None when the page has no text or the
         mapping cannot be inverted.
     """
-    job = TextLayerJob.of(
-        pdf_path,
-        page_index,
-        transformation,
-        source_dpi,
-        output_dpi,
-        dewarped=dewarped,
-        dewarp=dewarp,
+    geometry = TextGeometry.of(
+        transformation, output_dpi, dewarped=dewarped, dewarp=dewarp
     )
+    job = geometry.job(pdf_path, page_index, source_dpi)
     return build_text_layers([job])[0]
 
 

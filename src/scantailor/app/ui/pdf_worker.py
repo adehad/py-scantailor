@@ -22,8 +22,7 @@ from scantailor.core.pdf_source import SOURCE_FILE_NAME, PdfSource
 from scantailor.core.project import LayoutDirection
 from scantailor.core.replaced_files import find_overwritten
 from scantailor.core.text_geometry import TextGeometry, TextLayerJob
-from scantailor.core.text_layer import DewarpSpec, TextLayer
-from scantailor.core.transformation import ImageTransformation
+from scantailor.core.text_layer import TextLayer
 from scantailor.core.worker_pool import pool_size, spawn_pool
 
 __all__ = ["SOURCE_FILE_NAME", "PdfSource"]
@@ -129,25 +128,6 @@ class TextRequest:
 
     Attributes:
         page_index: Zero-based page of the source PDF.
-        transformation: Source pixels to output pixels.
-        output_dpi: Resolution of the output image.
-        dewarped: True when the output was dewarped.
-        dewarp: How it was dewarped; without it a dewarped page has no text.
-    """
-
-    page_index: int
-    transformation: ImageTransformation
-    output_dpi: Dpi
-    dewarped: bool
-    dewarp: DewarpSpec | None = None
-
-
-@dataclass(frozen=True)
-class StoredTextRequest:
-    """Like ``TextRequest``, from geometry that was saved with the project.
-
-    Attributes:
-        page_index: Zero-based page of the source PDF.
         geometry: How the output page relates to its source page.
     """
 
@@ -168,7 +148,7 @@ class PagePlan:
 
     image: Path
     dpi: tuple[float, float]
-    text: TextRequest | StoredTextRequest | None = None
+    text: TextRequest | None = None
     source: PdfSource | None = None
 
 
@@ -300,22 +280,8 @@ def _text_job_of(request: PdfExportRequest, page: PagePlan) -> TextLayerJob | No
         return None
     if not page.source.is_available:
         return None
-    return _text_job(page.source, page.text)
-
-
-def _text_job(source: PdfSource, text: TextRequest | StoredTextRequest) -> TextLayerJob:
-    source_dpi = Dpi.uniform(source.dpi)
-    if isinstance(text, StoredTextRequest):
-        return text.geometry.job(source.pdf_path, text.page_index, source_dpi)
-    return TextLayerJob.of(
-        source.pdf_path,
-        text.page_index,
-        text.transformation,
-        source_dpi,
-        text.output_dpi,
-        dewarped=text.dewarped,
-        dewarp=text.dewarp,
-    )
+    source, text = page.source, page.text
+    return text.geometry.job(source.pdf_path, text.page_index, Dpi.uniform(source.dpi))
 
 
 class _Worker(QtCore.QObject):

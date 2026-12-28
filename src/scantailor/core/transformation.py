@@ -188,7 +188,7 @@ def _then(*matrices: NDArray[np.float64]) -> NDArray[np.float64]:
     return combined
 
 
-def _orthogonal_rotation_matrix(
+def orthogonal_rotation_matrix(
     rotation: OrthogonalRotation, width: float, height: float
 ) -> NDArray[np.float64]:
     """Create the clockwise orthogonal rotation of a width x height image.
@@ -383,7 +383,7 @@ class ImageTransformation:
         self._pre_scale_xform = _scale_matrix(xscale, yscale)
 
         # Update pre-rotate for new size
-        self._pre_rotate_xform = _orthogonal_rotation_matrix(
+        self._pre_rotate_xform = orthogonal_rotation_matrix(
             self._pre_rotation, new_width, new_height
         )
 
@@ -443,7 +443,7 @@ class ImageTransformation:
             scaled_width *= self._pre_scaled_dpi.horizontal / self.orig_dpi.horizontal
             scaled_height *= self._pre_scaled_dpi.vertical / self.orig_dpi.vertical
 
-        self._pre_rotate_xform = _orthogonal_rotation_matrix(
+        self._pre_rotate_xform = orthogonal_rotation_matrix(
             rotation, scaled_width, scaled_height
         )
 

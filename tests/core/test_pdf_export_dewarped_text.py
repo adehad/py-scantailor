@@ -14,7 +14,7 @@ from scantailor.core.models import Dpi, ImageId, PageId
 from scantailor.core.pdf_export import export_pdf
 from scantailor.core.pdf_import import import_pdf
 from scantailor.core.stage_sequence import StageSequence
-from scantailor.core.text_geometry import TextLayerJob
+from scantailor.core.text_geometry import TextGeometry, TextLayerJob
 from scantailor.core.text_layer import build_text_layers
 from scantailor.filters.output.dewarping_options import DewarpingMode, DewarpingOptions
 from scantailor.filters.output.params import DistortionModelSpec
@@ -122,15 +122,12 @@ def _jobs(processed: Processed, *, through_dewarp: bool) -> list[TextLayerJob]:
     for index, page in enumerate(pages):
         info = batch.render_info[page]
         jobs.append(
-            TextLayerJob.of(
-                source,
-                index,
+            TextGeometry.of(
                 info.transformation,
-                Dpi.uniform(DPI),
                 info.output_dpi,
                 dewarped=info.was_dewarped and through_dewarp,
                 dewarp=info.dewarp if through_dewarp else None,
-            )
+            ).job(source, index, Dpi.uniform(DPI))
         )
     return jobs
 

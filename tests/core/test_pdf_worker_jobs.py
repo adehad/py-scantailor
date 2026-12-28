@@ -14,7 +14,6 @@ from scantailor.app.ui.pdf_worker import (
     PagePlan,
     PdfExportRequest,
     PdfSource,
-    StoredTextRequest,
     TextRequest,
     export_pdf_pages,
     import_pdf_pages,
@@ -66,10 +65,8 @@ def _plans(
     plans = []
     for index, image in enumerate(images):
         request = None
-        if text == "live":
-            request = TextRequest(index, _transformation(), DPI, False)
-        elif text == "stored":
-            request = StoredTextRequest(index, TextGeometry.of(_transformation(), DPI))
+        if text is not None:
+            request = TextRequest(index, TextGeometry.of(_transformation(), DPI))
         plans.append(PagePlan(image, (144.0, 144.0), request, source))
     return plans
 
@@ -216,13 +213,13 @@ def _two_page_plans(
         PagePlan(
             images[0],
             (144.0, 144.0),
-            TextRequest(0, _transformation(), DPI, False),
+            TextRequest(0, TextGeometry.of(_transformation(), DPI)),
             first,
         ),
         PagePlan(
             images[1],
             (144.0, 144.0),
-            TextRequest(1, _transformation(), DPI, False),
+            TextRequest(1, TextGeometry.of(_transformation(), DPI)),
             second,
         ),
     ]
