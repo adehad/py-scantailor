@@ -179,6 +179,7 @@ class OutputDefaults(BaseModel):
             binarization=self.binarization,
             despeckle_level=self.despeckle_level,
             black_on_white=self.black_on_white,
+            black_on_white_set_manually=not self.black_on_white,
             color_common=self.color_common,
             picture_shape=self.picture_shape,
             splitting=self.splitting,
