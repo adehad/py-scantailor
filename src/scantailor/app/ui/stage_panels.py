@@ -291,6 +291,8 @@ class StagePanels(QtCore.QObject):
 
     Signals:
         settings_changed: The user edited the current page.
+        stage_default_edited: The user changed a stage-wide value, which alone
+            does not alter the shown page.
         other_page_edited: An edit held back until the user moved on was
             stored for a page that is no longer shown. Args: page (PageId).
         page_size_changed: The view shows another page or size. Args: size
@@ -313,6 +315,7 @@ class StagePanels(QtCore.QObject):
     """
 
     settings_changed = QtCore.Signal()
+    stage_default_edited = QtCore.Signal()
     other_page_edited = QtCore.Signal(object)
     page_size_changed = QtCore.Signal(object, float)
     cursor_moved = QtCore.Signal(object)
@@ -462,6 +465,8 @@ class StagePanels(QtCore.QObject):
                 widget = deskew.OptionsWidget(sequence.deskew_filter)
                 widget.angle_changed.connect(forward)
                 widget.oblique_changed.connect(forward)
+                widget.auto_oblique_default_changed.connect(self.stage_default_edited)
+                widget.top_edge_default_changed.connect(self.stage_default_edited)
             case FilterStage.SELECT_CONTENT:
                 widget = select_content.OptionsWidget(sequence.select_content_filter)
                 widget.page_mode_changed.connect(forward)
@@ -533,9 +538,11 @@ class StagePanels(QtCore.QObject):
                 StoredGuide(position_mm=g.position_mm, is_horizontal=g.is_horizontal)
                 for g in state.guides
             )
+            self.stage_default_edited.emit()
 
         def store_middle_rect_choice() -> None:
             settings.set_middle_rect_shown(state.middle_rect_shown)
+            self.stage_default_edited.emit()
 
         state.guides_changed.connect(store_guides)
         state.middle_rect_shown_changed.connect(store_middle_rect_choice)
