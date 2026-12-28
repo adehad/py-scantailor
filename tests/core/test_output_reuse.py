@@ -2,7 +2,7 @@
 
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -26,6 +26,7 @@ from scantailor.core.output_reuse import (
     output_params_hash,
     read_reusable,
 )
+from scantailor.core.pipeline import DEFAULT_STAGES, deskew
 from scantailor.core.project import FileStamp, ImageInfo, PageOutputRecord, Project
 from scantailor.core.settings import (
     BlackOnWhiteDetection,
@@ -33,6 +34,7 @@ from scantailor.core.settings import (
     TiffCompressions,
 )
 from scantailor.core.stage_sequence import StageSequence
+from scantailor.core.stages import Stage
 from scantailor.core.worker_pool import spawn_pool
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.output.despeckle import DespeckleLevel
@@ -41,6 +43,7 @@ from scantailor.filters.page_layout.alignment import Alignment
 from scantailor.filters.page_layout.params import ContentSize, Params
 from scantailor.filters.page_split.layout_type import LayoutType
 from scantailor.filters.select_content.content_box import ContentBox
+from scantailor.filters.select_content.drawn_box import DrawnBox
 from tests.core.dark_pages import dark_page
 from tests.core.kept_detections import keep_detections
 from tests.dewarping.synthetic import PAGE_DPI, curved_text_page
@@ -69,6 +72,7 @@ def _hash(
     dpi_override: Dpi | None = None,
     compressions: TiffCompressions = COMPRESSIONS,
     measures_polarity: bool = True,
+    stage_list: Sequence[Stage] = DEFAULT_STAGES,
 ) -> str:
     return output_params_hash(
         stages,
@@ -78,6 +82,7 @@ def _hash(
         tiff_compressions=compressions,
         aggregate_mm=stages.page_layout_filter.settings.get_aggregate_hard_size_mm(),
         measures_polarity=measures_polarity,
+        stage_list=stage_list,
     )
 
 
@@ -98,6 +103,58 @@ def stages(page: PageId) -> StageSequence:
 class TestOutputParamsHash:
     def test_same_settings_give_the_same_hash(self, stages, page):
         assert _hash(stages, page) == _hash(stages, page)
+
+    def test_the_default_list_gives_the_pinned_hash(self):
+        """A change of this digest makes every user render every book again.
+
+        Change the pinned value only when that is decided on purpose.
+        """
+        page = PageId(image_id=ImageId(file_path=Path("scan.tif")))
+        stages = StageSequence()
+        _configure(stages, page)
+
+        assert _hash(stages, page) == (
+            "e58bb9bd16ea54b904f4c1bc293b081313d9e3bfb26bc5ff310f64010f09c48f"
+        )
+
+    def test_another_run_order_gives_another_hash(self, stages, page):
+        content_first = [DEFAULT_STAGES[i] for i in (0, 1, 3, 2, 4, 5)]
+
+        assert _hash(stages, page, stage_list=content_first) != _hash(stages, page)
+
+    def test_two_lists_that_run_in_one_order_share_a_hash(self, stages, page):
+        content_first = [DEFAULT_STAGES[i] for i in (0, 1, 3, 2, 4, 5)]
+        margins_first = [DEFAULT_STAGES[i] for i in (0, 1, 3, 4, 2, 5)]
+
+        assert _hash(stages, page, stage_list=margins_first) == _hash(
+            stages, page, stage_list=content_first
+        )
+
+    def test_a_drawing_is_in_the_hash_when_deskew_follows_select_content(
+        self, stages, page
+    ):
+        """The page then comes from the drawing, not from the box shown for it."""
+        content_first = [DEFAULT_STAGES[i] for i in (0, 1, 3, 2, 5)]
+        before = _hash(stages, page), _hash(stages, page, stage_list=content_first)
+
+        settings = stages.select_content_filter.settings
+        drawing = DrawnBox(box=ContentBox(x=1, y=2, width=3, height=4))
+        params = stages.select_content_filter.get_params(page)
+        settings.set_params(
+            page, params.model_copy(update={"content_drawing": drawing})
+        )
+
+        assert _hash(stages, page) == before[0]
+        assert _hash(stages, page, stage_list=content_first) != before[1]
+
+    def test_the_settings_of_a_dropped_stage_are_not_in_the_hash(self, stages, page):
+        without_deskew = [stage for stage in DEFAULT_STAGES if stage != deskew]
+        before = _hash(stages, page, stage_list=without_deskew)
+
+        stages.deskew_filter.set_manual_angle(page, 1.5)
+        stages.deskew_filter.content_based = False
+
+        assert _hash(stages, page, stage_list=without_deskew) == before
 
     @pytest.mark.parametrize(
         "edit",

@@ -9,11 +9,12 @@ output stage does with its stored output parameters.
 import hashlib
 import json
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from scantailor.core.models import Dpi, PageId
+from scantailor.core.pipeline import DEFAULT_STAGES, run_order
 from scantailor.core.project import FileStamp, PageOutputRecord
 from scantailor.core.settings import TiffCompressions
 from scantailor.core.stage_params import (
@@ -21,7 +22,11 @@ from scantailor.core.stage_params import (
     collect_effective_stage_params,
     collect_stage_defaults,
 )
-from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.core.stage_sequence import (
+    FilterStage,
+    StageSequence,
+)
+from scantailor.core.stages import Stage
 from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.filters.deskew.dependencies import DETECTION_SETTINGS
 from scantailor.filters.deskew.params import KEPT_DETECTIONS
@@ -52,6 +57,18 @@ _DEFAULTS_COUNTED_PER_PAGE = frozenset(
 )
 
 
+_STAGE_OF_DEFAULT = {
+    "page_detection_box": FilterStage.SELECT_CONTENT,
+    "page_detection_tolerance": FilterStage.SELECT_CONTENT,
+    "deskew_content_based": FilterStage.DESKEW,
+}
+"""The stage whose detection reads each stage-wide value the digest has.
+
+A value missing here counts as Output's, which at worst renders a page once
+too often.
+"""
+
+
 def output_params_hash(
     stages: StageSequence,
     page: PageId,
@@ -61,14 +78,16 @@ def output_params_hash(
     tiff_compressions: TiffCompressions,
     aggregate_mm: ContentSize,
     measures_polarity: bool,
+    stage_list: Sequence[Stage] = DEFAULT_STAGES,
 ) -> str:
     """Digest everything that decides how a page's output files come out.
 
-    That is the page's effective parameters at every stage, the stage-wide
-    values that detection reads directly, the aggregate page size when the page
-    is aligned with the others, the resolution it is read at, the TIFF
-    compression it is written with and, unless the user chose the page's
-    polarity, whether Output measures it.
+    That is the page's effective parameters at every listed stage, the
+    stage-wide values that detection reads directly, the aggregate page size
+    when the page is aligned with the others, the resolution it is read at, the
+    TIFF compression it is written with and, unless the user chose the page's
+    polarity, whether Output measures it. A stage list that runs in another
+    order than the default is part of the digest too, as the order it runs in.
 
     Args:
         stages (StageSequence): Settings the page would be rendered with.
@@ -81,16 +100,19 @@ def output_params_hash(
             layout.
         measures_polarity (bool): Whether Output takes the polarity measured on
             pages without a chosen one.
+        stage_list (Sequence[Stage]): The stages the page runs through.
 
     Returns:
         str: A hex digest; equal digests mean equal output.
     """
+    order = run_order(stage_list)
     chosen = stages.output_filter.get_params(page).black_on_white_set_manually
     aligned = stages.page_layout_filter.get_params(page).alignment.aligned_with_others()
     defaults = {
         key: value
         for key, value in collect_stage_defaults(stages).items()
         if key not in _VIEW_ONLY_DEFAULTS | _DEFAULTS_COUNTED_PER_PAGE
+        and _STAGE_OF_DEFAULT.get(key, FilterStage.OUTPUT) in order
     }
     params = collect_effective_stage_params(stages, [page])
     for entry in params[STAGE_KEYS[FilterStage.DESKEW]]:
@@ -98,9 +120,14 @@ def output_params_hash(
             del entry["params"]["dependencies"][name]
         for name in KEPT_DETECTIONS:
             del entry["params"][name]
-    for entry in params[STAGE_KEYS[FilterStage.SELECT_CONTENT]]:
-        for name in DRAWING_FIELDS:
-            del entry["params"][name]
+    if not _deskew_follows_select_content(order):
+        for entry in params[STAGE_KEYS[FilterStage.SELECT_CONTENT]]:
+            for name in DRAWING_FIELDS:
+                del entry["params"][name]
+    for stage in set(FilterStage) - set(order):
+        # Fix Orientation has an entry only for an image with a turn or a trim.
+        params.pop(STAGE_KEYS[stage], None)
+    aligned = aligned and FilterStage.PAGE_LAYOUT in order
     data: dict[str, Any] = {
         "format": RECORD_FORMAT,
         "params": params,
@@ -113,8 +140,22 @@ def output_params_hash(
         "tiff_compressions": [tiff_compressions.bw.name, tiff_compressions.color.name],
         "measures_polarity": measures_polarity and not chosen,
     }
+    if order != list(FilterStage):
+        # The default order is left out because the records of older versions,
+        # which name no order, must still match.
+        data["stages"] = [STAGE_KEYS[stage] for stage in order]
     encoded = json.dumps(data, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def _deskew_follows_select_content(order: Sequence[FilterStage]) -> bool:
+    """Tell whether Deskew turns the view after Select Content.
+
+    The boxes are then taken from the drawings again, in the turned view, so the
+    stored boxes alone do not decide the page.
+    """
+    select_content, deskew = FilterStage.SELECT_CONTENT, FilterStage.DESKEW
+    return select_content in order and deskew in order[order.index(select_content) :]
 
 
 def build_record(
