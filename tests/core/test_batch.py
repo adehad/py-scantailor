@@ -3,6 +3,7 @@
 import os
 import pickle
 import pickletools
+import shutil
 import sys
 import time
 from collections.abc import Callable
@@ -27,8 +28,11 @@ from scantailor.core.batch import (
 from scantailor.core.image_io import load_image, write_image
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.stage_sequence import StageSequence
+from scantailor.filters.output.params import ColorMode, Params
+from scantailor.filters.output.splitting_options import SplittingOptions
 from scantailor.filters.page_split.layout_type import LayoutType
 from scantailor.filters.select_content.content_box import ContentBox
+from tests.core.inline_pool import InlinePool
 
 SOURCE_DPI = 300
 OUTPUT_DPI = 600
@@ -244,6 +248,60 @@ def stages(sources: list[PageId]) -> StageSequence:
 
 
 class TestRunBatch:
+    def test_only_the_pages_that_would_replace_a_scan_fail(
+        self, tmp_path, sources, stages
+    ):
+        """The second page would replace a scan that is not in the batch."""
+        inside, outside = sources[0].image_id.file_path, sources[2].image_id.file_path
+        elsewhere = tmp_path / "png"
+        elsewhere.mkdir()
+        alike, safe = elsewhere / "b.png", elsewhere / "d.png"
+        for path in (alike, safe):
+            shutil.copy(inside, path)
+        pages = [sources[0], _page(str(alike)), _page(str(safe))]
+        before = inside.read_bytes(), outside.read_bytes()
+
+        result = run_batch(
+            stages,
+            pages,
+            inside.parent,
+            executor=InlinePool(),
+            max_workers=1,
+            file_labels={outside: 0},
+        )
+
+        assert list(result.failed) == pages[:2]
+        assert "another output folder" in result.failed[pages[0]]
+        assert list(result.written) == pages[2:]
+        assert (inside.read_bytes(), outside.read_bytes()) == before
+
+    def test_a_scan_in_a_layer_folder_fails_only_a_page_that_writes_layers(
+        self, tmp_path, sources, stages
+    ):
+        source, out = sources[0].image_id.file_path, tmp_path / "out"
+        pages, scans = [], []
+        for name in ("layered", "plain"):
+            pages.append(_page(str(shutil.copy(source, tmp_path / f"{name}.png"))))
+            scans.append(out / "foreground" / f"{name}.tif")
+            _make_source(scans[-1], 30)
+        before = [scan.read_bytes() for scan in scans]
+        layered = Params(
+            color_mode=ColorMode.MIXED, splitting=SplittingOptions(split_output=True)
+        )
+        stages.output_filter.set_params(pages[0], layered)
+
+        result = run_batch(
+            stages,
+            pages,
+            out,
+            executor=InlinePool(),
+            max_workers=1,
+            file_labels=dict.fromkeys(scans, 0),
+        )
+
+        assert (list(result.failed), list(result.written)) == ([pages[0]], [pages[1]])
+        assert [scan.read_bytes() for scan in scans] == before
+
     @pytest.mark.slow
     def test_four_pages_are_written_with_cpp_names_and_output_dpi(
         self, tmp_path: Path, sources: list[PageId], stages: StageSequence

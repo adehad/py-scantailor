@@ -62,3 +62,13 @@ def test_the_layer_folders_are_renamed_too(tmp_path: Path) -> None:
 
 def test_a_page_that_was_never_written_is_skipped(tmp_path: Path) -> None:
     assert rename_split_outputs(tmp_path, [LEFT, RIGHT], "LTR", "RTL") == []
+
+
+def test_a_scan_is_neither_renamed_nor_replaced(tmp_path):
+    names = [output_file_names([LEFT], order)[LEFT] for order in ("LTR", "RTL")]
+    for name in names:
+        _write(tmp_path, name, name.encode())
+        scan = PageId(image_id=ImageId(file_path=tmp_path / name))
+
+        assert rename_split_outputs(tmp_path, [LEFT, scan], "LTR", "RTL") == []
+        assert (tmp_path / name).read_bytes() == name.encode()

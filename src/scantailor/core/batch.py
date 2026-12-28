@@ -21,6 +21,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wai
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
+from itertools import chain
 from pathlib import Path
 from threading import Event
 from typing import Any, Protocol
@@ -85,6 +86,7 @@ from scantailor.core.project import (
     StageParamsEntry,
     assign_output_file_labels,
 )
+from scantailor.core.replaced_files import in_the_place_of
 from scantailor.core.settings import (
     ApplicationSettings,
     BlackOnWhiteDetection,
@@ -412,24 +414,25 @@ def erase_output_files(
         [*project_pages, *variants], layout_direction, file_labels
     )
     root = Path(os.path.abspath(output_dir))
-    protected = {os.path.normcase(os.path.abspath(path)) for path in keep}
-    candidates = {names[variant] for variant in variants}
+    folders = (root, *(root / layer for layer in _SPLIT_LAYER_DIRS))
+    candidates = [
+        folder / name
+        for name in sorted({names[variant] for variant in variants})
+        for folder in folders
+    ]
+    spared = in_the_place_of(candidates, keep)
 
     deleted: list[Path] = []
     with OUTPUT_FILES_LOCK:
-        for name in sorted(candidates):
-            for folder in (root, *(root / layer for layer in _SPLIT_LAYER_DIRS)):
-                path = folder / name
-                if os.path.normcase(os.path.abspath(path)) in protected:
-                    continue
-                if path.is_symlink() or not path.is_file():
-                    continue
-                try:
-                    path.unlink()
-                except OSError as error:
-                    logger.warning("Could not delete output file {}: {}", path, error)
-                    continue
-                deleted.append(path)
+        for path in candidates:
+            if path in spared or path.is_symlink() or not path.is_file():
+                continue
+            try:
+                path.unlink()
+            except OSError as error:
+                logger.warning("Could not delete output file {}: {}", path, error)
+                continue
+            deleted.append(path)
     return deleted
 
 
@@ -460,30 +463,34 @@ def rename_split_outputs(
         list[tuple[pathlib.Path, pathlib.Path]]:
             Old and new path of every file that was renamed.
             A file that cannot be renamed is logged and left where it is.
+            A scan is never renamed or replaced.
     """
     old_names = output_file_names(pages, old_direction, file_labels)
     new_names = output_file_names(pages, new_direction, file_labels)
     root = Path(os.path.abspath(output_dir))
+    moves = [
+        (folder / old_names[page], folder / new_names[page])
+        for page in pages
+        if page.sub_page != SubPage.SINGLE_PAGE and old_names[page] != new_names[page]
+        for folder in (root, *(root / layer for layer in _SPLIT_LAYER_DIRS))
+    ]
+    scans = in_the_place_of(
+        (path for move in moves for path in move),
+        (page.image_id.file_path for page in pages),
+    )
     renamed: list[tuple[Path, Path]] = []
     with OUTPUT_FILES_LOCK:
-        for page in pages:
-            if (
-                page.sub_page == SubPage.SINGLE_PAGE
-                or old_names[page] == new_names[page]
-            ):
+        for source, target in moves:
+            if source in scans or target in scans:
                 continue
-            for folder in (root, *(root / layer for layer in _SPLIT_LAYER_DIRS)):
-                source, target = folder / old_names[page], folder / new_names[page]
-                if source.is_symlink() or not source.is_file():
-                    continue
-                try:
-                    os.replace(source, target)
-                except OSError as error:
-                    logger.warning(
-                        "Could not rename {} to {}: {}", source, target, error
-                    )
-                    continue
-                renamed.append((source, target))
+            if source.is_symlink() or not source.is_file():
+                continue
+            try:
+                os.replace(source, target)
+            except OSError as error:
+                logger.warning("Could not rename {} to {}: {}", source, target, error)
+                continue
+            renamed.append((source, target))
     return renamed
 
 
@@ -1431,7 +1438,8 @@ def run_batch(
             as they are when the batch starts when None.
         file_labels (Mapping[pathlib.Path, int] | None):
             Stored output file labels of the
-            sources, as in ``output_file_names``.
+            sources, as in ``output_file_names``. No output may replace one of
+            these files, so they include the sources outside this batch.
         end_stage (FilterStage): Last stage to run. Only Output renders.
         worker_limit (Callable[[], int | None] | None): Asked before each page is
             started for how many pages may run at once, at most ``max_workers``
@@ -1595,6 +1603,14 @@ def run_batch(
                 logger.info("decoded scans kept: {}", len(list(folder.glob("*"))))
         if end_stage == FilterStage.OUTPUT:
             names = output_file_names(pages, layout_direction, labels)
+            ready = _fail_pages_that_would_replace_a_scan(
+                {
+                    page: _files_to_write(stages, page, out_dir, names[page])
+                    for page in ready
+                },
+                labels,
+                report,
+            )
             ready = _keep_unchanged_outputs(
                 ready, output_records or {}, names, out_dir, params_hash, report, result
             )
@@ -1719,19 +1735,20 @@ def _erase_replaced_outputs(
     pages: Sequence[PageId],
     output_dir: Path,
     layout_direction: LayoutDirection,
-    file_labels: Mapping[Path, int] | None,
+    file_labels: Mapping[Path, int],
 ) -> None:
     """Delete the output files of pages Page Split replaced, sparing the new pages'.
 
     ``erase_output_files`` tries every name a removed page could have had,
     which includes the names of its image's new pages, so those files and
     the source images are passed as ``keep``. ``given`` is the batch's page
-    list before Page Split and ``pages`` the list after it.
+    list before Page Split and ``pages`` the list after it. ``file_labels`` has
+    every source image of the project, also those outside this batch.
     """
     new_names = output_file_names(pages, layout_direction, file_labels).values()
     folders = (output_dir, *(output_dir / layer for layer in _SPLIT_LAYER_DIRS))
     keep = [folder / name for folder in folders for name in new_names]
-    keep += [page.image_id.file_path for page in given]
+    keep += file_labels
     deleted = erase_output_files(
         replaced,
         output_dir,
@@ -1742,6 +1759,36 @@ def _erase_replaced_outputs(
     )
     for path in deleted:
         logger.info("deleted {}: Page Split replaced its page", path)
+
+
+def _files_to_write(
+    stages: StageSequence, page: PageId, output_dir: Path, name: str
+) -> list[Path]:
+    """List the output file of a page and those of its layers, if it has any."""
+    params = RenderParams.from_params(stages.output_filter.get_params(page))
+    layers = _SPLIT_LAYER_DIRS if params.split_output else ()
+    return [output_dir / name, *(output_dir / layer / name for layer in layers)]
+
+
+def _fail_pages_that_would_replace_a_scan(
+    files: Mapping[PageId, Sequence[Path]],
+    scans: Iterable[Path],
+    report: Callable[[BatchEvent], None],
+) -> list[PageId]:
+    """Report the pages with a file that is a scan as failed; return the rest."""
+    replaced = in_the_place_of(chain.from_iterable(files.values()), scans)
+    writable: list[PageId] = []
+    for page, paths in files.items():
+        scan = next((path for path in paths if path in replaced), None)
+        if scan is not None:
+            error = (
+                f"Not written, because it would replace the scan {scan}. "
+                "The project needs another output folder."
+            )
+            report(PageFailed(page, error))
+        else:
+            writable.append(page)
+    return writable
 
 
 def _keep_unchanged_outputs(

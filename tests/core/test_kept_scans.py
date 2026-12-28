@@ -20,6 +20,7 @@ from scantailor.core.kept_scans import (
     write_scan,
 )
 from scantailor.core.models import ImageId
+from tests.core.folder_links import link_folder
 
 GRAY = np.arange(60, dtype=np.uint8).reshape(6, 10)
 
@@ -168,27 +169,12 @@ def test_scans_of_a_killed_process_are_deleted_and_those_of_a_running_one_are_no
     assert list(temporary_folder.iterdir()) == []
 
 
-def _link(link: Path, target: Path) -> None:
-    """Make a link to a folder that needs no special rights.
-
-    Args:
-        link (pathlib.Path): Where to make it.
-        target (pathlib.Path): The folder it leads to.
-    """
-    if sys.platform == "win32":
-        import _winapi
-
-        _winapi.CreateJunction(str(target), str(link))
-    else:
-        link.symlink_to(target, target_is_directory=True)
-
-
 @pytest.mark.parametrize("lock", [True, False])
 def test_the_clean_up_does_not_follow_a_link(tmp_path, temporary_folder, lock):
     target = tmp_path / "target"
     target.mkdir()
     (target / "a.gray").touch()
-    _link(temporary_folder / "scantailor-scans-link", target)
+    link_folder(temporary_folder / "scantailor-scans-link", target)
     if lock:
         (temporary_folder / "scantailor-scans-link.lock").touch()
 
