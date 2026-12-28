@@ -2,6 +2,7 @@
 
 import json
 import shutil
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from scantailor.core.image_io import list_image_pages
 from scantailor.core.models import PageId, page_name
 from scantailor.core.pdf_export import BilevelCodec, export_pdf
 from scantailor.core.project import Project
+from scantailor.core.replaced_files import find_overwritten
 from scantailor.core.stage_params import (
     STAGE_DEFAULT_CHOICES,
     apply_stage_defaults,
@@ -134,7 +136,8 @@ def export_pdf_file(
         ExportReport: The PDF path, page count and skipped pages.
 
     Raises:
-        CliError: With ExitCode.NOTHING_TO_EXPORT when no page has output.
+        CliError: With ExitCode.NOTHING_TO_EXPORT when no page has output,
+            or ExitCode.PROJECT when the export would replace a file of the project.
     """
     project, _ = load_project(project_path)
     found = _processed_files(project, project_path)
@@ -143,6 +146,9 @@ def export_pdf_file(
     if not included:
         raise CliError(ExitCode.NOTHING_TO_EXPORT, "no processed pages to export")
     destination = destination.resolve()
+    _refuse_to_replace_project_files(
+        [destination], project, project_path, files.values()
+    )
     destination.parent.mkdir(parents=True, exist_ok=True)
     export_pdf(
         included,
@@ -170,7 +176,8 @@ def export_tiff_files(project_path: Path, destination: Path) -> ExportReport:
         ExportReport: The folder, file count and skipped pages.
 
     Raises:
-        CliError: With ExitCode.NOTHING_TO_EXPORT when no page has output.
+        CliError: With ExitCode.NOTHING_TO_EXPORT when no page has output,
+            or ExitCode.PROJECT when the export would replace a file of the project.
     """
     project, _ = load_project(project_path)
     found = _processed_files(project, project_path)
@@ -178,9 +185,11 @@ def export_tiff_files(project_path: Path, destination: Path) -> ExportReport:
     if not files:
         raise CliError(ExitCode.NOTHING_TO_EXPORT, "no processed pages to export")
     destination = destination.resolve()
+    copies = {file: destination / file.name for file in files}
+    _refuse_to_replace_project_files(copies.values(), project, project_path, files)
     destination.mkdir(parents=True, exist_ok=True)
-    for file in files:
-        shutil.copy2(file, destination / file.name)
+    for file, copy in copies.items():
+        shutil.copy2(file, copy)
     return ExportReport(
         destination=absolute(destination),
         exported=len(files),
@@ -218,6 +227,36 @@ def _processed_files(project: Project, project_path: Path) -> dict[PageId, Path 
         file = None if name is None else out_dir / name
         found[page] = file if file is not None and file.is_file() else None
     return found
+
+
+def _refuse_to_replace_project_files(
+    targets: Iterable[Path],
+    project: Project,
+    project_path: Path,
+    processed: Iterable[Path],
+) -> None:
+    """Stop an export that would write over a file the project is made of.
+
+    Args:
+        targets (Iterable[pathlib.Path]): The files the export would write.
+        project (Project): The project to export.
+        project_path (pathlib.Path): Its file.
+        processed (Iterable[pathlib.Path]): Its processed files.
+
+    Raises:
+        CliError: With ExitCode.PROJECT when a target is the project file, a
+            scan, a source PDF or a processed file.
+    """
+    needed = [
+        project_path,
+        *(image.id.file_path for image in project.images),
+        *(source.pdf_path for source in project.pdf_sources),
+        *processed,
+    ]
+    replaced = find_overwritten(targets, needed)
+    if replaced is not None:
+        msg = f"the export would replace {replaced}, which the project needs"
+        raise CliError(ExitCode.PROJECT, msg)
 
 
 def _skipped(found: dict[PageId, Path | None]) -> list[str]:
