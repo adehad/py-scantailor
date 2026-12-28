@@ -17,7 +17,8 @@ Straightens pages that were scanned at a slight angle.
    * - Control
      - What it does
    * - **Auto**
-     - Finds the angle from the lines of text.
+     - Finds the angle from the lines of text. After **Manual**, it goes back to
+       the angle it found before, or finds a new one if the page has changed.
    * - **Manual**
      - Uses the angle you set. Typing an angle or dragging a handle on the dial
        switches to it.
@@ -56,7 +57,8 @@ oblique correction shears such a page upright, by up to 5 degrees.
 **Automatic oblique correction** is off by default, so new pages are only
 rotated. Turn it on when the margins of every page lean the same way after the
 rotation. **Oblique mode** has its own **Auto** and **Manual**, separate from the
-rotation's. In **Manual**, set the angle in **Oblique** or drag the handles at the
+rotation's, and **Auto** goes back to its earlier angle in the same way. In
+**Manual**, set the angle in **Oblique** or drag the handles at the
 top and bottom of the image.
 
 **Auto** would rather miss a shear than add one. It leaves these at zero, so set

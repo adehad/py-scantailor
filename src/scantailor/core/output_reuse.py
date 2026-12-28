@@ -24,6 +24,7 @@ from scantailor.core.stage_params import (
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.filters.deskew.dependencies import DETECTION_SETTINGS
+from scantailor.filters.deskew.params import KEPT_DETECTIONS
 from scantailor.filters.page_layout.params import ContentSize
 
 # Bump when a change to rendering makes earlier output files stale.
@@ -94,6 +95,8 @@ def output_params_hash(
     for entry in params[STAGE_KEYS[FilterStage.DESKEW]]:
         for name in DETECTION_SETTINGS:
             del entry["params"]["dependencies"][name]
+        for name in KEPT_DETECTIONS:
+            del entry["params"][name]
     data: dict[str, Any] = {
         "format": RECORD_FORMAT,
         "params": params,

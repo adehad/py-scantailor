@@ -327,7 +327,7 @@ class OptionsWidget(QWidget):
         self._oblique_manual_btn.setChecked(not auto)
 
     def _on_auto_clicked(self) -> None:
-        """Detect the rotation again; the oblique correction is left alone."""
+        """Make the rotation automatic; the oblique correction is left alone."""
         if self._current_page_id is None or self._updating:
             return
 
@@ -418,7 +418,7 @@ class OptionsWidget(QWidget):
         )
 
     def _on_oblique_auto_clicked(self) -> None:
-        """Detect the oblique angle again; the rotation is left alone."""
+        """Make the oblique angle automatic; the rotation is left alone."""
         if self._current_page_id is None or self._updating:
             return
 
