@@ -1216,6 +1216,7 @@ class MainWindowManager:
         panels.source_failed.connect(self._on_source_failed)
         panels.source_decoded.connect(self._on_source_decoded)
         panels.settings_changed.connect(self._on_settings_edited)
+        panels.stage_default_edited.connect(self._on_stage_default_edited)
         panels.other_page_edited.connect(self._on_other_page_edited)
         panels.page_size_changed.connect(self.status_panel.set_page_size)
         panels.cursor_moved.connect(self.status_panel.set_cursor_position)
@@ -1626,6 +1627,10 @@ class MainWindowManager:
         self.modified = True
         self._invalidate_thumbnails(self._current_page)
         self._request_render()
+
+    def _on_stage_default_edited(self) -> None:
+        """React to an edit that leaves the picture of the shown page as it is."""
+        self.modified = True
 
     def _on_other_page_edited(self, page: PageId) -> None:
         """React to an edit stored for a page after the user left it."""

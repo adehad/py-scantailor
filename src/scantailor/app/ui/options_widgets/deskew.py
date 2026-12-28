@@ -45,12 +45,15 @@ class OptionsWidget(QWidget):
             Args: page_id (PageId), angle_deg (float), is_manual (bool)
         auto_oblique_default_changed: Emitted when the "Automatic oblique
             correction" check box is toggled. Args: enabled (bool)
+        top_edge_default_changed: Emitted when the "Top page edge" check box is
+            toggled.
         apply_to_requested: Emitted when user clicks "Apply to..."
     """
 
     angle_changed = Signal(PageId, float, bool)
     oblique_changed = Signal(PageId, float, bool)
     auto_oblique_default_changed = Signal(bool)
+    top_edge_default_changed = Signal()
     apply_to_requested = Signal()
 
     def __init__(
@@ -384,6 +387,7 @@ class OptionsWidget(QWidget):
             return
 
         self._filter.content_based = not checked
+        self.top_edge_default_changed.emit()
         page_id = self._current_page_id
         if page_id is None or not self._filter.get_params(page_id).is_auto():
             return

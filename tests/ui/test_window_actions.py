@@ -25,6 +25,7 @@ from scantailor.core.stage_sequence import FilterStage
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.output.dewarping_options import DewarpingMode
 from scantailor.filters.output.params import ApplyGroup, DistortionModelSpec
+from scantailor.filters.page_layout.guide import Guide as StoredGuide
 from scantailor.filters.page_layout.params import ContentRect, ContentSize
 from scantailor.filters.page_split.dependencies import (
     Dependencies as SplitDependencies,
@@ -1284,6 +1285,49 @@ class TestDetectedPageCounts:
 
         assert len(window.pages()) == 6
         window.renderer.wait_for_done()
+
+
+@pytest.mark.parametrize(
+    ("stage", "edit"),
+    [
+        (FilterStage.PAGE_LAYOUT, lambda w: _margins_state(w).add_guide(True, 12.5)),
+        (
+            FilterStage.PAGE_LAYOUT,
+            lambda w: setattr(_margins_state(w), "middle_rect_shown", False),
+        ),
+        (FilterStage.DESKEW, lambda w: _click_box(w, "topEdgeCheckBox")),
+        (FilterStage.DESKEW, lambda w: _click_box(w, "autoObliqueCheckBox")),
+    ],
+    ids=["guide", "middle rectangle", "top page edge", "automatic oblique"],
+)
+def test_editing_a_stage_wide_value_leaves_unsaved_changes(
+    settled_window, tmp_path, stage, edit
+):
+    """The page is manual, so the edit does not reach it as well."""
+    window = settled_window
+    window.stages.deskew_filter.set_manual_angle(window.current_page, 1.0)
+    guide = StoredGuide(position_mm=5.0, is_horizontal=True)
+    window.stages.page_layout_filter.settings.set_guides([guide])
+    _switch_stage(window, stage)
+    settle(window)
+    window._write_project(tmp_path / "book.ScanTailor")
+    window.actionSwitchFilter1.trigger()
+    _switch_stage(window, stage)
+    settle(window)
+    assert not window.modified
+
+    edit(window)
+
+    assert window.has_unsaved_changes()
+    settle(window)
+
+
+def _margins_state(window: MainWindowManager) -> Any:
+    return window._panels.options.state
+
+
+def _click_box(window: MainWindowManager, name: str) -> None:
+    window.ui.findChild(QtWidgets.QCheckBox, name).click()
 
 
 @pytest.fixture
