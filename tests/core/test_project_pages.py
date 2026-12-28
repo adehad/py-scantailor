@@ -12,6 +12,7 @@ from scantailor.core.project import (
     Project,
     StageParamsEntry,
 )
+from tests.core.folder_links import link_folder
 
 
 def image(name: str, num_sub_pages: int = 1, page: int = 0) -> ImageInfo:
@@ -334,6 +335,18 @@ class TestEraseOutputFiles:
         page = single(str(source))
 
         deleted = erase_output_files([page], output, [page], keep=[source])
+
+        assert deleted == []
+        assert source.exists()
+
+    def test_a_source_image_reached_through_a_linked_folder_is_never_erased(
+        self, tmp_path: Path, output: Path
+    ):
+        source = self.touch(output, "a.tif")
+        link_folder(tmp_path / "linked", output)
+        page = single(str(source))
+
+        deleted = erase_output_files([page], tmp_path / "linked", [page], keep=[source])
 
         assert deleted == []
         assert source.exists()
