@@ -246,14 +246,14 @@ class Params(BaseModel):
     @classmethod
     def _level_follows_factor(cls, data: object) -> object:
         """Derive the named level from a stored factor that comes without one."""
-        if (
-            isinstance(data, dict)
-            and data.get("despeckle_factor") is not None
-            and "despeckle_level" not in data
-        ):
-            level = DespeckleLevel.nearest(float(data["despeckle_factor"]))
-            return {**data, "despeckle_level": level}
-        return data
+        if not isinstance(data, dict) or "despeckle_level" in data:
+            return data
+        try:
+            factor = float(data["despeckle_factor"])
+        except KeyError, TypeError, ValueError, OverflowError:
+            # Absent, None, or a value for pydantic to reject.
+            return data
+        return {**data, "despeckle_level": DespeckleLevel.nearest(factor)}
 
     @property
     def despeckle_strength(self) -> float:

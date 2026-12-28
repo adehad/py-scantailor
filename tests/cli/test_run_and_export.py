@@ -47,7 +47,7 @@ def write_blank_output(project_path: Path) -> None:
     Args:
         project_path (pathlib.Path): The project.
     """
-    project = Project.load(project_path)
+    project = Project.load(project_path).project
     project.output_directory.mkdir(parents=True, exist_ok=True)
     for name in output_file_names(project.get_pages(), "LTR").values():
         blank = np.zeros((100, 300), dtype=bool)
@@ -79,7 +79,7 @@ def test_pdf_export_never_replaces_a_file_of_the_project(
 ):
     write_blank_output(project_path)
     add_source_text(project_path, tmp_path)
-    project = Project.load(project_path)
+    project = Project.load(project_path).project
     destination = {
         "project": project_path,
         "source PDF": project.pdf_sources[0].pdf_path,
@@ -99,7 +99,7 @@ def test_tiff_export_into_the_folder_of_the_scans_leaves_every_scan_alone(
     project_path, sample_scans
 ):
     write_blank_output(project_path)
-    project = Project.load(project_path)
+    project = Project.load(project_path).project
     scan = sample_scans / "page_02.tif"
     scan.write_bytes(b"the original scan")
     project.images[1].id = ImageId(file_path=scan)
@@ -115,7 +115,7 @@ def test_tiff_export_into_the_folder_of_the_scans_leaves_every_scan_alone(
 def test_pdf_export_of_a_right_to_left_project_says_so_and_starts_with_the_right_half(
     project_path, tmp_path
 ):
-    project = Project.load(project_path)
+    project = Project.load(project_path).project
     project.layout_direction = "RTL"
     project.images = [project.images[0].model_copy(update={"num_sub_pages": 2})]
     project.save(project_path)
@@ -177,7 +177,7 @@ def test_run_stores_what_the_export_needs_to_keep_the_source_text(tmp_path):
         force=False,
     )
     run_project(path, max_workers=1)
-    project = Project.load(path)
+    project = Project.load(path).project
     assert len(records_with_text_geometry(project)) == 1
     # A version that does not store it wrote the page last.
     (geometry,) = project.text_geometry
@@ -220,7 +220,7 @@ def _run_and_export(folder, size, lines, edit):
         pages_directory=None,
         force=False,
     )
-    project, stages = Project.load(path), StageSequence()
+    project, stages = Project.load(path).project, StageSequence()
     edit(project, stages)
     project.stage_params = collect_stage_params(stages, project.get_pages())
     project.save(path)
@@ -270,7 +270,7 @@ def test_text_of_a_page_turned_by_fix_orientation_lies_on_its_ink(tmp_path, degr
 
     # As stored by a version that did not say how the page was turned.
     project_path = tmp_path / "proj" / "project.json"
-    project = Project.load(project_path)
+    project = Project.load(project_path).project
     for entry in project.text_geometry:
         del entry.geometry["rotation"]
     project.save(project_path)
@@ -385,7 +385,7 @@ def test_tiff_export_after_run_copies_the_processed_files(
 
 @pytest.mark.slow
 def test_run_saves_the_new_size_of_a_replaced_scan(project_path: Path) -> None:
-    project = Project.load(project_path)
+    project = Project.load(project_path).project
     first = project.images[0]
     width, height = first.metadata.width, first.metadata.height
     first.metadata = first.metadata.model_copy(
@@ -395,5 +395,5 @@ def test_run_saves_the_new_size_of_a_replaced_scan(project_path: Path) -> None:
 
     run_project(project_path, max_workers=1)
 
-    stored = Project.load(project_path).images[0].metadata
+    stored = Project.load(project_path).project.images[0].metadata
     assert (stored.width, stored.height) == (width, height)

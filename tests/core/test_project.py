@@ -328,7 +328,7 @@ class TestProject:
         project_file = tmp_path / "test.scantailor"
         project.save(project_file)
 
-        loaded = Project.load(project_file)
+        loaded = Project.load(project_file).project
         assert len(loaded.images) == 1
         assert loaded.images[0].id.file_path == tmp_path / "scan.tiff"
 
@@ -359,7 +359,7 @@ class TestXmlCompatibility:
         project_file = tmp_path / "test.scantailor"
         project_file.write_text(xml_content, encoding="utf-8")
 
-        project = Project.load(project_file)
+        project = Project.load(project_file).project
 
         assert len(project.images) == 1
         assert project.images[0].id.file_path == Path("/images/scan.tiff")
@@ -379,7 +379,7 @@ class TestXmlCompatibility:
         project_file = tmp_path / "test.scantailor"
         project_file.write_text(xml_content, encoding="utf-8")
 
-        project = Project.load(project_file)
+        project = Project.load(project_file).project
         assert project.layout_direction == "RTL"
 
     def test_load_xml_with_two_pages(self, tmp_path: Path):
@@ -406,7 +406,7 @@ class TestXmlCompatibility:
         project_file = tmp_path / "test.scantailor"
         project_file.write_text(xml_content, encoding="utf-8")
 
-        project = Project.load(project_file)
+        project = Project.load(project_file).project
 
         assert len(project.images) == 1
         assert project.images[0].num_sub_pages == 2
@@ -437,7 +437,7 @@ class TestXmlCompatibility:
         project_file = tmp_path / "test.scantailor"
         project_file.write_text(xml_content, encoding="utf-8")
 
-        project = Project.load(project_file)
+        project = Project.load(project_file).project
         assert project.selected_page is not None
         assert project.selected_page.sub_page == SubPage.SINGLE_PAGE
 
@@ -464,7 +464,7 @@ class TestXmlCompatibility:
         project_file = tmp_path / "test.scantailor"
         project_file.write_text(xml_content, encoding="utf-8")
 
-        project = Project.load(project_file)
+        project = Project.load(project_file).project
         assert project.images[0].left_half_removed is True
         assert project.images[0].right_half_removed is False
 
@@ -500,14 +500,14 @@ class TestXmlCompatibility:
         xml_file.write_text(xml_content, encoding="utf-8")
 
         # Load from XML
-        project = Project.load(xml_file)
+        project = Project.load(xml_file).project
 
         # Save as JSON
         json_file = tmp_path / "migrated.scantailor"
         project.save(json_file)
 
         # Load from JSON
-        reloaded = Project.load(json_file)
+        reloaded = Project.load(json_file).project
 
         assert len(reloaded.images) == 1
         assert reloaded.images[0].metadata.width == 2480
@@ -545,7 +545,7 @@ class TestRelativePaths:
         project_file = tmp_path / "book.ScanTailor"
         project.save(project_file)
 
-        loaded = Project.load(project_file)
+        loaded = Project.load(project_file).project
 
         expected = tmp_path / "scans" / "a.png"
         assert loaded.images[0].id.file_path == expected
@@ -563,7 +563,7 @@ class TestRelativePaths:
 
         new_root = tmp_path / "new"
         shutil.move(str(old_root), str(new_root))
-        loaded = Project.load(new_root / "book.ScanTailor")
+        loaded = Project.load(new_root / "book.ScanTailor").project
 
         assert loaded.images[0].id.file_path == new_root / "scans" / "a.png"
         assert loaded.images[0].id.file_path.exists()
@@ -578,7 +578,7 @@ class TestRelativePaths:
         }
         project_file.write_text(json.dumps(data), encoding="utf-8")
 
-        loaded = Project.load(project_file)
+        loaded = Project.load(project_file).project
 
         assert loaded.images[0].id.file_path == absolute
 
@@ -650,7 +650,7 @@ class TestOutputFileLabels:
 
         project.save(project_file)
         stored = json.loads(project_file.read_text(encoding="utf-8"))
-        loaded = Project.load(project_file)
+        loaded = Project.load(project_file).project
 
         assert [entry["file_path"] for entry in stored["output_file_labels"]] == [
             "a/x.png",
@@ -670,7 +670,7 @@ class TestOutputFileLabels:
         project_file = tmp_path / "old.json"
         project_file.write_text(json.dumps({"version": 1}), encoding="utf-8")
 
-        project = Project.load(project_file)
+        project = Project.load(project_file).project
 
         assert project.output_file_labels == []
         assert project.stage_defaults == {}
@@ -767,7 +767,7 @@ class TestPdfSourceAndTextGeometry:
 
         project.save(project_file)
         stored = json.loads(project_file.read_text(encoding="utf-8"))
-        loaded = Project.load(project_file)
+        loaded = Project.load(project_file).project
 
         assert stored["pdf_sources"][0]["pdf_path"] == "scans/book.pdf"
         assert stored["pdf_sources"][0]["pages_dir"] == "scans/book_pages"
@@ -782,7 +782,7 @@ class TestPdfSourceAndTextGeometry:
             json.dumps({"version": 1, "pdf_source": legacy}), encoding="utf-8"
         )
 
-        loaded = Project.load(project_file)
+        loaded = Project.load(project_file).project
 
         assert loaded.pdf_sources == [
             PdfSource(
@@ -796,7 +796,7 @@ class TestPdfSourceAndTextGeometry:
             json.dumps({"version": 1, "pdf_source": None}), encoding="utf-8"
         )
 
-        assert Project.load(project_file).pdf_sources == []
+        assert Project.load(project_file).project.pdf_sources == []
 
     def test_source_of_picks_the_source_whose_folder_holds_the_page(
         self, tmp_path: Path
@@ -828,7 +828,7 @@ class TestPdfSourceAndTextGeometry:
 
         project.save(project_file)
         stored = json.loads(project_file.read_text(encoding="utf-8"))
-        loaded = Project.load(project_file)
+        loaded = Project.load(project_file).project
 
         assert stored["text_geometry"][0]["page"]["image_id"]["file_path"] == (
             "pages/page_0001.png"
@@ -863,7 +863,7 @@ class TestPdfSourceAndTextGeometry:
         project_file = tmp_path / "old.json"
         project_file.write_text(json.dumps({"version": 1}), encoding="utf-8")
 
-        project = Project.load(project_file)
+        project = Project.load(project_file).project
 
         assert project.pdf_sources == []
         assert project.text_geometry == []

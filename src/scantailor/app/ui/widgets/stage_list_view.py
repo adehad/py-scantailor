@@ -37,6 +37,22 @@ _ROW_LEADING = 20
 _NUMBER_GAP = "\u2007\u2007"
 
 
+def translated_stage_names() -> list[str]:
+    """Name the stages in the language of the window.
+
+    Returns:
+        list[str]: The names, in the order of ``FilterStage``.
+    """
+    return [
+        QCoreApplication.translate("fix_orientation::Filter", "Fix Orientation"),
+        QCoreApplication.translate("page_split::Filter", "Split Pages"),
+        QCoreApplication.translate("deskew::Filter", "Deskew"),
+        QCoreApplication.translate("select_content::Filter", "Select Content"),
+        QCoreApplication.translate("page_layout::Filter", "Margins"),
+        QCoreApplication.translate("output::Filter", "Output"),
+    ]
+
+
 class StageListModel(QAbstractTableModel):
     """Model for the stage list table."""
 
@@ -103,19 +119,9 @@ class StageListModel(QAbstractTableModel):
         col = index.column()
 
         if role == Qt.ItemDataRole.DisplayRole and col == 0:
-            # Get stage name
-            stage_names = [
-                QCoreApplication.translate(
-                    "fix_orientation::Filter", "Fix Orientation"
-                ),
-                QCoreApplication.translate("page_split::Filter", "Split Pages"),
-                QCoreApplication.translate("deskew::Filter", "Deskew"),
-                QCoreApplication.translate("select_content::Filter", "Select Content"),
-                QCoreApplication.translate("page_layout::Filter", "Margins"),
-                QCoreApplication.translate("output::Filter", "Output"),
-            ]
-            if 0 <= row < len(stage_names):
-                return stage_names[row]
+            names = translated_stage_names()
+            if 0 <= row < len(names):
+                return names[row]
 
         elif role == Qt.ItemDataRole.TextAlignmentRole:
             if col == 0:

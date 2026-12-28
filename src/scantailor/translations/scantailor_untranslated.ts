@@ -1566,6 +1566,41 @@ You should remove them from the project.</source>
     </message>
 </context>
 <context>
+    <name>UnknownPartsDialog</name>
+    <message>
+        <source>Open Project</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>{file} is from a newer version</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>{file} has parts this version cannot read</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This version, {version}, cannot read the parts below. The rest opens as usual.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;b&gt;Opening is safe.&lt;/b&gt; The file stays as it is. Auto-save is disabled until your first manual save.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;b&gt;Saving removes these parts for good.&lt;/b&gt; To keep them, use the version that wrote the file or copy the file first.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;b&gt;Saving removes these parts for good.&lt;/b&gt; To keep them, use {writer} or copy the file first.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open Anyway</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>ZoneContextMenuInteraction</name>
     <message>
         <source>Delete</source>
@@ -1637,6 +1672,53 @@ You should remove them from the project.</source>
     </message>
     <message>
         <source>Move the vertex to one of its neighbors to merge them.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>_PartsTree</name>
+    <message>
+        <source>Setting</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>In this version</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pages</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Unknown stage, left out</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Whole project</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File format</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>{number}, this version reads up to {known}</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Left out</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Unreadable entry left out</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Replaced by the default</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>{value}, replaced by the default</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

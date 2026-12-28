@@ -4415,6 +4415,57 @@ You should remove them from the project.</source>
     </message>
 </context>
 <context>
+    <name>UnknownPartsDialog</name>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="53"/>
+        <source>Open Project</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>프로젝트 열기</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="83"/>
+        <source>{file} is from a newer version</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{file}: 더 새로운 버전에서 만든 파일입니다</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="85"/>
+        <source>{file} has parts this version cannot read</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{file}: 이 버전에서 읽을 수 없는 부분이 있습니다</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="60"/>
+        <source>This version, {version}, cannot read the parts below. The rest opens as usual.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>이 버전({version})은 아래 부분을 읽을 수 없습니다. 나머지는 평소처럼 열립니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="70"/>
+        <source>&lt;b&gt;Opening is safe.&lt;/b&gt; The file stays as it is. Auto-save is disabled until your first manual save.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>&lt;b&gt;열어도 안전합니다.&lt;/b&gt; 파일은 그대로 유지됩니다. 자동 저장은 처음 직접 저장할 때까지 꺼져 있습니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="96"/>
+        <source>&lt;b&gt;Saving removes these parts for good.&lt;/b&gt; To keep them, use the version that wrote the file or copy the file first.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>&lt;b&gt;저장하면 이 부분이 영구적으로 삭제됩니다.&lt;/b&gt; 유지하려면 파일을 저장한 버전을 사용하거나 먼저 파일을 복사하십시오.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="100"/>
+        <source>&lt;b&gt;Saving removes these parts for good.&lt;/b&gt; To keep them, use {writer} or copy the file first.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>&lt;b&gt;저장하면 이 부분이 영구적으로 삭제됩니다.&lt;/b&gt; 유지하려면 다음 버전을 사용하거나 먼저 파일을 복사하십시오: {writer}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="108"/>
+        <source>Open Anyway</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>그래도 열기</translation>
+    </message>
+</context>
+<context>
     <name>WolfBinarizationOptionsWidget</name>
     <message>
         <source>Form</source>
@@ -4553,6 +4604,75 @@ You should remove them from the project.</source>
         <location filename="../app/ui/image_views/output.py" line="173"/>
         <source>Move the vertex to one of its neighbors to merge them.</source>
         <translation>정점을 주변 정점 중 하나로 이동해 병합합니다.</translation>
+    </message>
+</context>
+<context>
+    <name>_PartsTree</name>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="125"/>
+        <source>Setting</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>설정</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="125"/>
+        <source>In this version</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>이 버전에서</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="125"/>
+        <source>Pages</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>페이지</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="149"/>
+        <source>Unknown stage, left out</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>알 수 없는 단계, 제외됨</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="153"/>
+        <source>Whole project</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>전체 프로젝트</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="160"/>
+        <source>File format</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>파일 형식</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="186"/>
+        <source>{number}, this version reads up to {known}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{number}, 이 버전은 {known}까지 읽습니다</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="190"/>
+        <source>Left out</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>제외됨</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="192"/>
+        <source>Unreadable entry left out</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>읽을 수 없는 항목 제외됨</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="194"/>
+        <source>Replaced by the default</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>기본값으로 바뀜</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="195"/>
+        <source>{value}, replaced by the default</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{value}, 기본값으로 바뀜</translation>
     </message>
 </context>
 <context>

@@ -10,6 +10,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from scantailor.core.known_values import read_known_values
 from scantailor.core.models import Dpi, ImageId, PageId
 from scantailor.core.project import StageParamsEntry
 from scantailor.core.stage_sequence import FilterStage, StageSequence
@@ -39,16 +40,37 @@ STAGE_DEFAULT_CHOICES: dict[str, tuple[str | bool, ...]] = {
 }
 
 
-def _params_type(stage: FilterStage) -> type[BaseModel]:
-    """Return the Params model class of a per-page stage.
+class StageDefaults(BaseModel):
+    """Stage-wide values of a project; None leaves a stage's own default.
+
+    ``collect_stage_defaults`` writes them and ``apply_stage_defaults`` reads them.
+    """
+
+    page_split_layout_type: LayoutType | None = None
+    output_dpi: Dpi | None = None
+    output_color_mode: ColorMode | None = None
+    output_despeckle_level: DespeckleLevel | None = None
+    page_detection_box: tuple[float, float] | None = None
+    page_detection_tolerance: float | None = None
+    deskew_auto_oblique: bool | None = None
+    deskew_content_based: bool | None = None
+    page_layout_frozen_aggregate_size: ContentSize | None = None
+    page_layout_middle_rect_shown: bool | None = None
+    page_layout_guides: list[Guide] | None = None
+
+
+def params_type(stage: FilterStage) -> type[BaseModel]:
+    """Return the model of what a project stores per page for a stage.
 
     Args:
-        stage (FilterStage): A stage other than Fix Orientation.
+        stage (FilterStage): The stage; Fix Orientation stores it per image.
 
     Returns:
         type[BaseModel]: The stage's Params class.
     """
     match stage:
+        case FilterStage.FIX_ORIENTATION:
+            from scantailor.filters.fix_orientation.params import Params
         case FilterStage.PAGE_SPLIT:
             from scantailor.filters.page_split.params import Params
         case FilterStage.DESKEW:
@@ -59,9 +81,6 @@ def _params_type(stage: FilterStage) -> type[BaseModel]:
             from scantailor.filters.page_layout.params import Params
         case FilterStage.OUTPUT:
             from scantailor.filters.output.params import Params
-        case _:
-            msg = f"Stage {stage!r} has no per-page Params"
-            raise ValueError(msg)
     return Params
 
 
@@ -164,9 +183,23 @@ def apply_stage_params(
     Raises:
         pydantic.ValidationError: If an entry does not match its stage's Params.
     """
+    _load_stage_params(
+        stages, stage_params, lambda model, data: model.model_validate(data)
+    )
+
+
+def _load_stage_params(
+    stages: StageSequence,
+    stage_params: dict[str, list[StageParamsEntry]],
+    read: Callable[[type[BaseModel], dict[str, Any]], BaseModel],
+) -> None:
+    """Load exported parameters, turning each entry into its model with ``read``."""
     orientation = stages.fix_orientation_filter.settings
     for entry in stage_params.get(STAGE_KEYS[FilterStage.FIX_ORIENTATION], []):
-        orientation.load_params(entry.page.image_id, entry.params)
+        params = read(params_type(FilterStage.FIX_ORIENTATION), entry.params)
+        orientation.load_params(
+            entry.page.image_id, params.model_dump(mode="json", exclude_none=True)
+        )
 
     for stage in FilterStage:
         if stage is FilterStage.FIX_ORIENTATION:
@@ -174,17 +207,19 @@ def apply_stage_params(
         entries = stage_params.get(STAGE_KEYS[stage], [])
         if not entries:
             continue
-        params_type = _params_type(stage)
+        model = params_type(stage)
         settings: Any = stages.filter_at(stage).settings
         set_params: Callable[[PageId, BaseModel], None] = settings.set_params
         for entry in entries:
-            set_params(entry.page, params_type.model_validate(entry.params))
+            set_params(entry.page, read(model, entry.params))
 
 
 def restore_stages(
     defaults: dict[str, Any], stage_params: dict[str, list[StageParamsEntry]]
 ) -> StageSequence:
     """Build stages from saved settings, such as those of a project.
+
+    A value this version does not know gives way to its default.
 
     Args:
         defaults (dict[str, Any]): As for :func:`apply_stage_defaults`.
@@ -195,13 +230,15 @@ def restore_stages(
         StageSequence: New stages holding the settings.
 
     Raises:
-        ValueError: If a stored value is not valid for its setting.
+        ValueError: If a stored value is broken and has no default.
     """
     stages = StageSequence()
     # A changed deskew method marks the angles already there as found by the
     # other one, so the method comes before the angles.
-    apply_stage_defaults(stages, defaults)
-    apply_stage_params(stages, stage_params)
+    _set_stage_defaults(stages, read_known_values(StageDefaults, defaults).model)
+    _load_stage_params(
+        stages, stage_params, lambda model, data: read_known_values(model, data).model
+    )
     return stages
 
 
@@ -248,34 +285,36 @@ def apply_stage_defaults(stages: StageSequence, defaults: dict[str, Any]) -> Non
     Raises:
         ValueError: If a stored value is not valid for its setting.
     """
+    _set_stage_defaults(stages, StageDefaults.model_validate(defaults))
+
+
+def _set_stage_defaults(stages: StageSequence, defaults: StageDefaults) -> None:
     output = stages.output_filter.settings
     select_content = stages.select_content_filter.settings
-    if (layout_type := defaults.get("page_split_layout_type")) is not None:
+    layout = stages.page_layout_filter.settings
+    if defaults.page_split_layout_type is not None:
         stages.page_split_filter.settings.set_default_layout_type(
-            LayoutType(layout_type)
+            defaults.page_split_layout_type
         )
-    if (dpi := defaults.get("output_dpi")) is not None:
-        output.set_default_dpi(Dpi.model_validate(dpi))
-    if (color_mode := defaults.get("output_color_mode")) is not None:
-        output.set_default_color_mode(ColorMode(color_mode))
-    if (despeckle := defaults.get("output_despeckle_level")) is not None:
-        output.set_default_despeckle_level(DespeckleLevel(despeckle))
-    if (box := defaults.get("page_detection_box")) is not None:
-        width, height = box
-        select_content.set_page_detection_box(width, height)
-    if (tolerance := defaults.get("page_detection_tolerance")) is not None:
-        select_content.set_page_detection_tolerance(tolerance)
-    if (auto_oblique := defaults.get("deskew_auto_oblique")) is not None:
-        stages.deskew_filter.auto_oblique_default = bool(auto_oblique)
-    if (content_based := defaults.get("deskew_content_based")) is not None:
-        stages.deskew_filter.content_based = bool(content_based)
-    if (frozen := defaults.get("page_layout_frozen_aggregate_size")) is not None:
-        stages.page_layout_filter.settings.restore_frozen_aggregate_hard_size_mm(
-            ContentSize.model_validate(frozen)
+    if defaults.output_dpi is not None:
+        output.set_default_dpi(defaults.output_dpi)
+    if defaults.output_color_mode is not None:
+        output.set_default_color_mode(defaults.output_color_mode)
+    if defaults.output_despeckle_level is not None:
+        output.set_default_despeckle_level(defaults.output_despeckle_level)
+    if defaults.page_detection_box is not None:
+        select_content.set_page_detection_box(*defaults.page_detection_box)
+    if defaults.page_detection_tolerance is not None:
+        select_content.set_page_detection_tolerance(defaults.page_detection_tolerance)
+    if defaults.deskew_auto_oblique is not None:
+        stages.deskew_filter.auto_oblique_default = defaults.deskew_auto_oblique
+    if defaults.deskew_content_based is not None:
+        stages.deskew_filter.content_based = defaults.deskew_content_based
+    if defaults.page_layout_frozen_aggregate_size is not None:
+        layout.restore_frozen_aggregate_hard_size_mm(
+            defaults.page_layout_frozen_aggregate_size
         )
-    if (shown := defaults.get("page_layout_middle_rect_shown")) is not None:
-        stages.page_layout_filter.settings.set_middle_rect_shown(bool(shown))
-    if (guides := defaults.get("page_layout_guides")) is not None:
-        stages.page_layout_filter.settings.set_guides(
-            Guide.model_validate(guide) for guide in guides
-        )
+    if defaults.page_layout_middle_rect_shown is not None:
+        layout.set_middle_rect_shown(defaults.page_layout_middle_rect_shown)
+    if defaults.page_layout_guides is not None:
+        layout.set_guides(defaults.page_layout_guides)

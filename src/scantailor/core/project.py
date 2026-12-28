@@ -9,6 +9,7 @@ import json
 import os
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from enum import IntEnum
 from pathlib import Path
 from typing import Any, Literal
@@ -16,6 +17,8 @@ from typing import Any, Literal
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
 
+from scantailor.__about__ import __version__
+from scantailor.core.known_values import LostPart, read_known_values
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.pdf_source import PdfSource
 from scantailor.core.project_migrations import (
@@ -315,7 +318,11 @@ class Project(BaseModel):
     """A ScanTailor project.
 
     Args:
-        version (int): Project file format version.
+        version (int): Always 1, for 1.0.0, which opens a file only with an
+            integer here.
+        format (int): Project file format, see ``project_migrations``.
+        written_by (str | None): The ScanTailor version that last saved the file;
+            None when it did not say.
         output_directory (pathlib.Path): Directory for output files.
         layout_direction (str): Text layout direction (LTR or RTL).
         images (list[ImageInfo]): List of images in the project.
@@ -335,7 +342,9 @@ class Project(BaseModel):
             out the same.
     """
 
-    version: int = PROJECT_FORMAT
+    version: Literal[1] = 1
+    format: int = Field(default=PROJECT_FORMAT, strict=True)
+    written_by: str | None = None
     output_directory: Path = Field(default_factory=lambda: Path("out"))
     layout_direction: LayoutDirection = "LTR"
     images: list[ImageInfo] = Field(default_factory=list)
@@ -752,26 +761,31 @@ class Project(BaseModel):
             path (pathlib.Path): Path to save the project to.
         """
         self.register_output_file_labels()
+        self.format = PROJECT_FORMAT
+        self.written_by = __version__
         data = self.model_dump(mode="json")
         base = path.resolve().parent
         _map_paths(data, lambda stored: _to_stored_path(Path(stored), base))
         path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
     @classmethod
-    def load(cls, path: Path) -> Project:
-        """Load a project from a file.
+    def load(cls, path: Path) -> LoadedProject:
+        """Load a project together with what this version does not know in it.
 
-        Automatically detects JSON or XML format.
+        The content decides between the JSON and the XML format.
 
         Args:
             path (pathlib.Path): Path to the project file.
 
         Returns:
-            Project: The loaded project.
+            LoadedProject: The project and what was left out of it, which is
+                nothing for an XML project.
 
         Raises:
-            ValueError: If the file format is not recognized.
+            ValueError: If the file format is not recognized, or a broken value
+                has no usable default.
         """
+        from scantailor.core.stage_params import STAGE_KEYS
         from scantailor.core.xml_reader import decode_project_bytes
 
         content = decode_project_bytes(path.read_bytes())
@@ -779,13 +793,23 @@ class Project(BaseModel):
         # Detect format by content
         stripped = content.lstrip()
         if stripped.startswith("{"):
-            data = json.loads(content)
+            try:
+                data = json.loads(content)
+            except RecursionError as error:
+                msg = f"Nested too deeply for a project file: {path}"
+                raise ValueError(msg) from error
             migrate_project_data(data)
+            stages = data.get("stage_params")
+            unknown = {}
+            if isinstance(stages, dict):
+                for key in [key for key in stages if key not in STAGE_KEYS.values()]:
+                    unknown[key] = stages.pop(key)
             base = path.resolve().parent
             _map_paths(data, lambda stored: _from_stored_path(stored, base))
-            return cls.model_validate(data)
+            known = read_known_values(cls, data, required={"images"})
+            return LoadedProject(known.model, known.lost, unknown)
         if stripped.startswith("<?xml") or stripped.startswith("<project"):
-            return cls._load_xml(path, content)
+            return LoadedProject(cls._load_xml(path, content))
 
         msg = f"Unknown project file format: {path}"
         raise ValueError(msg)
@@ -806,6 +830,22 @@ class Project(BaseModel):
         from scantailor.core.xml_compat import parse_xml_project
 
         return parse_xml_project(path, content)
+
+
+@dataclass(frozen=True)
+class LoadedProject:
+    """A project from a file, and what this version left out of it.
+
+    Attributes:
+        project: The project, with defaults for the values that were left out.
+        lost: What was left out, except in the settings of the known stages,
+            which the project keeps as stored.
+        unknown_stages: What was stored per stage this version does not have.
+    """
+
+    project: Project
+    lost: tuple[LostPart, ...] = ()
+    unknown_stages: dict[str, Any] = field(default_factory=dict)
 
 
 def _is_drive_less_rooted(path: Path) -> bool:

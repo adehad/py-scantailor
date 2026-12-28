@@ -9,6 +9,13 @@ Project
 
 .. automodule:: scantailor.core.project
 
+Projects from newer versions
+----------------------------
+
+.. autoclass:: scantailor.core.known_values.LostPart
+
+.. autoclass:: scantailor.core.known_values.Loss
+
 Relinking
 ----------
 

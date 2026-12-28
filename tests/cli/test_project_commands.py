@@ -67,7 +67,7 @@ def test_an_angle_with_no_recorded_method_is_kept_until_the_method_changes(
     project_path,
 ):
     outline = ((0.0, 0.0), (9.0, 0.0), (9.0, 9.0), (0.0, 9.0))
-    project = Project.load(project_path)
+    project = Project.load(project_path).project
     page = project.get_pages()[0]
     params = {"deskew_angle_deg": 2.0, "dependencies": {"page_outline": outline}}
     project.stage_params = {"deskew": [StageParamsEntry(page=page, params=params)]}

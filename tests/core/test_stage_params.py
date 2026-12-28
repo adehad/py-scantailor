@@ -116,7 +116,7 @@ def test_json_round_trip_restores_every_stage(
     project.save(project_file)
     restored = StageSequence()
 
-    apply_stage_params(restored, Project.load(project_file).stage_params)
+    apply_stage_params(restored, Project.load(project_file).project.stage_params)
 
     page = pages[1]
     assert restored.fix_orientation_filter.settings.get_rotation_for(
@@ -205,7 +205,7 @@ class TestEnumValuesInProjectFiles:
         self._write_existing_file(project_file, pages[0])
         stages = StageSequence()
 
-        apply_stage_params(stages, Project.load(project_file).stage_params)
+        apply_stage_params(stages, Project.load(project_file).project.stage_params)
 
         page = pages[0]
         deskew = stages.deskew_filter.settings.get_params(page)
@@ -229,7 +229,7 @@ class TestEnumValuesInProjectFiles:
         first = tmp_path / "first.ScanTailor"
         self._write_existing_file(first, pages[0])
         stages = StageSequence()
-        apply_stage_params(stages, Project.load(first).stage_params)
+        apply_stage_params(stages, Project.load(first).project.stage_params)
         second = tmp_path / "second.ScanTailor"
 
         Project(stage_params=collect_stage_params(stages, pages)).save(second)
@@ -273,7 +273,9 @@ class TestStageDefaults:
 
         project.save(project_file)
         restored = StageSequence()
-        apply_stage_defaults(restored, Project.load(project_file).stage_defaults)
+        apply_stage_defaults(
+            restored, Project.load(project_file).project.stage_defaults
+        )
 
         assert collect_stage_defaults(restored) == collect_stage_defaults(customised)
         assert (

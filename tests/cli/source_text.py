@@ -47,7 +47,7 @@ def add_source_text(project_path: Path, folder: Path) -> None:
         folder (pathlib.Path): Where to write the PDF.
     """
     write_text_pdf(folder / "source.pdf", (72, 24), "source")
-    project = Project.load(project_path)
+    project = Project.load(project_path).project
     first = project.get_pages()[0]
     file = first.image_id.file_path
     project.pdf_sources = [

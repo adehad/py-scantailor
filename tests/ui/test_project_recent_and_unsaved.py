@@ -273,7 +273,7 @@ def test_choosing_save_in_the_prompt_writes_the_edit_to_the_file(
 
     main_window.actionCloseProject.trigger()
 
-    assert "deskew" in Project.load(saved_project).stage_params
+    assert "deskew" in Project.load(saved_project).project.stage_params
 
 
 def test_a_modified_flag_without_any_content_change_does_not_prompt(

@@ -264,7 +264,7 @@ class TestReverseTwoPageOrder:
 
         assert window._write_project(target)
 
-        assert Project.load(target).layout_direction == "RTL"
+        assert Project.load(target).project.layout_direction == "RTL"
         window.renderer.wait_for_done()
 
 

@@ -127,7 +127,7 @@ def test_the_sample_pdf_runs_to_one_page_two_halves_and_one_page(
 
 
 def test_the_saved_sample_pdf_project_lists_four_pages(pdf_project: Path) -> None:
-    pages = Project.load(pdf_project).get_pages()
+    pages = Project.load(pdf_project).project.get_pages()
 
     assert [page.sub_page for page in pages] == [
         SubPage.SINGLE_PAGE,
