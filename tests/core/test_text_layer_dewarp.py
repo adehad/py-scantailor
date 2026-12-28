@@ -113,6 +113,11 @@ def _undewarped_ink_extent(source: Path) -> tuple[float, float, float, float]:
     return _ink_extent(_render_gray(source))
 
 
+def _left_middle_right(box: np.ndarray) -> np.ndarray:
+    left, top, right, bottom = box
+    return np.array([left, (top + bottom) / 2, right])
+
+
 def test_dewarped_text_moves_by_as_much_as_the_dewarped_picture(
     tmp_path: Path,
 ) -> None:
@@ -131,11 +136,11 @@ def test_dewarped_text_moves_by_as_much_as_the_dewarped_picture(
     text_flat = _word_extent_px(tmp_path / "flat.pdf")
     text_dewarped = _word_extent_px(tmp_path / "dewarped.pdf")
 
-    # How far the left, top and right edges of the word were moved. The bottom
-    # is left out: the text box reaches below the baseline, where the
-    # non-uniform vertical stretch of the dewarp moves it more than the ink.
-    ink_shift = np.subtract(ink_dewarped, ink_flat)[:3]
-    text_shift = np.subtract(text_dewarped, text_flat)[:3]
+    # How far the left edge, the middle and the right edge of the word were moved.
+    # Not the top and bottom: the text box is taller than the ink, and the dewarp
+    # stretches the page by a different amount at each height.
+    ink_shift = _left_middle_right(np.subtract(ink_dewarped, ink_flat))
+    text_shift = _left_middle_right(np.subtract(text_dewarped, text_flat))
     assert abs(ink_shift[1]) > 15
     assert text_shift == pytest.approx(ink_shift, abs=6)
 
@@ -225,11 +230,12 @@ def test_more_distinct_characters_than_one_font_holds_use_a_second_font(
 ) -> None:
     source = _write_source(tmp_path / "source.pdf")
     count = 300
+    # The last character is back in the first font.
     characters = [
         text_layer._SourceChar(
             0x4E00 + n, 30.0 + (n % 10), 100.0, 36.0 + (n % 10), 112.0
         )
-        for n in range(count)
+        for n in (*range(count), 0)
     ]
     monkeypatch.setattr(text_layer, "_source_characters", lambda *_args: characters)
 
@@ -363,3 +369,27 @@ def test_text_of_a_curved_book_page_follows_the_dewarped_lines(
     assert through_dewarp.size > 150
     assert through_dewarp.std() < 2.5
     assert without_dewarp.std() > 2 * through_dewarp.std()
+
+
+def test_a_dewarped_page_carries_only_the_lines_output_kept(tmp_path: Path) -> None:
+    source = _write_book_page(tmp_path / "book.pdf")
+    # Halfway between the fourth and the fifth baseline, in source pixels.
+    cut = (PAGE_HEIGHT_PT - (250 - 3.5 * 26)) * DPI.vertical / 72
+    kept = ((0.0, 0.0), (WIDTH_PX, 0.0), (WIDTH_PX, cut), (0.0, cut))
+
+    layer = build_text_layer(
+        source,
+        0,
+        _identity(),
+        DPI,
+        DPI,
+        dewarped=True,
+        dewarp=SPEC,
+        kept_areas=(kept,),
+    )
+
+    assert layer is not None
+    _output_pdf(tmp_path / "output.pdf", layer)
+    with pdfium.PdfDocument(tmp_path / "output.pdf") as document:
+        text = document[0].get_textpage().get_text_range()
+    assert text.splitlines() == BOOK_LINES[:4]

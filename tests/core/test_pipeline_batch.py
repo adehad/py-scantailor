@@ -118,6 +118,9 @@ class TestBatchAggregateSize:
         # Content 200 x 300 px + 2 * 100 px wide, + 2 * 50 px high.
         assert [result.image.shape for result in results] == [(400, 400)] * 2
         assert (results[1].image == 255).all()
+        # An area that encloses nothing, so that no text of the page is carried.
+        assert () in results[1].kept_areas
+        assert () not in results[0].kept_areas
 
     def test_first_page_of_a_rerun_matches_the_batch(self) -> None:
         """Processing a page alone afterwards reproduces its batch output."""

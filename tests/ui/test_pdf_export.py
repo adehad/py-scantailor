@@ -2,6 +2,7 @@
 
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -21,6 +22,7 @@ from pytestqt.qtbot import QtBot
 
 from scantailor.app.ui.dialogs.pdf_export import PdfExportDialog, PdfExportOptions
 from scantailor.app.ui.MainWindow import MainWindowManager
+from scantailor.core.carried_text import remember_text_geometry
 from scantailor.core.stage_sequence import FilterStage
 from scantailor.core.text_geometry import TextGeometry
 
@@ -444,6 +446,29 @@ def test_export_in_a_later_session_carries_text_from_the_stored_geometry(
     assert pdf_window.last_pdf_export is not None
     assert pdf_window.last_pdf_export.text_pages == len(PAGE_WORDS)
     assert PAGE_WORDS[0] in page_text(out, 0)
+
+
+@pytest.mark.parametrize("later_session", [False, True])
+def test_export_leaves_out_a_word_that_output_painted_over(
+    qtbot,
+    pdf_window,  # noqa: F811
+    respond,
+    source_pdf,  # noqa: F811
+    later_session,
+):
+    write_processed_outputs(pdf_window)
+    first = pdf_window.project.get_pages()[0]
+    corner = ((0.0, 0.0), (50.0, 0.0), (50.0, 50.0), (0.0, 50.0))
+    info = pdf_window._render_info
+    info[first] = replace(info[first], kept_areas=(corner,))
+    remember_text_geometry(pdf_window.project, info)
+    if later_session:
+        info.clear()
+
+    _export(qtbot, pdf_window, respond, _Dialogs())
+
+    out = source_pdf.parent / "book_processed.pdf"
+    assert [page_text(out, 0), page_text(out, 1)] == ["", PAGE_WORDS[1]]
 
 
 def test_export_without_text_still_guards_the_source_pdf(

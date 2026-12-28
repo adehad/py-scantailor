@@ -39,6 +39,7 @@ from scantailor.core.page_geometry import (
 from scantailor.core.settings import BlackOnWhiteDetection
 from scantailor.core.sheet_area import SheetArea, SheetCut
 from scantailor.core.stage_summary import summarize_stage
+from scantailor.core.text_geometry import SourceArea
 from scantailor.core.transformation import (
     ImageTransformation,
     Rect,
@@ -73,6 +74,7 @@ from scantailor.filters.output.params import (
     PictureZoneSpec,
 )
 from scantailor.filters.output.post_deskew import measure_post_deskew
+from scantailor.filters.output.raster import encloses_no_pixel
 from scantailor.filters.output.render_params import RenderParams
 from scantailor.filters.output.split_output import SplitImages
 from scantailor.filters.page_layout.page_rect import (
@@ -167,6 +169,8 @@ class PipelineResult:
         polarity: The polarity a stage measured, for ``PipelineOptions.polarity``
             of a later run; None when no stage did or the options have no
             ``source_key``.
+        kept_areas: The output shows the source only inside all of these areas,
+            in source pixels.
     """
 
     image: NDArray[np.uint8]
@@ -181,6 +185,7 @@ class PipelineResult:
     dewarp_metrics: DewarpMetrics | None = None
     auto_picture_zones: AutoPictureZones | None = None
     polarity: MeasuredPolarity | None = None
+    kept_areas: tuple[SourceArea, ...] = ()
 
 
 @dataclass
@@ -968,6 +973,7 @@ def _run_stages(
     extras: OutputExtras | None = None
     dewarp_metrics: DewarpMetrics | None = None
     auto_zones: AutoPictureZones | None = None
+    kept_areas: tuple[SourceArea, ...] = ()
 
     with logger.contextualize(page=page_name(page_id)):
         for stage in FilterStage:
@@ -991,9 +997,9 @@ def _run_stages(
                     if generated is not None:
                         output_image = generated.image
                         split = generated.split
-                        output_dpi = sequence.output_filter.get_params(
-                            page_id
-                        ).output_dpi
+                        params = sequence.output_filter.get_params(page_id)
+                        output_dpi = params.output_dpi
+                        kept_areas = _kept_areas(state, params)
                 else:
                     stage_meta = _process_stage(
                         state, page_id, sequence, stage, options, detect
@@ -1029,7 +1035,20 @@ def _run_stages(
         dewarp_metrics=dewarp_metrics,
         auto_picture_zones=auto_zones,
         polarity=state.measured_polarity(options.source_key),
+        kept_areas=kept_areas,
     )
+
+
+def _kept_areas(state: _PageState, params: Params) -> tuple[SourceArea, ...]:
+    """Return the areas the output shows the source inside of, in source pixels."""
+    # Resampling whitens what lies outside the page's outline, whatever Output fills.
+    outline = state.xform.resulting_pre_crop_area
+    areas = [state.xform.map_polygon_back(outline)]
+    content = state.content_polygon_source
+    if RenderParams.from_params(params).fill_margins and content is not None:
+        blank = encloses_no_pixel(state.to_view(content))
+        areas.append(content[:0] if blank else content)
+    return tuple(tuple(_polygon_points(area)) for area in areas)
 
 
 def _log_stage(

@@ -88,7 +88,11 @@ If some pages have no output yet, ScanTailor offers to process them. Choose
    * - **Output file**
      - Where the PDF goes. **Browse...** picks another place.
 
-The text layer is carried only for pages a batch has processed.
+The text layer is carried only for pages a batch has processed. It holds only the
+words the output page shows. Words that were cropped away, that are on the other
+half of a split spread, or that lie in a margin that **Fill margins** paints over
+are left out. Text under a fill zone drawn by hand stays in the PDF. If covered
+text must not be in the file, turn off **Carry text layer**.
 
 When the project comes from exactly one PDF, still on disk, with the same number
 of pages, the export also keeps its bookmarks and page labels.

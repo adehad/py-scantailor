@@ -31,6 +31,7 @@ def text_geometry_of(info: RenderInfo) -> TextGeometry:
         info.output_dpi,
         dewarped=info.was_dewarped,
         dewarp=info.dewarp,
+        kept_areas=info.kept_areas,
         rotation=info.rotation_degrees,
     )
 

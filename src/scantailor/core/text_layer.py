@@ -7,15 +7,19 @@ sat over in the source. Rendering mode 3 makes it invisible: selectable and
 searchable, never painted. Type 3 fonts ignore the rendering mode, so they are
 replaced by stand-ins with the same metrics whose glyphs draw nothing.
 
-An affine source-to-output mapping moves the original text operators as one
-block. A dewarped page has no such mapping, so its text is read back through
-pdfium and re-placed character by character at the dewarped position, in a
-plain font whose codes are mapped to the characters by a ToUnicode table.
+Only characters that the output page shows are carried. When it shows them all
+and the source-to-output mapping is affine, the original text operators move as
+one block. Otherwise the text is read back through pdfium and re-placed character
+by character, in a plain font whose codes are mapped to the characters by a
+ToUnicode table.
 """
 
+import math
+import unicodedata
 from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, Final
 
@@ -23,12 +27,12 @@ import numpy as np
 import pikepdf
 import pypdfium2 as pdfium
 from loguru import logger
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 from scantailor.core.dewarp_spec import DewarpSpec
 from scantailor.core.models import Dpi, OrthogonalRotation
 from scantailor.core.pdf_pool import map_pool_progress
-from scantailor.core.text_geometry import TextGeometry, TextLayerJob
+from scantailor.core.text_geometry import SourceArea, TextGeometry, TextLayerJob
 from scantailor.core.transformation import (
     ImageTransformation,
     orthogonal_rotation_matrix,
@@ -48,8 +52,26 @@ _SHOWS_TEXT: Final = frozenset({"Tj", "TJ", "'", '"'})
 _FIRST_CODE: Final = 0x21
 _CODES_PER_FONT: Final = 256 - _FIRST_CODE
 _GENERATED_FONT_PREFIX: Final = "/STU"
+# What pdfium reports for a hyphen that ends a line.
+_LINE_END_HYPHEN: Final = 0x02
+# Greatest height of the characters beside a line break, as a part of the distance
+# between the two lines.
+_LINE_BREAK_HEIGHT: Final = 0.9
+# Width of a plain glyph of a generated font, which the font's matrix makes one em.
+# Poppler takes the size of a Type 3 font to be twice the width of its first glyph
+# times the vertical scale of its matrix, and joins words that are closer than a tenth
+# of that size. Every generated font starts with a plain glyph, so the size is right.
+# Poppler prefers a glyph named "m", or else any with a one-letter name, to the first
+# one, so glyph names must have more than one letter.
+_GLYPH_WIDTH: Final = 500
+# Other widths are rounded to this, so that few glyphs of a page need their own code.
+_GLYPH_WIDTH_STEP: Final = 50
+
+_PointMapper = Callable[[NDArray[np.float64]], NDArray[np.float64]]
 
 ObjectGen = tuple[int, int]
+# A Unicode code point and the width of its glyph.
+GeneratedGlyph = tuple[int, int]
 # An object number, and where to find the object from the page's resources when
 # it is written directly in a resource dictionary and has no number.
 FontRef = tuple[ObjectGen, tuple[str, ...]]
@@ -320,13 +342,14 @@ class TextLayerData:
             Object number and generation, in the source
             PDF, of each font the content selects, and the path to it from the
             page's resources for a font written directly in a dictionary.
-        generated_fonts (dict[str, tuple[int, ...]]): Fonts the layer defines
-            itself, by name: the Unicode code point of each code, from the first.
+        generated_fonts (dict[str, tuple[tuple[int, int], ...]]): Fonts the layer
+            defines itself, by name: the Unicode code point and the glyph width of
+            each code, from the first.
     """
 
     content: bytes
     fonts: dict[str, FontRef]
-    generated_fonts: dict[str, tuple[int, ...]] = field(default_factory=dict)
+    generated_fonts: dict[str, tuple[GeneratedGlyph, ...]] = field(default_factory=dict)
 
 
 def _font_at(source: pikepdf.Pdf, page_index: int, reference: FontRef) -> Any:
@@ -362,16 +385,35 @@ def _extract_layer(source: pikepdf.Pdf, job: TextLayerJob) -> TextLayerData | No
     matrix = _affine_checks(job)
     if matrix is None:
         return None
+    to_view = (
+        np.array(
+            [[1, 0, -job.rect_x], [0, 1, -job.rect_y], [0, 0, 1]], dtype=np.float64
+        )
+        @ matrix
+    )
+    page = source.pages[job.page_index]
     if job.dewarped:
         if job.dewarp is None:
             logger.info("Page {}: no text layer for a dewarped page", job.page_index)
             return None
-        return _extract_dewarped_layer(source, job, matrix, job.dewarp)
+        mapper = _dewarp_mapper(job, to_view, job.dewarp)
+        if mapper is None:
+            logger.info("Page {}: no text layer, dewarp model unusable", job.page_index)
+            return None
+        return _placed_layer(page, job, _shown_characters(page, job, mapper)[0], mapper)
 
-    to_output_origin = np.array(
-        [[1, 0, -job.rect_x], [0, 1, -job.rect_y], [0, 0, 1]], dtype=np.float64
-    )
-    page = source.pages[job.page_index]
+    whole = _source_operators_layer(page, job, to_view)
+    if whole is None:
+        return None
+    mapper = _affine_mapper(to_view)
+    shown, all_shown = _shown_characters(page, job, mapper)
+    return whole if all_shown else _placed_layer(page, job, shown, mapper)
+
+
+def _source_operators_layer(
+    page: pikepdf.Page, job: TextLayerJob, to_view: NDArray[np.float64]
+) -> TextLayerData | None:
+    """Move the page's own text operators, all of them, onto the output page."""
     collector = _TextCollector()
     collector.collect(page)
     if not any(str(i.operator) in _SHOWS_TEXT for i in collector.output):
@@ -381,8 +423,7 @@ def _extract_layer(source: pikepdf.Pdf, job: TextLayerJob) -> TextLayerData | No
     output_dpi = Dpi(horizontal=job.output_dpi[0], vertical=job.output_dpi[1])
     cm = (
         _output_points_matrix(output_dpi, job.rect_height)
-        @ to_output_origin
-        @ matrix
+        @ to_view
         @ _source_points_matrix(page, job)
     )
     content = pikepdf.unparse_content_stream(
@@ -396,28 +437,28 @@ def _extract_layer(source: pikepdf.Pdf, job: TextLayerJob) -> TextLayerData | No
     return TextLayerData(content, collector.fonts)
 
 
+def _affine_mapper(matrix: NDArray[np.float64]) -> _PointMapper:
+    def map_points(points: NDArray[np.float64]) -> NDArray[np.float64]:
+        homogeneous = np.column_stack([points, np.ones(len(points))])
+        return (homogeneous @ matrix.T)[:, :2]
+
+    return map_points
+
+
 def _dewarp_mapper(
-    job: TextLayerJob, matrix: NDArray[np.float64], spec: DewarpSpec
-) -> Callable[[NDArray[np.float64]], NDArray[np.float64]] | None:
+    job: TextLayerJob, to_view: NDArray[np.float64], spec: DewarpSpec
+) -> _PointMapper | None:
     """Return a function taking source pixels to dewarped output pixels, or None.
 
     The output generator dewarps the page in its view, the source image after
     the page's transformation, so source pixels are carried into the view first
     and then through the same model the generator built.
     """
-    to_view = (
-        np.array(
-            [[1, 0, -job.rect_x], [0, 1, -job.rect_y], [0, 0, 1]], dtype=np.float64
-        )
-        @ matrix
-    )
     width, height = round(job.rect_width), round(job.rect_height)
     if width <= 0 or height <= 0:
         return None
 
-    def in_view(points: NDArray[np.float64]) -> NDArray[np.float64]:
-        homogeneous = np.column_stack([points, np.ones(len(points))])
-        return (homogeneous @ to_view.T)[:, :2]
+    in_view = _affine_mapper(to_view)
 
     def edge_in_view(
         polyline: tuple[tuple[float, float], ...],
@@ -444,11 +485,45 @@ def _dewarp_mapper(
 
 @dataclass(frozen=True)
 class _SourceChar:
+    """A character in PDF user space.
+
+    Attributes:
+        codepoint: Its Unicode code point.
+        left: Left edge of its box, which spans the font's ascent and descent.
+        bottom: Bottom edge of that box.
+        right: Right edge of that box.
+        top: Top edge of that box.
+        quarter_turns: Clockwise from upright.
+        line: Number of the text line it is on.
+        ink: Centre of its outline; None when pdfium gives it none.
+    """
+
     codepoint: int
     left: float
     bottom: float
     right: float
     top: float
+    quarter_turns: int = 0
+    line: int = 0
+    ink: tuple[float, float] | None = None
+
+    def draws_nothing(self) -> bool:
+        character = chr(self.codepoint)
+        return character.isspace() or unicodedata.category(character) == "Cf"
+
+    def centre(self) -> tuple[float, float]:
+        return (self.left + self.right) / 2, (self.bottom + self.top) / 2
+
+    def frame(self) -> tuple[tuple[float, float], ...]:
+        """Return the origin, the end of the baseline and the top above the origin."""
+        corners = (
+            (self.left, self.bottom),
+            (self.left, self.top),
+            (self.right, self.top),
+            (self.right, self.bottom),
+        )
+        turns = self.quarter_turns
+        return corners[turns], corners[turns - 1], corners[(turns + 1) % 4]
 
 
 def _source_characters(pdf_path: str, page_index: int) -> list[_SourceChar]:
@@ -457,91 +532,253 @@ def _source_characters(pdf_path: str, page_index: int) -> list[_SourceChar]:
     try:
         textpage = document[page_index].get_textpage()
         count = textpage.count_chars()
-        text = textpage.get_text_range(0, count) if count else ""
         characters: list[_SourceChar] = []
+        high = line = 0
         for index in range(count):
-            character = (
-                text[index] if len(text) == count else textpage.get_text_range(index, 1)
-            )
-            if not character or character in "\r\n\x00":
+            # pdfium counts UTF-16 code units, two for a character beyond U+FFFF.
+            unit = pdfium.raw.FPDFText_GetUnicode(textpage, index)
+            if 0xD800 <= unit < 0xDC00:
+                high = unit
+                continue
+            if 0xDC00 <= unit < 0xE000:
+                unit = 0x10000 + ((high - 0xD800) << 10) + unit - 0xDC00 if high else 0
+            high = 0
+            this_line = line
+            if unit in (0x0A, 0x0D, _LINE_END_HYPHEN):
+                line += 1
+            if unit == _LINE_END_HYPHEN:
+                unit = ord("-")
+            if unit in (0x00, 0x0A, 0x0D):
                 continue
             left, bottom, right, top = textpage.get_charbox(index, loose=True)
             if right <= left or top <= bottom:
                 continue
-            characters.append(_SourceChar(ord(character[0]), left, bottom, right, top))
+            angle = pdfium.raw.FPDFText_GetCharAngle(textpage, index)
+            turns = round(angle / (math.pi / 2)) % 4
+            ink = _box_centre(textpage.get_charbox(index))
+            characters.append(
+                _SourceChar(unit, left, bottom, right, top, turns, this_line, ink)
+            )
         return characters
     finally:
         document.close()
 
 
-def _extract_dewarped_layer(
-    source: pikepdf.Pdf,
-    job: TextLayerJob,
-    matrix: NDArray[np.float64],
-    spec: DewarpSpec,
-) -> TextLayerData | None:
-    mapper = _dewarp_mapper(job, matrix, spec)
-    if mapper is None:
-        logger.info("Page {}: no text layer, dewarp model unusable", job.page_index)
+def _box_centre(
+    box: tuple[float, float, float, float],
+) -> tuple[float, float] | None:
+    left, bottom, right, top = box
+    if right <= left or top <= bottom:
         return None
+    return (left + right) / 2, (bottom + top) / 2
+
+
+def _inside(polygon: ArrayLike, points: NDArray[np.float64]) -> NDArray[np.bool_]:
+    """Tell which points a polygon encloses, by the even-odd rule."""
+    start = np.asarray(polygon, dtype=np.float64).reshape(-1, 2)
+    end = np.roll(start, -1, axis=0)
+    x, y = points[:, :1], points[:, 1:]
+    crosses = (start[:, 1] > y) != (end[:, 1] > y)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        slope = (end[:, 0] - start[:, 0]) / (end[:, 1] - start[:, 1])
+        to_the_right = x < start[:, 0] + (y - start[:, 1]) * slope
+    return np.count_nonzero(crosses & to_the_right, axis=1) % 2 == 1
+
+
+def _shown_characters(
+    page: pikepdf.Page, job: TextLayerJob, mapper: _PointMapper
+) -> tuple[list[_SourceChar], bool]:
+    """Read the characters that lie where the output shows the source.
+
+    A character is shown when the centre of its outline or of its box is. The two
+    differ for a character that is low or high on its line, such as an asterisk,
+    and an outline is a guess for a font that is not in the file.
+
+    Args:
+        page (pikepdf.Page): Source page.
+        job (TextLayerJob): The output page.
+        mapper (_PointMapper): Source pixels to output pixels.
+
+    Returns:
+        tuple[list[_SourceChar], bool]: The characters in reading order, and
+            whether they are all the page has. Those that draw nothing do not
+            count: the space that ends a line lies outside a tight content box.
+    """
     characters = _source_characters(job.pdf_path, job.page_index)
+    if not characters:
+        return [], True
+    boxes = np.array([c.centre() for c in characters], dtype=np.float64)
+    inks = np.array([c.ink or c.centre() for c in characters], dtype=np.float64)
+    shown = _shown_points(page, job, mapper, boxes) | _shown_points(
+        page, job, mapper, inks
+    )
+    _keep_spaces_between(characters, shown)
+    pairs = list(zip(characters, shown, strict=True))
+    return (
+        [character for character, keep in pairs if keep],
+        all(keep or character.draws_nothing() for character, keep in pairs),
+    )
+
+
+def _keep_spaces_between(
+    characters: list[_SourceChar], shown: NDArray[np.bool_]
+) -> None:
+    """Show what draws nothing between two shown characters of one line."""
+    drawn = [i for i, c in enumerate(characters) if not c.draws_nothing()]
+    for before, after in pairwise(drawn):
+        same_line = characters[before].line == characters[after].line
+        if same_line and shown[before] and shown[after]:
+            shown[before:after] = True
+
+
+def _shown_points(
+    page: pikepdf.Page,
+    job: TextLayerJob,
+    mapper: _PointMapper,
+    points: NDArray[np.float64],
+) -> NDArray[np.bool_]:
+    """Tell which points of the source page, in user space, the output shows."""
+    left, bottom, right, top = (float(v) for v in page.cropbox)
+    on_scan = _inside(
+        [(left, bottom), (right, bottom), (right, top), (left, top)], points
+    )
+    pixels = _affine_mapper(_source_points_matrix(page, job))(points)
+    placed = mapper(pixels)
+    size = (job.rect_width, job.rect_height)
+    shown = on_scan & ((placed >= 0) & (placed <= size)).all(axis=1)
+    for area in job.kept_areas:
+        shown &= _inside(area, pixels)
+    return shown
+
+
+def _separate_lines(corners: NDArray[np.float64], lines: NDArray[np.int64]) -> None:
+    """Lower the characters at both sides of a line break so that pdfium sees it.
+
+    pdfium starts a new line when the next character is at least one height of the
+    last one above or below it, and in sideways text when their boxes do not
+    overlap. Boxes that span the font's ascent and descent can be taller than the
+    distance between two lines.
+
+    Args:
+        corners (numpy.ndarray of numpy.float64): The ``frame`` of each character
+            in output points, shape (n, 3, 2). Changed in place.
+        lines (numpy.ndarray of numpy.int64): The line of each character.
+    """
+    last = np.flatnonzero(np.diff(lines))
+    up = corners[last, 2] - corners[last, 0]
+    height = np.linalg.norm(up, axis=1)
+    between = corners[last + 1, 0] - corners[last, 0]
+    step = np.abs((between * up).sum(axis=1)) / height
+    # A step this small is between two texts on one line, not between lines.
+    is_break = step > 0.1 * height
+    for side in (last[is_break], last[is_break] + 1):
+        up = corners[side, 2] - corners[side, 0]
+        limit = _LINE_BREAK_HEIGHT * step[is_break] / np.linalg.norm(up, axis=1)
+        corners[side, 2] = corners[side, 0] + up * np.minimum(limit, 1.0)[:, None]
+
+
+def _shown_code(code: int) -> str:
+    return f"<{code % _CODES_PER_FONT + _FIRST_CODE:02x}>"
+
+
+def _pair(
+    first: NDArray[np.float64], second: NDArray[np.float64]
+) -> tuple[NDArray[np.float64], int, float] | None:
+    """Fit the first two characters of a line into one text object.
+
+    pdfium takes the direction of writing from an object that has two characters.
+    For a single one it guesses from the whole page, and it guesses vertical when
+    narrow columns leave more of the page's width empty than of its height.
+
+    Args:
+        first (numpy.ndarray of numpy.float64): ``frame`` of the first one, in
+            output points.
+        second (numpy.ndarray of numpy.float64): ``frame`` of the second one.
+
+    Returns:
+        tuple[numpy.ndarray, int, float] | None: The height both share, the glyph
+            width of the second one, and how far it moves back from the end of the
+            first one, in thousandths of the first one's width. None when they are
+            not side by side.
+    """
+    along, up = first[1] - first[0], first[2] - first[0]
+    width, height = np.linalg.norm(along), np.linalg.norm(up)
+    second_up = second[2] - second[0]
+    step = second[0] - first[0]
+    forward = float(step @ along) / width
+    if not 0 < forward < 1.5 * width or abs(float(step @ up)) > 0.1 * height**2:
+        return None
+    steps = np.linalg.norm(second[1] - second[0]) / width * _GLYPH_WIDTH
+    glyph_width = max(round(steps / _GLYPH_WIDTH_STEP), 1) * _GLYPH_WIDTH_STEP
+    shorter = min(up, second_up, key=np.linalg.norm)
+    return shorter, glyph_width, 1000 * (1 - forward / width)
+
+
+def _placed_layer(
+    page: pikepdf.Page,
+    job: TextLayerJob,
+    characters: list[_SourceChar],
+    mapper: _PointMapper,
+) -> TextLayerData | None:
+    """Write each character at its place on the output page, in a generated font."""
     if not characters:
         logger.info("Page {}: no text to carry over", job.page_index)
         return None
-
-    page = source.pages[job.page_index]
     output_dpi = Dpi(horizontal=job.output_dpi[0], vertical=job.output_dpi[1])
-    user_to_pixels = _source_points_matrix(page, job)
-    to_points = _output_points_matrix(output_dpi, job.rect_height)
+    to_points = _affine_mapper(_output_points_matrix(output_dpi, job.rect_height))
+    user = np.array([c.frame() for c in characters], dtype=np.float64).reshape(-1, 2)
+    placed = mapper(_affine_mapper(_source_points_matrix(page, job))(user))
+    corners = to_points(placed).reshape(-1, 3, 2)
+    _separate_lines(corners, np.array([c.line for c in characters], dtype=np.int64))
 
-    # Origin, end of the baseline and top of the left edge of every character box.
-    user = np.array(
-        [
-            point
-            for c in characters
-            for point in (
-                (c.left, c.bottom, 1),
-                (c.right, c.bottom, 1),
-                (c.left, c.top, 1),
-            )
-        ],
-        dtype=np.float64,
-    )
-    pixels = (user @ user_to_pixels.T)[:, :2]
-    placed = mapper(pixels)
-    points = (np.column_stack([placed, np.ones(len(placed))]) @ to_points.T)[:, :2]
-    corners = points.reshape(-1, 3, 2)
-
-    codes: dict[int, tuple[int, int]] = {}
-    codepoints: list[int] = []
+    placeable = np.isfinite(corners).all(axis=(1, 2))
+    codes: dict[GeneratedGlyph, int] = {}
     lines = [f"BT {_INVISIBLE_RENDER_MODE} Tr"]
-    current_font = -1
-    for character, (origin, end, top) in zip(characters, corners, strict=True):
-        if not np.isfinite([origin, end, top]).all():
+    current_font = line = paired = -1
+    for index in np.flatnonzero(placeable).tolist():
+        starts_line = characters[index].line != line
+        line = characters[index].line
+        if index == paired:
             continue
-        if character.codepoint not in codes:
-            codes[character.codepoint] = (
-                len(codepoints) // _CODES_PER_FONT,
-                len(codepoints) % _CODES_PER_FONT + _FIRST_CODE,
-            )
-            codepoints.append(character.codepoint)
-        font, code = codes[character.codepoint]
+        glyph = characters[index].codepoint, _GLYPH_WIDTH
+        code = codes.setdefault(glyph, len(codes))
+        font = code // _CODES_PER_FONT
         if font != current_font:
             lines.append(f"{_GENERATED_FONT_PREFIX}{font} 1 Tf")
             current_font = font
+        (origin, end, top), shown = corners[index], _shown_code(code)
         along, up = end - origin, top - origin
+        after = index + 1
+        if (
+            starts_line
+            and after < len(characters)
+            and placeable[after]
+            and characters[after].line == line
+        ):
+            pair = _pair(corners[index], corners[after])
+            if pair is not None:
+                shared_up, glyph_width, back = pair
+                glyph = characters[after].codepoint, glyph_width
+                next_code = codes.get(glyph, len(codes))
+                # In the same font, so it is never the first glyph of a new one.
+                if next_code // _CODES_PER_FONT == font:
+                    codes[glyph] = next_code
+                    up = shared_up
+                    shown = f"{shown} {back:.1f} {_shown_code(next_code)}"
+                    paired = after
         lines.append(
             f"{along[0]:.4f} {along[1]:.4f} {up[0]:.4f} {up[1]:.4f} "
-            f"{origin[0]:.4f} {origin[1]:.4f} Tm <{code:02x}> Tj"
+            f"{origin[0]:.4f} {origin[1]:.4f} Tm [{shown}] TJ"
         )
     lines.append("ET")
-    if len(lines) <= 2:
+    if not codes:
         return None
+    glyphs = tuple(codes)
     generated = {
-        f"{_GENERATED_FONT_PREFIX}{font}": tuple(
-            codepoints[font * _CODES_PER_FONT : (font + 1) * _CODES_PER_FONT]
-        )
-        for font in range(current_font + 1 if current_font >= 0 else 0)
+        f"{_GENERATED_FONT_PREFIX}{start // _CODES_PER_FONT}": glyphs[
+            start : start + _CODES_PER_FONT
+        ]
+        for start in range(0, len(glyphs), _CODES_PER_FONT)
     }
     return TextLayerData("\n".join(lines).encode("ascii"), {}, generated)
 
@@ -553,28 +790,51 @@ def _copy_object(owner: pikepdf.Pdf, source: pikepdf.Pdf, value: Any) -> Any:
     return owner.copy_foreign(value)
 
 
-def _generated_font(owner: pikepdf.Pdf, codepoints: tuple[int, ...]) -> pikepdf.Object:
-    """Build a font of ``len(codepoints)`` one-em glyphs that extract as given."""
+def _generated_font(
+    owner: pikepdf.Pdf, glyphs: tuple[GeneratedGlyph, ...]
+) -> pikepdf.Object:
+    """Build a font whose glyphs have the given widths and extract as given.
+
+    The glyphs draw nothing, but their box fills the width and a little more. pdfium
+    finds the lines of text by these boxes. It takes boxes narrower than their
+    advance for vertical writing, and starts a new line between two letters of
+    sideways text whose boxes do not overlap.
+    """
     entries = "\n".join(
         f"<{code:02X}> <{_utf16_hex(codepoint)}>"
-        for code, codepoint in enumerate(codepoints, start=_FIRST_CODE)
+        for code, (codepoint, _) in enumerate(glyphs, start=_FIRST_CODE)
     )
     cmap = (
         "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
         "/CMapName /Adobe-Identity-UCS def /CMapType 2 def\n"
         "1 begincodespacerange <00> <FF> endcodespacerange\n"
-        f"{len(codepoints)} beginbfchar\n{entries}\nendbfchar\n"
+        f"{len(glyphs)} beginbfchar\n{entries}\nendbfchar\n"
         "endcmap CMapName currentdict /CMap defineresource pop end end"
     )
     to_unicode = owner.make_stream(cmap.encode("ascii"))
+    widths = [width for _, width in glyphs]
+    boxes = {
+        f"/w{width}": owner.make_stream(
+            f"{width} 0 -10 0 {width + 10} 1000 d1".encode("ascii")
+        )
+        for width in set(widths)
+    }
+    names = [pikepdf.Name(f"/w{width}") for width in widths]
     return owner.make_indirect(
         pikepdf.Dictionary(
             Type=pikepdf.Name.Font,
-            Subtype=pikepdf.Name.Type1,
-            BaseFont=pikepdf.Name.Helvetica,
+            Subtype=pikepdf.Name.Type3,
+            FontBBox=pikepdf.Array([0, 0, max(widths), 1000]),
+            FontMatrix=pikepdf.Object.parse(b"[0.002 0 0 0.001 0 0]"),
+            CharProcs=pikepdf.Dictionary(boxes),
+            Encoding=pikepdf.Dictionary(
+                Type=pikepdf.Name.Encoding,
+                Differences=pikepdf.Array([_FIRST_CODE, *names]),
+            ),
+            Resources=pikepdf.Dictionary(),
             FirstChar=_FIRST_CODE,
-            LastChar=_FIRST_CODE + len(codepoints) - 1,
-            Widths=pikepdf.Array([1000] * len(codepoints)),
+            LastChar=_FIRST_CODE + len(glyphs) - 1,
+            Widths=pikepdf.Array(widths),
             ToUnicode=to_unicode,
         )
     )
@@ -644,8 +904,8 @@ def _attach_layer(
             fonts[name] = _invisible_type3(owner, source, font)
         else:
             fonts[name] = _copy_object(owner, source, font)
-    for name, codepoints in data.generated_fonts.items():
-        fonts[name] = _generated_font(owner, codepoints)
+    for name, glyphs in data.generated_fonts.items():
+        fonts[name] = _generated_font(owner, glyphs)
     return TextLayer(content=data.content, resources={"/Font": fonts}, _owner=owner)
 
 
@@ -658,6 +918,7 @@ def build_text_layer(
     *,
     dewarped: bool = False,
     dewarp: DewarpSpec | None = None,
+    kept_areas: tuple[SourceArea, ...] = (),
 ) -> TextLayer | None:
     """Build the invisible text layer of one output page.
 
@@ -675,6 +936,8 @@ def build_text_layer(
             describes.
         dewarp (DewarpSpec | None): How the page was dewarped. A dewarped page
             has a text layer only when this is given.
+        kept_areas (tuple[tuple[tuple[float, float], ...], ...]): As in
+            ``TextGeometry``.
 
     Returns:
         scantailor.core.text_layer.TextLayer | None:
@@ -682,10 +945,13 @@ def build_text_layer(
         mapping cannot be inverted.
     """
     geometry = TextGeometry.of(
-        transformation, output_dpi, dewarped=dewarped, dewarp=dewarp
+        transformation,
+        output_dpi,
+        dewarped=dewarped,
+        dewarp=dewarp,
+        kept_areas=kept_areas,
     )
-    job = geometry.job(pdf_path, page_index, source_dpi)
-    return build_text_layers([job])[0]
+    return build_text_layers([geometry.job(pdf_path, page_index, source_dpi)])[0]
 
 
 _worker_source: tuple[str, pikepdf.Pdf] | None = None
