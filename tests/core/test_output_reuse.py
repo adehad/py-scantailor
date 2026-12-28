@@ -217,6 +217,18 @@ class TestOutputParamsHash:
 
         assert _hash(stages, page) == before
 
+    def test_a_box_stored_without_its_drawing_has_the_hash_of_a_drawn_one(
+        self, stages, page
+    ):
+        """Output rendered from a ScanTailor 1.0.0 project stays reusable."""
+        content = stages.select_content_filter
+        drawn = content.set_manual_content(page, ContentBox(width=30, height=40))
+        before = _hash(stages, page)
+
+        content.set_params(page, drawn.model_copy(update={"content_drawing": None}))
+
+        assert _hash(stages, page) == before
+
     def test_freezing_the_shared_size_at_its_value_leaves_the_hash_alone(
         self, stages, page
     ):

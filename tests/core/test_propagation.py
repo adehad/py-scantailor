@@ -58,6 +58,7 @@ from scantailor.filters.select_content.content_box import ContentBox, PageBox
 from scantailor.filters.select_content.dependencies import (
     Dependencies as SelectContentDependencies,
 )
+from scantailor.filters.select_content.drawn_box import DrawnBox
 from scantailor.filters.select_content.params import Params as SelectContentParams
 
 DPI = Dpi.uniform(300)
@@ -65,6 +66,11 @@ DPI = Dpi.uniform(300)
 
 def _page(name: str, sub: SubPage = SubPage.SINGLE_PAGE) -> PageId:
     return PageId(image_id=ImageId(file_path=Path(f"/scans/{name}.png")), sub_page=sub)
+
+
+def _cropped_at(left: float) -> list[list[float]]:
+    """Source-to-view matrix of a page cropped at ``left``."""
+    return [[1.0, 0.0, -left], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
 
 
 def _pages(count: int) -> list[PageId]:
@@ -610,6 +616,63 @@ class TestApplyFunctions:
         params = stages.select_content_filter.get_params(target)
         assert params.content_box == old_box
         assert params.is_content_manual()
+
+    def test_select_content_draws_a_copied_box_in_the_view_of_the_target(self):
+        source, target = _pages(2)
+        stages = StageSequence()
+        settings = stages.select_content_filter.settings
+        for page, left_cutter in ((source, 10.0), (target, 70.0)):
+            params = _processed_on_image(SelectContentParams(), 800, 1000)
+            params.dependencies.view_transform = _cropped_at(left_cutter)
+            settings.set_params(page, params)
+        drawn = ContentBox(x=200, y=200, width=400, height=600)
+        stages.select_content_filter.set_manual_content(source, drawn)
+
+        apply_select_content(stages, source, [target])
+
+        copied = settings.get_params(target).drawn_content()
+        assert copied == DrawnBox(box=drawn, view_transform=_cropped_at(70.0))
+
+    def test_select_content_copies_a_box_as_the_source_shows_it_after_a_turn(self):
+        source, target = _pages(2)
+        stages = StageSequence()
+        settings = stages.select_content_filter.settings
+        shown = ContentBox(x=194, y=195, width=122, height=149)
+        turned = _processed_on_image(
+            SelectContentParams().with_manual_content(shown), 800, 1000
+        )
+        turned.content_drawing = DrawnBox(
+            box=ContentBox(x=200, y=200, width=110, height=140)
+        )
+        settings.set_params(source, turned)
+        settings.set_params(
+            target, _processed_on_image(SelectContentParams(), 800, 1000)
+        )
+
+        apply_select_content(stages, source, [target])
+
+        assert settings.get_params(target).drawn_content().box == shown
+
+    def test_select_content_keeps_the_drawing_of_a_box_it_does_not_replace(self):
+        source, target = _pages(2)
+        stages = StageSequence()
+        filter_ = stages.select_content_filter
+        filter_.set_manual_content(source, ContentBox(x=1, y=2, width=3, height=4))
+        clipped = SelectContentParams(
+            content_box=ContentBox(x=0, y=60, width=90, height=140),
+            dependencies=SelectContentDependencies(view_transform=_cropped_at(100.0)),
+            content_drawing=DrawnBox(
+                box=ContentBox(x=50, y=60, width=110, height=140),
+                view_transform=_cropped_at(30.0),
+            ),
+        )
+        filter_.set_params(target, clipped)
+
+        apply_select_content(stages, source, [target], apply_content_box=False)
+
+        kept = filter_.get_params(target)
+        assert kept.content_box == clipped.content_box
+        assert kept.content_drawing == clipped.content_drawing
 
     def test_select_content_centres_copied_manual_boxes_on_a_larger_image(self):
         stages = StageSequence()

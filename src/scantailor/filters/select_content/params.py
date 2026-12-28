@@ -7,12 +7,21 @@ from pydantic import BaseModel, Field
 from .content_box import ContentBox, PageBox, PhysicalSize
 from .dependencies import Dependencies
 from .detection import ContentDetectionMode, PageDetectionMode
+from .drawn_box import DrawnBox
+
+# Fields that never change a picture by themselves: the boxes a run works out from
+# them do.
+DRAWING_FIELDS = frozenset({"content_drawing", "page_drawing"})
 
 
 class Params(BaseModel):
     """Per-page parameters for content and page detection.
 
-    Stores both the detected/manual boxes and the detection modes.
+    Stores both the detected/manual boxes and the detection modes. The boxes are
+    in the view that ``dependencies.view_transform`` names, or in the view of the
+    next run when that is empty. A drawing holds what the user drew and
+    counts only while its box is manual. When it is None, a manual box stands for
+    its own drawing.
     """
 
     content_box: ContentBox = Field(default_factory=ContentBox)
@@ -22,6 +31,8 @@ class Params(BaseModel):
     page_detection_mode: PageDetectionMode = PageDetectionMode.DISABLED
     fine_tune_corners: bool = False
     dependencies: Dependencies = Field(default_factory=Dependencies)
+    content_drawing: DrawnBox | None = None
+    page_drawing: DrawnBox | None = None
 
     def is_content_auto(self) -> bool:
         """Return True if content detection is automatic."""
@@ -52,10 +63,11 @@ class Params(BaseModel):
         box: ContentBox,
         mode: ContentDetectionMode | None = None,
     ) -> Self:
-        """Return new params with updated content box."""
+        """Return new params with updated content box, dropping its drawing."""
         return self.model_copy(
             update={
                 "content_box": box,
+                "content_drawing": None,
                 "content_detection_mode": mode
                 if mode is not None
                 else self.content_detection_mode,
@@ -67,10 +79,11 @@ class Params(BaseModel):
         box: PageBox,
         mode: PageDetectionMode | None = None,
     ) -> Self:
-        """Return new params with updated page box."""
+        """Return new params with updated page box, dropping its drawing."""
         return self.model_copy(
             update={
                 "page_box": box,
+                "page_drawing": None,
                 "page_detection_mode": mode
                 if mode is not None
                 else self.page_detection_mode,
@@ -78,12 +91,27 @@ class Params(BaseModel):
         )
 
     def with_manual_content(self, box: ContentBox) -> Self:
-        """Return new params with manually specified content box."""
-        return self.with_content_box(box, ContentDetectionMode.MANUAL)
+        """Return new params with a content box drawn in the stored view."""
+        params = self.with_content_box(box, ContentDetectionMode.MANUAL)
+        return params.model_copy(update={"content_drawing": params.drawn_content()})
 
     def with_manual_page(self, box: PageBox) -> Self:
-        """Return new params with manually specified page box."""
-        return self.with_page_box(box, PageDetectionMode.MANUAL)
+        """Return new params with a page box drawn in the stored view."""
+        params = self.with_page_box(box, PageDetectionMode.MANUAL)
+        return params.model_copy(update={"page_drawing": params.drawn_page()})
+
+    def drawn_content(self) -> DrawnBox:
+        """Return the content drawing, or the stored box as one if there is none."""
+        return self.content_drawing or DrawnBox(
+            box=self.content_box, view_transform=self.dependencies.view_transform
+        )
+
+    def drawn_page(self) -> DrawnBox:
+        """Return the page drawing, or the stored box as one if there is none."""
+        return self.page_drawing or DrawnBox(
+            box=self.page_box.to_content_box(),
+            view_transform=self.dependencies.view_transform,
+        )
 
     def with_auto_content(self) -> Self:
         """Return new params with content detection set to AUTO."""

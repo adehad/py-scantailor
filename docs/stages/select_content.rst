@@ -32,7 +32,8 @@ Each box has three modes. Dragging a side of a box in the view switches it to
    * - **Auto**
      - Finds the box by itself.
    * - **Manual**
-     - Keeps the box you drew.
+     - Keeps the box you drew. When you change the split or the angle, the box
+       follows the content, and changing back gives the box you drew.
 
 **Auto** keeps most page numbers in the content box. A blank page gets no content
 box, and Margins centres it. Check blank pages and pages that hold only a number.

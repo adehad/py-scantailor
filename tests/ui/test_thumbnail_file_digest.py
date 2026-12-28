@@ -21,6 +21,7 @@ from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.deskew.dependencies import Dependencies
 from scantailor.filters.deskew.params import Params
 from scantailor.filters.output.color_mode import ColorMode
+from scantailor.filters.select_content.content_box import ContentBox
 from tests.core.kept_detections import keep_detections
 
 
@@ -171,5 +172,16 @@ def test_how_a_deskew_angle_was_found_leaves_the_digest_alone(page):
 
     found = Dependencies(dpi=300, measures_polarity=True, content_based=True)
     stages.deskew_filter.set_params(page, Params(dependencies=found))
+
+    assert thumbnail_file_digest([page], stages, FilterStage.OUTPUT) == before
+
+
+def test_a_box_stored_without_its_drawing_has_the_digest_of_a_drawn_one(page):
+    stages = StageSequence()
+    content = stages.select_content_filter
+    drawn = content.set_manual_content(page, ContentBox(width=30, height=40))
+    before = thumbnail_file_digest([page], stages, FilterStage.OUTPUT)
+
+    content.set_params(page, drawn.model_copy(update={"content_drawing": None}))
 
     assert thumbnail_file_digest([page], stages, FilterStage.OUTPUT) == before

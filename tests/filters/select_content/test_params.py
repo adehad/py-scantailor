@@ -1,10 +1,14 @@
 """Tests for Params class."""
 
+import numpy as np
+import pytest
+
 from scantailor.filters.select_content.content_box import ContentBox, PageBox
 from scantailor.filters.select_content.detection import (
     ContentDetectionMode,
     PageDetectionMode,
 )
+from scantailor.filters.select_content.drawn_box import DrawnBox
 from scantailor.filters.select_content.params import Params
 
 
@@ -214,3 +218,19 @@ class TestParams:
         assert restored.content_detection_mode == original.content_detection_mode
         assert restored.page_detection_mode == original.page_detection_mode
         assert restored.fine_tune_corners == original.fine_tune_corners
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        pytest.param([[1.0, 0.0, -30.0], [0.0, 1.0, 0.0]], id="two rows"),
+        pytest.param([[1.0, 0.0], [0.0, 1.0]], id="2x2"),
+        pytest.param([[1.0, 0.0, 0.0], [0.0, 1.0], [0.0, 0.0, 1.0]], id="ragged"),
+        pytest.param([[0.0] * 3] * 3, id="singular"),
+    ],
+)
+def test_a_drawing_with_a_malformed_view_is_shown_where_it_was_drawn(malformed):
+    box = ContentBox(x=20, y=30, width=40, height=50)
+    drawing = DrawnBox(box=box, view_transform=malformed)
+
+    assert drawing.seen_in(np.eye(3)) == box
