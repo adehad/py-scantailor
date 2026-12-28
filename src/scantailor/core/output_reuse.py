@@ -26,6 +26,7 @@ from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.filters.deskew.dependencies import DETECTION_SETTINGS
 from scantailor.filters.deskew.params import KEPT_DETECTIONS
 from scantailor.filters.page_layout.params import ContentSize
+from scantailor.filters.select_content.params import DRAWING_FIELDS
 
 # Bump when a change to rendering makes earlier output files stale.
 RECORD_FORMAT = 7
@@ -96,6 +97,9 @@ def output_params_hash(
         for name in DETECTION_SETTINGS:
             del entry["params"]["dependencies"][name]
         for name in KEPT_DETECTIONS:
+            del entry["params"][name]
+    for entry in params[STAGE_KEYS[FilterStage.SELECT_CONTENT]]:
+        for name in DRAWING_FIELDS:
             del entry["params"][name]
     data: dict[str, Any] = {
         "format": RECORD_FORMAT,

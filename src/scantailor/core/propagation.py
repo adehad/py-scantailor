@@ -571,26 +571,34 @@ def _select_content_image(
     page: PageId,
     params: SelectContentParams,
     metadata_of: Mapping[ImageId, ImageMetadata],
-) -> ContentBox:
-    """Bounds of the image Select Content shows for a page; empty if unknown.
+) -> tuple[ContentBox, list[list[float]]]:
+    """Bounds of the image Select Content shows for a page, and the view they are in.
 
-    A page Select Content has processed recorded its outline. For any other
-    page the outline is worked out from the image size the project stores and
-    the page's Fix Orientation, Page Split and Deskew settings, the same
-    transformation the pipeline builds.
+    A page Select Content has processed recorded both. For any other page they
+    are worked out from the image size the project stores and the page's Fix
+    Orientation, Page Split and Deskew settings, the same transformation the
+    pipeline builds.
+
+    Returns:
+        tuple[ContentBox, list[list[float]]]: The bounds, empty if unknown, and
+            the 3x3 matrix from source pixels to the view, empty if unknown.
     """
-    if params.dependencies.rotated_page_outline:
-        return _polygon_bounds(params.dependencies.rotated_page_outline)
+    recorded = params.dependencies
+    if recorded.rotated_page_outline:
+        return _polygon_bounds(recorded.rotated_page_outline), recorded.view_transform
     metadata = metadata_of.get(page.image_id)
     if metadata is None or not (metadata.width and metadata.height):
-        return ContentBox()
+        return ContentBox(), recorded.view_transform
     rotation = stages.fix_orientation_filter.get_rotation(page.image_id)
     oriented = rotation.rotate_dimensions(metadata.width, metadata.height)
     dpi = metadata.dpi if metadata.is_dpi_ok() else DEFAULT_DPI
     xform = build_transformation(
         stages, page, (int(oriented[0]), int(oriented[1])), dpi, FilterStage.DESKEW
     )
-    return _polygon_bounds(xform.resulting_pre_crop_area.tolist())
+    return (
+        _polygon_bounds(xform.resulting_pre_crop_area.tolist()),
+        xform.transform.tolist(),
+    )
 
 
 def _centre_shift(source: ContentBox, target: ContentBox) -> tuple[float, float]:
@@ -630,9 +638,10 @@ def apply_select_content(
 ) -> None:
     """Copy the source page's content and page detection settings.
 
-    A target that already has a manual box keeps it when the matching option is
-    off. Cached dependencies are reset so detection runs again where it is
-    automatic.
+    A target that already has a manual box keeps it, and its drawing, when the
+    matching option is off. Cached dependencies are reset so detection runs again
+    where it is automatic. Each target records the view its boxes were placed in,
+    so they stay on the content when the page moves before the next run.
 
     Copied manual boxes are placed by centres, so they stay put on images of
     the source's size. A manual page box keeps its offset from the centre of
@@ -656,15 +665,19 @@ def apply_select_content(
         {} if project is None else {info.id: info.metadata for info in project.images}
     )
     original = settings.get_params(source)
-    source_image = _select_content_image(stages, source, original, metadata_of)
-    template = original.model_copy(update={"dependencies": Dependencies()})
+    source_image, _ = _select_content_image(stages, source, original, metadata_of)
+    template = original.model_copy(
+        update={"content_drawing": None, "page_drawing": None}
+    )
     for page in targets:
         if page == source:
             continue
-        params = template
         known = settings.is_params_set(page)
         old = settings.get_params(page)
-        target_image = _select_content_image(stages, page, old, metadata_of)
+        target_image, view = _select_content_image(stages, page, old, metadata_of)
+        params = template.model_copy(
+            update={"dependencies": Dependencies(view_transform=view)}
+        )
         if params.is_page_manual() and apply_page_box:
             params = params.with_page_box(
                 _page_box_for_target(params.page_box, source_image, target_image)
@@ -672,10 +685,20 @@ def apply_select_content(
         elif params.is_page_disabled() and not target_image.is_empty():
             params = params.with_page_box(PageBox(**target_image.model_dump()))
         elif not old.page_box.is_empty():
-            params = params.with_page_box(old.page_box)
+            params = params.model_copy(
+                update={
+                    "page_box": old.page_box,
+                    "page_drawing": old.drawn_page().placed_in(view),
+                }
+            )
         if params.is_content_manual() and not apply_content_box:
             if known:
-                params = params.with_content_box(old.content_box)
+                params = params.model_copy(
+                    update={
+                        "content_box": old.content_box,
+                        "content_drawing": old.drawn_content().placed_in(view),
+                    }
+                )
         elif (
             params.is_content_manual()
             and not original.page_box.is_empty()

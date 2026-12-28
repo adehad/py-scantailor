@@ -39,6 +39,11 @@ Content and page boxes
 
 .. automodule:: scantailor.filters.select_content.content_box
 
+Drawn boxes
+-----------
+
+.. automodule:: scantailor.filters.select_content.drawn_box
+
 Select content settings
 -----------------------
 

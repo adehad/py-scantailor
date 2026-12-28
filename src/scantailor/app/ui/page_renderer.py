@@ -6,6 +6,7 @@ import weakref
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -44,6 +45,7 @@ from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.filters.deskew.dependencies import DETECTION_SETTINGS
 from scantailor.filters.deskew.params import KEPT_DETECTIONS
 from scantailor.filters.output.params import DistortionModelSpec
+from scantailor.filters.select_content.params import DRAWING_FIELDS
 
 __all__ = [
     "FALLBACK_DPI",
@@ -754,19 +756,19 @@ class _ParamDigests:
             FilterStage.PAGE_LAYOUT: sequence.page_layout_filter.get_params,
             FilterStage.OUTPUT: sequence.output_filter.get_params,
         }
+        unseen_in: dict[FilterStage, Any] = {
+            FilterStage.DESKEW: {
+                "dependencies": set(DETECTION_SETTINGS),
+                **dict.fromkeys(KEPT_DETECTIONS, True),
+            },
+            FilterStage.SELECT_CONTENT: set(DRAWING_FIELDS),
+        }
         detecting: list[str] = []
         for stage, params in params_of.items():
             if stage > end_stage:
                 break
-            unseen = (
-                {
-                    "dependencies": set(DETECTION_SETTINGS),
-                    **dict.fromkeys(KEPT_DETECTIONS, True),
-                }
-                if stage == FilterStage.DESKEW
-                else None
-            )
-            digest.update(params(page_id).model_dump_json(exclude=unseen).encode())
+            seen = params(page_id).model_dump_json(exclude=unseen_in.get(stage))
+            digest.update(seen.encode())
             if stage in _DETECTING_STAGES:
                 detecting.append(digest.hexdigest())
         if end_stage >= FilterStage.PAGE_LAYOUT:

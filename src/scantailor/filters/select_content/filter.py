@@ -13,71 +13,34 @@ from .content_box import ContentBox, PageBox, PhysicalSize
 from .content_finder import ContentDetectionResult, find_content_box
 from .dependencies import Dependencies
 from .detection import ContentDetectionMode, PageDetectionMode
+from .drawn_box import DrawnBox
 from .page_finder import find_page_box
 from .params import Params
 from .settings import Settings
 
-_VIEW_TOLERANCE = 1e-3
 
+def _drawn_page_in_view(
+    drawing: DrawnBox, view: NDArray[np.float64] | None, width: int, height: int
+) -> PageBox:
+    """Return a drawn page box as the view shows it.
 
-def _view_change(
-    stored: Sequence[Sequence[float]], current: NDArray[np.float64] | None
-) -> NDArray[np.float64] | None:
-    """Map from the view the boxes were drawn in to the current view.
+    A box that the view moved is clipped to the image, or replaced by the image
+    when it lands entirely outside.
 
     Args:
-        stored (Sequence[Sequence[float]]): 3x3 source-to-view matrix recorded
-            with the boxes; empty when unknown.
-        current (NDArray[np.float64] | None): 3x3 source-to-view matrix of the
-            image being processed.
-
-    Returns:
-        NDArray[np.float64] | None: 3x3 matrix taking old view pixels to new
-        view pixels, or None when either view is unknown or they are the same.
+        drawing (DrawnBox): The page box as the user drew it.
+        view (NDArray[np.float64] | None): 3x3 source-to-view matrix, or None when
+            unknown.
+        width (int): Width of the view's image in pixels.
+        height (int): Height of the view's image in pixels.
     """
-    if not stored or current is None:
-        return None
-    old = np.asarray(stored, dtype=np.float64)
-    new = np.asarray(current, dtype=np.float64)
-    if old.shape != (3, 3) or new.shape != (3, 3):
-        return None
-    if np.allclose(old, new, atol=_VIEW_TOLERANCE):
-        return None
-    return np.asarray(new @ np.linalg.inv(old), dtype=np.float64)
-
-
-def _mapped_box(box: ContentBox, to_new_view: NDArray[np.float64]) -> ContentBox:
-    """Bounding box of ``box`` after its corners are mapped into the new view."""
-    corners = np.array(
-        [
-            [box.x, box.y, 1.0],
-            [box.right, box.y, 1.0],
-            [box.right, box.bottom, 1.0],
-            [box.x, box.bottom, 1.0],
-        ]
-    )
-    mapped = corners @ to_new_view.T
-    xs, ys = mapped[:, 0], mapped[:, 1]
-    return ContentBox(
-        x=float(xs.min()),
-        y=float(ys.min()),
-        width=float(xs.max() - xs.min()),
-        height=float(ys.max() - ys.min()),
-    )
-
-
-def _mapped_page_box(
-    box: PageBox, to_new_view: NDArray[np.float64], width: int, height: int
-) -> PageBox:
-    """Map a page box into the new view and clip it to the image.
-
-    A box that lands entirely outside the image is replaced by the image.
-    """
-    image = ContentBox(x=0.0, y=0.0, width=float(width), height=float(height))
-    mapped = _mapped_box(box.to_content_box(), to_new_view).intersection(image)
-    if mapped.is_empty():
-        return PageBox.from_image_size(width, height)
-    return PageBox(x=mapped.x, y=mapped.y, width=mapped.width, height=mapped.height)
+    seen = drawing.seen_in(view)
+    if seen != drawing.box:
+        image = ContentBox(width=float(width), height=float(height))
+        seen = seen.intersection(image)
+        if seen.is_empty():
+            seen = image
+    return PageBox(**seen.model_dump())
 
 
 def _made(
@@ -339,10 +302,11 @@ class Filter:
         When ``page_outline`` is given, detection also runs only when the
         stored boxes no longer match the outline and modes they were made
         under (see ``update_needs``); otherwise it runs every time.
-        Hand-drawn boxes stay on the content they were drawn around: when the
-        view has changed since they were drawn (a split cutter or the deskew
-        angle moved), each is mapped from the old view into the new one and
-        then clipped.
+        Hand-drawn boxes stay on the content they were drawn around: each is
+        worked out from its drawing, so any number of changes of the view (a
+        split cutter or the deskew angle moved) and back gives the box that was
+        drawn. The drawing itself is never changed; a manual box stored without
+        one becomes the drawing.
 
         Args:
             image (NDArray[np.uint8] | Callable[[], NDArray[np.uint8]]):
@@ -388,7 +352,11 @@ class Filter:
         else:
             h, w = image.shape[:2]
         outline = [] if page_outline is None else list(page_outline)
-        to_new_view = _view_change(params.dependencies.view_transform, view_transform)
+        view = (
+            []
+            if view_transform is None
+            else np.asarray(view_transform, dtype=np.float64).tolist()
+        )
         update_content, update_page = self.update_needs(page_id, page_outline)
         page_detected = False
         content_detected = False
@@ -411,17 +379,22 @@ class Filter:
         elif params.is_page_disabled():
             page_box = PageBox.from_image_size(w, h)
             params = params.with_page_box(page_box, PageDetectionMode.DISABLED)
-        elif to_new_view is not None and not params.page_box.is_empty():
-            page_box = _mapped_page_box(params.page_box, to_new_view, w, h)
-            params = params.with_page_box(page_box)
+        else:
+            page_drawing = params.drawn_page().placed_in(view)
+            params = params.model_copy(
+                update={
+                    "page_drawing": page_drawing,
+                    "page_box": _drawn_page_in_view(page_drawing, view_transform, w, h),
+                }
+            )
 
-        if (
-            to_new_view is not None
-            and params.is_content_manual()
-            and not params.content_box.is_empty()
-        ):
-            params = params.with_content_box(
-                _mapped_box(params.content_box, to_new_view)
+        if params.is_content_manual():
+            content_drawing = params.drawn_content().placed_in(view)
+            params = params.model_copy(
+                update={
+                    "content_drawing": content_drawing,
+                    "content_box": content_drawing.seen_in(view_transform),
+                }
             )
 
         # Handle content detection
@@ -463,11 +436,7 @@ class Filter:
                         "page_detection_mode": params.page_detection_mode,
                         "fine_tune_corners": params.fine_tune_corners,
                         "rotated_page_outline": outline,
-                        "view_transform": (
-                            []
-                            if view_transform is None
-                            else np.asarray(view_transform, dtype=np.float64).tolist()
-                        ),
+                        "view_transform": view,
                     }
                 ),
             }
