@@ -23,6 +23,8 @@ from scantailor.core.models import Dpi, ImageId, SubPage
 from scantailor.core.project import Project
 from scantailor.core.stage_params import collect_stage_params
 from scantailor.core.stage_sequence import StageSequence
+from scantailor.filters.output.color_options import ColorCommonOptions
+from scantailor.filters.select_content.content_box import ContentBox
 from tests.cli.source_text import add_source_text, write_text_pdf
 
 
@@ -274,6 +276,64 @@ def test_text_of_a_page_turned_by_fix_orientation_lies_on_its_ink(tmp_path, degr
     project.save(project_path)
     export_pdf_file(project_path, exported, "jbig2")
     assert _ink_and_text_box(exported)[1] == pytest.approx(ink, abs=4)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("fill_margins", [True, False])
+def test_export_has_a_word_in_the_margin_only_when_output_shows_it(
+    tmp_path, fill_margins
+):
+    body = [(40, 100 + 16 * row, "words in the body") for row in range(6)]
+
+    def crop_to_body(project, stages):
+        (page,) = project.get_pages()
+        image = project.images[0].metadata
+        scale = image.dpi.horizontal / 72
+        stages.deskew_filter.set_manual_angle(page, 0.0)
+        stages.select_content_filter.set_manual_content(
+            page,
+            ContentBox(
+                x=30 * scale,
+                y=image.height - 200 * scale,
+                width=180 * scale,
+                height=110 * scale,
+            ),
+        )
+        settings = stages.output_filter.settings
+        options = ColorCommonOptions(fill_margins=fill_margins)
+        settings.set_params(page, settings.get_params(page).with_color_common(options))
+
+    lines = [*body, (40, 204, "margin"), (40, 270, "header")]
+    (text,) = texts(_run_and_export(tmp_path, (300, 300), lines, crop_to_body))
+
+    assert text.count("words in the body") == len(body)
+    assert ("margin" in text) is not fill_margins
+    assert "header" not in text
+
+
+@pytest.mark.slow
+def test_each_half_of_a_spread_is_exported_with_its_own_text(tmp_path):
+    rows = [100 + 20 * row for row in range(12)]
+
+    def split_without_filling(project, stages):
+        project.images = [project.images[0].model_copy(update={"num_sub_pages": 2})]
+        settings = stages.output_filter.settings
+        options = ColorCommonOptions(fill_margins=False, fill_offcut=False)
+        for page in project.get_pages():
+            params = settings.get_params(page).with_color_common(options)
+            settings.set_params(page, params)
+
+    # Near enough to the fold for the margin of one half to reach into the other.
+    lines = [
+        *((165, y, "this line is on the left") for y in rows),
+        *((304, y, "this line is on the right") for y in rows),
+    ]
+    left, right = texts(
+        _run_and_export(tmp_path, (600, 400), lines, split_without_filling)
+    )
+
+    assert left.splitlines() == ["this line is on the left"] * len(rows)
+    assert right.splitlines() == ["this line is on the right"] * len(rows)
 
 
 @pytest.mark.slow

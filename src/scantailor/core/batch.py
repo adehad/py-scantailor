@@ -104,6 +104,7 @@ from scantailor.core.stage_params import (
     restore_stages,
 )
 from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.core.text_geometry import SourceArea
 from scantailor.core.transformation import ImageTransformation
 from scantailor.core.worker_log import worker_logging
 from scantailor.core.worker_pool import memory_worker_limit, pool_size, spawn_pool
@@ -173,8 +174,10 @@ class RenderInfo:
             before Fix Orientation; None when not reported.
         dewarp_metrics: What automatic dewarping found, to be noted in the
             page's record; None when it did not run or had nothing to work on.
+        kept_areas: ``PipelineResult.kept_areas``, for placing the page's text.
         rotation_degrees: Clockwise turn Fix Orientation gave the source image.
-            ``transformation`` and ``dewarp`` take its pixels as turned.
+            ``transformation``, ``dewarp`` and ``kept_areas`` take its pixels
+            as turned.
     """
 
     transformation: ImageTransformation
@@ -188,6 +191,7 @@ class RenderInfo:
     seconds: float = 0.0
     source_size: tuple[int, int] | None = None
     dewarp_metrics: DewarpMetrics | None = None
+    kept_areas: tuple[SourceArea, ...] = ()
     rotation_degrees: OrthogonalDegrees = 0
 
 
@@ -1357,6 +1361,7 @@ def _render_page(job: _PageJob) -> tuple[Path, RenderInfo, tuple[Path, ...]]:
             seconds=time.perf_counter() - started,
             source_size=source_size,
             dewarp_metrics=rendered.dewarp_metrics,
+            kept_areas=rendered.kept_areas,
             rotation_degrees=stages.fix_orientation_filter.get_rotation(
                 job.page.image_id
             ).degrees,

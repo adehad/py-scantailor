@@ -12,6 +12,9 @@ from scantailor.core.dewarp_spec import DewarpSpec
 from scantailor.core.models import Dpi, OrthogonalDegrees
 from scantailor.core.transformation import ImageTransformation
 
+# A polygon in source image pixels.
+SourceArea = tuple[tuple[float, float], ...]
+
 
 class TextGeometry(BaseModel):
     """How an output page relates to its source page, as storable plain data.
@@ -32,6 +35,8 @@ class TextGeometry(BaseModel):
         output_dpi: Horizontal and vertical resolution of the output image.
         dewarped: True when the output was dewarped.
         dewarp: How it was dewarped; a dewarped page has text only when given.
+        kept_areas: The output shows the source only inside all of these; empty
+            when that is not known.
         rotation: Clockwise turn Fix Orientation gave the image, in degrees.
     """
 
@@ -45,6 +50,7 @@ class TextGeometry(BaseModel):
     output_dpi: tuple[float, float]
     dewarped: bool = False
     dewarp: DewarpSpec | None = None
+    kept_areas: tuple[SourceArea, ...] = ()
     rotation: OrthogonalDegrees = 0
 
     @classmethod
@@ -55,6 +61,7 @@ class TextGeometry(BaseModel):
         *,
         dewarped: bool = False,
         dewarp: DewarpSpec | None = None,
+        kept_areas: tuple[SourceArea, ...] = (),
         rotation: OrthogonalDegrees = 0,
     ) -> TextGeometry:
         """Capture the geometry of a page from its final transformation."""
@@ -68,6 +75,7 @@ class TextGeometry(BaseModel):
             output_dpi=(output_dpi.horizontal, output_dpi.vertical),
             dewarped=dewarped,
             dewarp=dewarp,
+            kept_areas=kept_areas,
             rotation=rotation,
         )
 
@@ -85,6 +93,7 @@ class TextGeometry(BaseModel):
             output_dpi=self.output_dpi,
             dewarped=self.dewarped,
             dewarp=self.dewarp,
+            kept_areas=self.kept_areas,
             rotation=self.rotation,
         )
 
@@ -109,6 +118,8 @@ class TextLayerJob:
         dewarped (bool): True when the output was dewarped.
         dewarp (DewarpSpec | None): How it was dewarped; without it a dewarped
             page gets no text layer.
+        kept_areas (tuple[tuple[tuple[float, float], ...], ...]): As in
+            ``TextGeometry``.
         rotation (int): As in ``TextGeometry``.
     """
 
@@ -123,4 +134,5 @@ class TextLayerJob:
     output_dpi: tuple[float, float]
     dewarped: bool = False
     dewarp: DewarpSpec | None = None
+    kept_areas: tuple[SourceArea, ...] = ()
     rotation: OrthogonalDegrees = 0
