@@ -6,6 +6,7 @@ and :func:`build_transformation` fills it from stored parameters, without
 detection and without touching pixels, so it is cheap enough for the GUI thread.
 """
 
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -164,6 +165,7 @@ def build_transformation(
     oriented_size: tuple[int, int],
     dpi: Dpi | float,
     through: FilterStage,
+    listed: Collection[FilterStage] = tuple(FilterStage),
 ) -> ImageTransformation:
     """Build the transformation defined by the stages up to ``through``.
 
@@ -179,6 +181,8 @@ def build_transformation(
             trim when the image has one, ``PAGE_SPLIT`` adds the crop to the
             page, ``DESKEW`` adds the rotation and ``PAGE_LAYOUT`` adds the
             crop to the final page.
+        listed (Collection[FilterStage]): The stages of the stage list. The
+            numbers of a stage that is not among them are left out.
 
     Returns:
         ImageTransformation: Maps oriented source pixels to the coordinates the
@@ -190,19 +194,20 @@ def build_transformation(
         transformation_dpi(dpi, orientation.get_rotation(page_id.image_id).degrees),
         trim_area=orientation.trim_crop_area(page_id.image_id, oriented_size),
     )
-    if through >= FilterStage.PAGE_SPLIT:
+    included = [stage for stage in listed if stage <= through]
+    if FilterStage.PAGE_SPLIT in included:
         layout = sequence.page_split_filter.get_params(page_id).page_layout
         if layout is not None:
             area = page_crop_area(layout, page_id.sub_page, oriented_size)
             geometry = replace(geometry, page_area=area)
-    if through >= FilterStage.DESKEW:
+    if FilterStage.DESKEW in included:
         deskew = sequence.deskew_filter.get_params(page_id)
         geometry = replace(
             geometry,
             rotation_deg=deskew.deskew_angle_deg,
             oblique_deg=deskew.oblique_angle_deg,
         )
-    if through >= FilterStage.PAGE_LAYOUT:
+    if FilterStage.PAGE_LAYOUT in included:
         layout_filter = sequence.page_layout_filter
         aggregate = layout_filter.get_aggregate_hard_size()
         frame = PageFrame(

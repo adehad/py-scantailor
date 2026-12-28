@@ -50,6 +50,7 @@ from scantailor.core.kept_scans import (
 from scantailor.core.models import (
     Dpi,
     ImageId,
+    Margins,
     OrthogonalDegrees,
     PageId,
     SubPage,
@@ -74,14 +75,17 @@ from scantailor.core.page_source import (
     shrink_page,
 )
 from scantailor.core.pipeline import (
+    DEFAULT_STAGES,
     DETECTION_DPI,
     SELECT_CONTENT_DPI,
     MeasuredPolarity,
     PipelineOptions,
     PipelineResult,
+    checked_stages,
     detect_geometry,
     hand_over,
     process_page,
+    run_order,
 )
 from scantailor.core.project import (
     FileStamp,
@@ -103,7 +107,11 @@ from scantailor.core.stage_params import (
     collect_stage_params,
     restore_stages,
 )
-from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.core.stage_sequence import (
+    FilterStage,
+    StageSequence,
+)
+from scantailor.core.stages import Stage
 from scantailor.core.text_geometry import SourceArea
 from scantailor.core.transformation import ImageTransformation
 from scantailor.core.worker_log import worker_logging
@@ -619,6 +627,7 @@ def largest_page_bytes(
     pages: Sequence[PageId],
     default_dpi: float = DEFAULT_DPI,
     dpi_overrides: DpiOverrides | None = None,
+    stage_list: Sequence[Stage] = DEFAULT_STAGES,
 ) -> int:
     """Peak memory of the costliest page to render, from its file's header.
 
@@ -642,12 +651,15 @@ def largest_page_bytes(
             ``dpi_overrides`` nor the file defines one.
         dpi_overrides (Mapping[ImageId, Dpi] | None): Project resolutions that
             win over the file's.
+        stage_list (Sequence[Stage]): The stages the batch runs. A page is not
+            cut, turned or given margins by a stage that is not among them.
 
     Returns:
         int: The most the page takes in any of its steps, the largest over
             ``pages``; 0 when no source can be read.
     """
     overrides = dpi_overrides or {}
+    order = run_order(stage_list)
     sources: dict[ImageId, PageSource] = {}
     for path in {page.image_id.file_path for page in pages}:
         try:
@@ -656,6 +668,7 @@ def largest_page_bytes(
             continue
         sources.update((source.image_id, source) for source in listed)
     layout = stages.page_layout_filter
+    has_margins = FilterStage.PAGE_LAYOUT in order
     prices: list[_PagePrice] = []
     for page in pages:
         listed_page = sources.get(page.image_id)
@@ -670,9 +683,9 @@ def largest_page_bytes(
         if params.dewarping.mode == DewarpingMode.AUTO:
             gray_in_output = KEPT_GRAY_BYTES_PER_SCAN_PIXEL * scan_pixels
         page_layout = layout.get_params(page)
-        margins = page_layout.hard_margins_mm
+        margins = page_layout.hard_margins_mm if has_margins else Margins()
         width_mm, height_mm = _deskewed_page_size_mm(
-            stages, page, (source.width, source.height), dpi
+            stages, page, (source.width, source.height), dpi, order
         )
         prices.append(
             _PagePrice(
@@ -681,7 +694,7 @@ def largest_page_bytes(
                     width_mm + margins.left + margins.right,
                     height_mm + margins.top + margins.bottom,
                 ),
-                aligned=page_layout.alignment.aligned_with_others(),
+                aligned=has_margins and page_layout.alignment.aligned_with_others(),
                 dots_per_square_mm=output_dpi.horizontal
                 * output_dpi.vertical
                 / _MM_PER_INCH**2,
@@ -705,7 +718,11 @@ def largest_page_bytes(
 
 
 def _deskewed_page_size_mm(
-    stages: StageSequence, page: PageId, source_size: tuple[int, int], dpi: Dpi
+    stages: StageSequence,
+    page: PageId,
+    source_size: tuple[int, int],
+    dpi: Dpi,
+    order: Sequence[FilterStage],
 ) -> tuple[float, float]:
     """Width and height of the view Deskew leaves of a page.
 
@@ -724,15 +741,16 @@ def _deskewed_page_size_mm(
         orientation.trim_crop_area(page.image_id, oriented_size),
     ):
         xform = build_transformation(
-            stages, page, oriented_size, dpi, FilterStage.DESKEW
+            stages, page, oriented_size, dpi, FilterStage.DESKEW, order
         )
     else:
         deskew = stages.deskew_filter.get_params(page)
+        turns = FilterStage.DESKEW in order
         xform = PageGeometry(
             oriented_size,
             transformation_dpi(dpi, rotation.degrees),
-            rotation_deg=deskew.deskew_angle_deg,
-            oblique_deg=deskew.oblique_angle_deg,
+            rotation_deg=deskew.deskew_angle_deg if turns else 0.0,
+            oblique_deg=deskew.oblique_angle_deg if turns else 0.0,
         ).compose()
     return rect_size_mm(xform, xform.resulting_rect)
 
@@ -955,6 +973,7 @@ class _PhaseConfig:
     black_on_white_detection: BlackOnWhiteDetection = field(
         default_factory=BlackOnWhiteDetection
     )
+    stage_list: tuple[Stage, ...] = DEFAULT_STAGES
 
 
 @dataclass(frozen=True)
@@ -1078,6 +1097,7 @@ def _open_for_detection(
         del loaded
     options = PipelineOptions(
         dpi=effective_dpi(dpi, job.config.default_dpi),
+        stages=job.config.stage_list,
         end_stage=job.config.end_stage,
         black_on_white_detection=job.config.black_on_white_detection,
         source_key=stamp,
@@ -1176,6 +1196,7 @@ class _Detection:
     default_dpi: float
     dpi_overrides: DpiOverrides
     end_stage: FilterStage
+    stage_list: tuple[Stage, ...]
     black_on_white_detection: BlackOnWhiteDetection
     output_records: Mapping[PageId, PageOutputRecord]
     pool: ProcessPoolExecutor
@@ -1214,6 +1235,7 @@ class _Detection:
             default_dpi=self.default_dpi,
             end_stage=self.end_stage,
             black_on_white_detection=self.black_on_white_detection,
+            stage_list=self.stage_list,
         )
 
         def on_outcome(
@@ -1318,6 +1340,7 @@ def _render_page(job: _PageJob) -> tuple[Path, RenderInfo, tuple[Path, ...]]:
         stages = _worker_stages_for(job.config)
         loaded = _load_to_render(job, stages)
         options = PipelineOptions(
+            stages=job.config.stage_list,
             dpi=loaded.resolution(job.config.default_dpi),
             black_on_white_detection=job.config.black_on_white_detection,
             # Taken after the decode, so a file replaced before it has another stamp.
@@ -1410,8 +1433,9 @@ def run_batch(
     black_on_white_detection: BlackOnWhiteDetection | None = None,
     page_lister: PageLister | None = None,
     keep_scans: bool | None = None,
+    stage_list: Sequence[Stage] = DEFAULT_STAGES,
 ) -> BatchResult:
-    """Process pages through the pipeline up to ``end_stage``.
+    """Process pages through the stages of ``stage_list`` up to ``end_stage``.
 
     With ``page_lister``, a batch that goes past Page Split first splits each
     image whose split is not settled and detects the geometry of the pages this
@@ -1421,10 +1445,10 @@ def run_batch(
     that left the list are deleted once every image is split.
 
     Geometry detection runs per page on the worker pool and fills ``stages``
-    with each page's detected parameters. When ``end_stage`` is Output,
-    rendering then reuses the same pool, whose workers receive the effective
+    with each page's detected parameters. When Output is among the stages
+    that run, rendering then reuses the same pool, whose workers receive the effective
     parameters of every page, defaults included, as JSON-compatible data, and
-    write each page as a TIFF. A batch that ends earlier writes no files.
+    write each page as a TIFF. A batch that does not run Output writes no files.
 
     A page whose ``output_records`` entry still matches its settings, its
     source file and its output files is not rendered again; it is reported as
@@ -1476,10 +1500,21 @@ def run_batch(
         keep_scans (bool | None): Whether to keep decoded scans in temporary files
             from the first pass to the second, while there is room; the
             application setting when None.
+        stage_list (Sequence[Stage]): The stages that run, first to last. A
+            stage left out stores nothing and its stored values are not applied.
 
     Returns:
         BatchResult: Written, failed and never-started pages.
+
+    Raises:
+        ValueError: If :func:`~scantailor.core.stages.plan` refuses
+            ``stage_list`` for these pages.
     """
+    stage_list = tuple(stage_list)
+    running = checked_stages(
+        pages, stages, PipelineOptions(stages=stage_list, end_stage=end_stage)
+    )
+    renders = FilterStage.OUTPUT in running
     result = BatchResult()
     compressions = (
         tiff_compressions or ApplicationSettings.get_instance().tiff_compressions
@@ -1504,6 +1539,7 @@ def run_batch(
             tiff_compressions=compressions,
             aggregate_mm=aggregate_mm(),
             measures_polarity=polarity.output,
+            stage_list=stage_list,
         )
 
     out_dir = Path(output_dir)
@@ -1547,7 +1583,9 @@ def run_batch(
     workers = pool_size(max_workers)
 
     def price(batch_pages: Sequence[PageId]) -> int:
-        return largest_page_bytes(stages, batch_pages, default_dpi, dpi_overrides)
+        return largest_page_bytes(
+            stages, batch_pages, default_dpi, dpi_overrides, stage_list
+        )
 
     page_bytes = price(pages)
 
@@ -1572,11 +1610,7 @@ def run_batch(
         keep_scans = ApplicationSettings.get_instance().keep_decoded_scans
     with ExitStack() as stack:
         # Entered before a private pool, so its workers end before the folder goes.
-        folder = (
-            stack.enter_context(scan_folder())
-            if keep_scans and end_stage == FilterStage.OUTPUT
-            else None
-        )
+        folder = stack.enter_context(scan_folder()) if keep_scans and renders else None
         pool = executor or stack.enter_context(spawn_pool(workers))
 
         # Labels follow the pages as given, so a same-named source that the
@@ -1589,6 +1623,7 @@ def run_batch(
             default_dpi=default_dpi,
             dpi_overrides=dpi_overrides or {},
             end_stage=end_stage,
+            stage_list=stage_list,
             black_on_white_detection=polarity,
             output_records=output_records or {},
             pool=pool,
@@ -1600,7 +1635,7 @@ def run_batch(
             scan_folder=folder,
         )
         detected: set[PageId] = set()
-        if page_lister is not None and end_stage > FilterStage.PAGE_SPLIT:
+        if page_lister is not None and FilterStage.PAGE_SPLIT in running[:-1]:
             given = pages
             pages, detected = _split_images(detection, pages, page_lister)
             if pages != given:
@@ -1618,7 +1653,7 @@ def run_batch(
         if folder is not None:
             with logger.contextualize(stage="batch"):
                 logger.info("decoded scans kept: {}", len(list(folder.glob("*"))))
-        if end_stage == FilterStage.OUTPUT:
+        if renders:
             names = output_file_names(pages, layout_direction, labels)
             ready = _fail_pages_that_would_replace_a_scan(
                 {
@@ -1648,6 +1683,7 @@ def run_batch(
                     default_dpi=default_dpi,
                     tiff_compressions=compressions,
                     black_on_white_detection=polarity,
+                    stage_list=stage_list,
                 ),
                 names,
                 out_dir,

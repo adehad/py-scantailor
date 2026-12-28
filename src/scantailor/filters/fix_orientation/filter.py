@@ -153,6 +153,19 @@ class Filter:
         """
         self._settings.set_trim(image_id, trim)
 
+    def turns_or_trims(self, image_id: ImageId) -> bool:
+        """Tell whether this stage changes an image at all.
+
+        Args:
+            image_id (ImageId): The image to look up.
+
+        Returns:
+            bool: True when the image has a rotation or an enabled trim.
+        """
+        return (
+            self.get_rotation(image_id).degrees != 0 or self.get_trim(image_id).enabled
+        )
+
     def trim_crop_area(
         self, image_id: ImageId, oriented_size: tuple[int, int]
     ) -> NDArray[np.float64] | None:

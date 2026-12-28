@@ -89,6 +89,19 @@ def test_deskew_rotates_by_the_stored_angle():
     assert xform.resulting_rect.width > WIDTH
 
 
+def test_the_numbers_of_a_stage_that_is_not_listed_are_left_out():
+    page = _page()
+    sequence = _sequence_with_manual_geometry(page, 3.0)
+    without_deskew = [stage for stage in FilterStage if stage != FilterStage.DESKEW]
+
+    xform = build_transformation(
+        sequence, page, (WIDTH, HEIGHT), DPI, FilterStage.DESKEW, without_deskew
+    )
+
+    assert xform.post_rotation == 0.0
+    assert xform.resulting_rect.width == WIDTH
+
+
 @pytest.mark.parametrize("angle", [0.0, 2.5, -4.0])
 @pytest.mark.parametrize(
     "stage",

@@ -302,26 +302,12 @@ class PipelineOptions:
     def order(self) -> list[FilterStage]:
         """The listed stages in the order they run.
 
-        Margins listed above Deskew runs just after it, because the sheet is
-        laid out in the view Deskew leaves.
+        See :func:`run_order`.
 
         Raises:
-            ValueError: If the list has a stage that is not one of
-                :data:`DEFAULT_STAGES` as declared
-                there. The code that runs is picked by id, so another
-                declaration under a built-in id would be checked as one stage
-                and run as another.
+            ValueError: If the pipeline cannot run a listed stage.
         """
-        unknown = [stage.name for stage in self.stages if stage not in DEFAULT_STAGES]
-        if unknown:
-            msg = f"the pipeline cannot run {', '.join(unknown)}"
-            raise ValueError(msg)
-        order = [_BUILT_IN[stage.id] for stage in self.stages]
-        margins, deskew = FilterStage.PAGE_LAYOUT, FilterStage.DESKEW
-        if margins in order and deskew in order[order.index(margins) :]:
-            order.remove(margins)
-            order.insert(order.index(deskew) + 1, margins)
-        return order
+        return run_order(self.stages)
 
     @property
     def running(self) -> list[FilterStage]:
@@ -943,7 +929,7 @@ def render_from_reduced_source(
     if options.end_stage >= FilterStage.OUTPUT:
         msg = "a reduced source cannot render the Output stage"
         raise ValueError(msg)
-    running = _running([page_id], sequence, options)
+    running = checked_stages([page_id], sequence, options)
     orientation = sequence.fix_orientation_filter
     oriented, rotation = source, 0
     if FilterStage.FIX_ORIENTATION in running:
@@ -1021,10 +1007,12 @@ def _position(order: Sequence[FilterStage], stage: FilterStage) -> int:
     return next((i for i, listed in enumerate(order) if listed > stage), len(order))
 
 
-def _running(
+def checked_stages(
     pages: Iterable[PageId], sequence: StageSequence, options: PipelineOptions
 ) -> list[FilterStage]:
-    """Return the listed stages up to ``options.end_stage``, first to last.
+    """Check a stage list for the pages about to run and return what runs.
+
+    The stages are those of :attr:`PipelineOptions.running`.
 
     Args:
         pages (Iterable[PageId]): Every page the caller is about to run.
@@ -1036,11 +1024,7 @@ def _running(
             for these pages, or the pipeline cannot run a listed stage.
     """
     orientation = sequence.fix_orientation_filter
-    turned = sum(
-        orientation.get_rotation(image_id).degrees != 0
-        or orientation.get_trim(image_id).enabled
-        for image_id in {page.image_id for page in pages}
-    )
+    turned = sum(map(orientation.turns_or_trims, {page.image_id for page in pages}))
     refusals = plan(options.stages, turned_scans=turned).refusals
     if refusals:
         raise ValueError(". ".join(refusal.message for refusal in refusals))
@@ -1084,7 +1068,7 @@ def _run_stages(
         ValueError: If :func:`~scantailor.core.stages.plan` refuses
             ``options.stages`` for this page.
     """
-    running = _running([page_id], sequence, options)
+    running = checked_stages([page_id], sequence, options)
     # ``running`` may end above the start stage and then says nothing of its place.
     first_detecting = _position(options.order, detect_from)
     first_reported = _position(options.order, options.start_stage)
@@ -1824,6 +1808,34 @@ _BUILT_IN = {
 """
 
 
+def run_order(stage_list: Sequence[Stage]) -> list[FilterStage]:
+    """Return the built-in stages a stage list names, in the order they run.
+
+    Margins listed above Deskew runs just after it, because the sheet is laid
+    out in the view Deskew leaves. Lists with the same run order give the same
+    pages.
+
+    Args:
+        stage_list (Sequence[Stage]): The stages, first to last.
+
+    Raises:
+        ValueError: If the list has a stage that is not one of
+            :data:`DEFAULT_STAGES` as declared there.
+            The code that runs is picked by id, so another declaration under a
+            built-in id would be checked as one stage and run as another.
+    """
+    unknown = [stage.name for stage in stage_list if stage not in DEFAULT_STAGES]
+    if unknown:
+        msg = f"the pipeline cannot run {', '.join(unknown)}"
+        raise ValueError(msg)
+    order = [_BUILT_IN[stage.id] for stage in stage_list]
+    margins, deskew = FilterStage.PAGE_LAYOUT, FilterStage.DESKEW
+    if margins in order and deskew in order[order.index(margins) :]:
+        order.remove(margins)
+        order.insert(order.index(deskew) + 1, margins)
+    return order
+
+
 def _settled_polarity(
     state: _PageState,
     page_id: PageId,
@@ -2078,7 +2090,7 @@ def process_batch(
     if options is None:
         options = PipelineOptions()
 
-    running = _running([page_id for _, page_id in images], sequence, options)
+    running = checked_stages([page_id for _, page_id in images], sequence, options)
     if FilterStage.PAGE_LAYOUT in running:
         fix_aggregate_page_size(images, sequence, options)
         detect_from = FilterStage.OUTPUT
@@ -2146,7 +2158,7 @@ def detect_geometry(
     """
     end_stage = options.end_stage
     if end_stage == FilterStage.OUTPUT:
-        order = _running([page_id], sequence, options)
+        order = checked_stages([page_id], sequence, options)
         measuring = order[: _position(order, FilterStage.OUTPUT)]
         if not measuring:
             return None
