@@ -19,7 +19,7 @@ from scantailor.cli.run import run_project
 from scantailor.core.batch import output_file_names
 from scantailor.core.carried_text import records_with_text_geometry
 from scantailor.core.image_io import write_image
-from scantailor.core.models import Dpi, SubPage
+from scantailor.core.models import Dpi, ImageId, SubPage
 from scantailor.core.project import Project
 from tests.cli.source_text import add_source_text, write_text_pdf
 
@@ -67,6 +67,45 @@ def test_tiff_export_before_run_has_nothing_to_copy(
         export_tiff_files(project_path, tmp_path / "tiffs")
 
     assert refused.value.code == ExitCode.NOTHING_TO_EXPORT
+
+
+@pytest.mark.parametrize("target", ["project", "source PDF", "scan", "processed file"])
+def test_pdf_export_never_replaces_a_file_of_the_project(
+    project_path, tmp_path, target
+):
+    write_blank_output(project_path)
+    add_source_text(project_path, tmp_path)
+    project = Project.load(project_path)
+    destination = {
+        "project": project_path,
+        "source PDF": project.pdf_sources[0].pdf_path,
+        "scan": project.images[0].id.file_path,
+        "processed file": project.output_directory / "page_01.tif",
+    }[target]
+    before = destination.read_bytes()
+
+    with pytest.raises(CliError, match="would replace") as refused:
+        export_pdf_file(project_path, destination, "jbig2")
+
+    assert refused.value.code == ExitCode.PROJECT
+    assert destination.read_bytes() == before
+
+
+def test_tiff_export_into_the_folder_of_the_scans_leaves_every_scan_alone(
+    project_path, sample_scans
+):
+    write_blank_output(project_path)
+    project = Project.load(project_path)
+    scan = sample_scans / "page_02.tif"
+    scan.write_bytes(b"the original scan")
+    project.images[1].id = ImageId(file_path=scan)
+    project.save(project_path)
+
+    with pytest.raises(CliError, match=r"page_02\.tif"):
+        export_tiff_files(project_path, sample_scans)
+
+    assert scan.read_bytes() == b"the original scan"
+    assert not (sample_scans / "page_01.tif").exists()
 
 
 def test_pdf_export_of_a_right_to_left_project_says_so_and_starts_with_the_right_half(

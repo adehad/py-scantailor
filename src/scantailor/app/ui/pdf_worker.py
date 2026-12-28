@@ -20,6 +20,7 @@ from scantailor.core.pdf_import import import_pdf
 from scantailor.core.pdf_pool import PdfCancelled
 from scantailor.core.pdf_source import SOURCE_FILE_NAME, PdfSource
 from scantailor.core.project import LayoutDirection
+from scantailor.core.replaced_files import find_overwritten
 from scantailor.core.text_geometry import TextGeometry, TextLayerJob
 from scantailor.core.text_layer import DewarpSpec, TextLayer
 from scantailor.core.transformation import ImageTransformation
@@ -234,7 +235,7 @@ def export_pdf_pages(
         PdfCancelled: If ``cancel`` was set.
         ValueError: If the destination is one of the source PDFs.
     """
-    if any(_same_file(request.out_path, source.pdf_path) for source in request.sources):
+    if find_overwritten([request.out_path], (s.pdf_path for s in request.sources)):
         msg = "The output would replace a source PDF; choose another file name"
         raise ValueError(msg)
     total = len(request.pages)
@@ -315,10 +316,6 @@ def _text_job(source: PdfSource, text: TextRequest | StoredTextRequest) -> TextL
         dewarped=text.dewarped,
         dewarp=text.dewarp,
     )
-
-
-def _same_file(first: Path, second: Path) -> bool:
-    return os.path.normcase(first.resolve()) == os.path.normcase(second.resolve())
 
 
 class _Worker(QtCore.QObject):
