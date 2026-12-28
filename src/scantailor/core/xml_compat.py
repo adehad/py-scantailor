@@ -157,7 +157,7 @@ def import_xml_project(path: Path, content: str) -> XmlProjectImport:
         msg = f"Expected <project> root element, got <{root.tag}>"
         raise ValueError(msg)
 
-    version = _read_version(root)
+    _check_version(root)
 
     base = path.resolve().parent
     output_dir = Path(root.get("outputDirectory", "out"))
@@ -183,7 +183,6 @@ def import_xml_project(path: Path, content: str) -> XmlProjectImport:
         path,
     )
     project = Project(
-        version=version,
         output_directory=output_dir,
         layout_direction=layout_direction,
         images=images,
@@ -237,8 +236,8 @@ def apply_xml_stage_defaults(stages: StageSequence, defaults: XmlStageDefaults) 
     layout.set_guides(defaults.page_layout_guides)
 
 
-def _read_version(root: ET.Element) -> int:
-    """Read and check the project format version.
+def _check_version(root: ET.Element) -> None:
+    """Check that this application reads the project format version.
 
     Raises:
         ValueError: If the version is missing, unreadable, or newer than the
@@ -262,7 +261,6 @@ def _read_version(root: ET.Element) -> int:
     if version < 1:
         msg = f"The project file has an invalid version {version}."
         raise ValueError(msg)
-    return version
 
 
 def _is_rooted(path: str) -> bool:

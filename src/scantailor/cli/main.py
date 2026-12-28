@@ -83,7 +83,9 @@ def _dispatch(args: Namespace) -> BaseModel:
     if command == "run":
         from scantailor.cli.run import run_project
 
-        return run_project(args.project, args.workers, args.keep_scans)
+        return run_project(
+            args.project, args.workers, args.keep_scans, force=args.force
+        )
     if command == "create":
         from scantailor.cli.create import create_project
 
@@ -103,7 +105,9 @@ def _dispatch(args: Namespace) -> BaseModel:
     if command == "options":
         if args.options_command == "show":
             return operations.show_options(args.project)
-        return operations.set_option(args.project, args.name, args.value)
+        return operations.set_option(
+            args.project, args.name, args.value, force=args.force
+        )
     if args.export_kind == "pdf":
         return operations.export_pdf_file(
             args.project,

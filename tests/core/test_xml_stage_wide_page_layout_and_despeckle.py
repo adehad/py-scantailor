@@ -197,8 +197,9 @@ class TestDespeckleFactor:
 
         assert restored == params
 
-    def test_a_stored_factor_without_a_level_derives_the_level(self):
-        params = OutputParams.model_validate({"despeckle_factor": 2.6})
+    @pytest.mark.parametrize("factor", [2.6, "2.6"], ids=["number", "text"])
+    def test_a_stored_factor_without_a_level_derives_the_level(self, factor):
+        params = OutputParams.model_validate({"despeckle_factor": factor})
 
         assert params.despeckle_level is DespeckleLevel.AGGRESSIVE
 

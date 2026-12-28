@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, PrivateAttr
 from scantailor.core.models import ImageId, OrthogonalRotation, PageId
 from scantailor.core.project import StageParamsEntry
 from scantailor.filters.fix_orientation.image_trim import ImageTrim
+from scantailor.filters.fix_orientation.params import Params
 
 
 class Settings(BaseModel):
@@ -155,12 +156,8 @@ class Settings(BaseModel):
         with self._lock:
             rotation = self.rotations.get(image_id)
             trim = self.trims.get(image_id)
-        params: dict[str, Any] = {}
-        if rotation is not None:
-            params.update(rotation.model_dump(mode="json"))
-        if trim is not None:
-            params["trim"] = trim.model_dump(mode="json")
-        return params
+        params = Params(degrees=rotation.degrees if rotation else None, trim=trim)
+        return params.model_dump(mode="json", exclude_none=True)
 
     def load_params(self, image_id: ImageId, params: dict[str, Any]) -> None:
         """Store what :meth:`dump_params` exported for an image.
@@ -174,15 +171,12 @@ class Settings(BaseModel):
             pydantic.ValidationError: If the rotation is not a multiple of 90
                 degrees or the trim is malformed.
         """
-        rotation = (
-            OrthogonalRotation.model_validate(params) if "degrees" in params else None
-        )
-        trim = ImageTrim.model_validate(params["trim"]) if "trim" in params else None
+        stored = Params.model_validate(params)
         with self._lock:
-            if rotation is not None:
-                self.rotations[image_id] = rotation
-            if trim is not None:
-                self._set_trim_locked(image_id, trim)
+            if stored.degrees is not None:
+                self.rotations[image_id] = OrthogonalRotation(degrees=stored.degrees)
+            if stored.trim is not None:
+                self._set_trim_locked(image_id, stored.trim)
 
     def clear(self) -> None:
         """Clear all stored rotations and trims."""

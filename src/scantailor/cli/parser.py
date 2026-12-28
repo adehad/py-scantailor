@@ -8,6 +8,9 @@ from scantailor.core.worker_pool import automatic_workers
 PROGRAM = "scantailor-cli"
 DEFAULT_PDF_DPI = 300
 _AUTOMATIC = "auto"
+_FORCE_SAVE_HELP = (
+    "save the project even if that loses parts this version does not know"
+)
 
 
 def _worker_count(text: str) -> int:
@@ -83,6 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
     set_.add_argument("project", type=Path)
     set_.add_argument("name", help="option name from 'options show'")
     set_.add_argument("value", help="new value; JSON, or plain text")
+    set_.add_argument("--force", action="store_true", help=_FORCE_SAVE_HELP)
 
     run = commands.add_parser(
         "run", help="process every page through all stages and save the project"
@@ -104,6 +108,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="decode each scan twice instead of keeping it in a temporary file "
         "in between",
     )
+    run.add_argument("--force", action="store_true", help=_FORCE_SAVE_HELP)
 
     export = commands.add_parser("export", help="write processed output elsewhere")
     export_kinds = export.add_subparsers(

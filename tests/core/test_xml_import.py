@@ -88,7 +88,6 @@ class TestFixturesLoad:
 
         assert len(imported.project.images) == images
         assert len(imported.project.get_pages()) == pages
-        assert imported.project.version == 3
 
     def test_image_files_resolve_next_to_the_project_file_and_exist(
         self, tmp_path: Path
@@ -138,7 +137,7 @@ class TestFixturesLoad:
         assert import_xml_project_file(project_file) is not None
 
     def test_project_load_picks_up_the_xml_settings(self, tmp_path: Path):
-        project = Project.load(_fixture(tmp_path, "split_and_mixed"))
+        project = Project.load(_fixture(tmp_path, "split_and_mixed")).project
 
         assert set(project.stage_params) == {
             "fix_orientation",
@@ -209,7 +208,6 @@ class TestVersion4:
     def test_version_4_fixture_loads_its_images_pages_and_filters(self, tmp_path: Path):
         imported = _load(tmp_path, "version4")
 
-        assert imported.project.version == 4
         assert len(imported.project.images) == 2
         assert len(imported.project.get_pages()) == 2
         assert set(imported.project.stage_params) >= {"fix_orientation", "deskew"}
@@ -282,7 +280,7 @@ class TestVersion:
         project_file = _fixture(tmp_path, "newer_version")
 
         with pytest.raises(ValueError, match=r"version 5.*newer application"):
-            Project.load(project_file)
+            Project.load(project_file).project
 
     @pytest.mark.parametrize("version", ["1", "2", "3", "4"])
     def test_versions_up_to_the_newest_are_accepted(self, tmp_path: Path, version: str):
@@ -290,7 +288,7 @@ class TestVersion:
 
         project = import_xml_project(tmp_path / "p.ScanTailor", xml).project
 
-        assert project.version == int(version)
+        assert project.images == []
 
     @pytest.mark.parametrize(
         "root",
@@ -1006,11 +1004,11 @@ class TestJsonRoundTrip:
         return project.model_dump(mode="json")["stage_params"]
 
     def test_json_save_and_reload_keeps_every_setting(self, tmp_path: Path):
-        project = Project.load(_fixture(tmp_path, "split_and_mixed"))
+        project = Project.load(_fixture(tmp_path, "split_and_mixed")).project
         saved = tmp_path / "saved.ScanTailor"
 
         project.save(saved)
-        reloaded = Project.load(saved)
+        reloaded = Project.load(saved).project
 
         assert reloaded.stage_params == project.stage_params
         assert reloaded.images == project.images
@@ -1020,10 +1018,10 @@ class TestJsonRoundTrip:
         ].distortion_model.is_defined()
 
     def test_reloaded_settings_reach_the_stage_filters_unchanged(self, tmp_path: Path):
-        project = Project.load(_fixture(tmp_path, "split_and_mixed"))
+        project = Project.load(_fixture(tmp_path, "split_and_mixed")).project
         saved = tmp_path / "saved.ScanTailor"
         project.save(saved)
-        reloaded = Project.load(saved)
+        reloaded = Project.load(saved).project
         stages = StageSequence()
 
         apply_stage_params(stages, reloaded.stage_params)
@@ -1048,7 +1046,7 @@ class TestJsonRoundTrip:
         assert split.page_layout is not None
 
     def test_stages_collect_back_exactly_what_was_imported(self, tmp_path: Path):
-        project = Project.load(_fixture(tmp_path, "split_and_mixed"))
+        project = Project.load(_fixture(tmp_path, "split_and_mixed")).project
         stages = StageSequence()
         apply_stage_params(stages, project.stage_params)
 
@@ -1065,15 +1063,15 @@ class TestJsonRoundTrip:
 
     @pytest.mark.parametrize("name", ["simple", "multipage_tiff"])
     def test_other_fixtures_survive_a_json_round_trip(self, tmp_path: Path, name: str):
-        project = Project.load(_fixture(tmp_path, name))
+        project = Project.load(_fixture(tmp_path, name)).project
         saved = tmp_path / "saved.ScanTailor"
 
         project.save(saved)
 
-        assert Project.load(saved).stage_params == project.stage_params
+        assert Project.load(saved).project.stage_params == project.stage_params
 
     def test_image_ids_in_entries_match_the_project_images(self, tmp_path: Path):
-        project = Project.load(_fixture(tmp_path, "simple"))
+        project = Project.load(_fixture(tmp_path, "simple")).project
 
         known = set(project.image_ids())
         for entries in project.stage_params.values():
@@ -1188,7 +1186,7 @@ class TestProjectFileEncoding:
         monkeypatch.setattr(xml_reader, "_ansi_codepage", lambda: "cp1252")
         project_file = _write_project(tmp_path, "cp1252")
 
-        project = Project.load(project_file)
+        project = Project.load(project_file).project
 
         assert project.images[0].id.file_path.parent.name == "Café"
 
@@ -1225,7 +1223,7 @@ class TestProjectFieldsFromXml:
         saved = tmp_path / "converted.json"
 
         imported.project.save(saved)
-        loaded = Project.load(saved)
+        loaded = Project.load(saved).project
 
         assert (
             imported.output_file_labels.items()

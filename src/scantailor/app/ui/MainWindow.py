@@ -54,6 +54,7 @@ from scantailor.app.ui.dialogs.relinking import RelinkingDialog
 from scantailor.app.ui.dialogs.remove_pages import RemovePagesDialog
 from scantailor.app.ui.dialogs.settings import SettingsDialog
 from scantailor.app.ui.dialogs.split_mode import SplitModeDialog
+from scantailor.app.ui.dialogs.unknown_parts import UnknownPartsDialog
 from scantailor.app.ui.icons import icon
 from scantailor.app.ui.page_renderer import (
     PageRenderer,
@@ -121,7 +122,13 @@ from scantailor.core.image_io import ImageLoadError, list_image_pages
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.page_source import DpiOverrides, dpi_overrides_of
 from scantailor.core.pipeline import OutputExtras
-from scantailor.core.project import ImageInfo, ImageMetadata, LayoutDirection, Project
+from scantailor.core.project import (
+    ImageInfo,
+    ImageMetadata,
+    LayoutDirection,
+    LoadedProject,
+    Project,
+)
 from scantailor.core.recent_projects import RecentProjects
 from scantailor.core.relinker import Relinker, image_directories
 from scantailor.core.settings import ApplicationSettings, Units
@@ -131,6 +138,7 @@ from scantailor.core.stage_params import (
     restore_stages,
 )
 from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.core.unknown_parts import UnknownPart, find_unknown_parts
 from scantailor.core.xml_compat import import_xml_project_file
 from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.filters.output.params import ApplyGroup, DistortionModelSpec
@@ -444,6 +452,7 @@ class MainWindowManager:
         self._render_info: dict[PageId, RenderInfo] = {}
         self.last_pdf_export: PdfExportResult | None = None
         self._modified = False
+        self._file_has_unknown_parts = False
         self._auto_save_timer = QtCore.QTimer(self.ui)
         self._auto_save_timer.setSingleShot(True)
         self._auto_save_timer.setInterval(_AUTO_SAVE_INTERVAL_MS)
@@ -1399,7 +1408,11 @@ class MainWindowManager:
             self._auto_save_timer.start()
 
     def _auto_save_project(self) -> None:
-        """Save the project to its file when auto-save is on and it has one."""
+        """Save the project to its file when auto-save is on and it has one.
+
+        A file with parts this version does not know is left to the user, since
+        saving removes them.
+        """
         if self.project is None or not self.projectFile:
             return
         if self.batch_runner.is_running:
@@ -1409,6 +1422,8 @@ class MainWindowManager:
             return
         self._auto_save_deferred = False
         if not ApplicationSettings.get_instance().auto_save_project:
+            return
+        if self._file_has_unknown_parts:
             return
         self._write_project(pathlib.Path(self.projectFile))
 
@@ -2510,21 +2525,28 @@ class MainWindowManager:
     def open_project_file(self, path: pathlib.Path) -> bool:
         """Open a project file, replacing the current project.
 
-        Image folders that no longer exist are offered for relinking first.
+        The user is asked first when the file has parts this version does not
+        know. Then image folders that no longer exist are offered for relinking.
 
         Args:
             path (pathlib.Path): The project file.
 
         Returns:
             bool: True if the project is now open; False if loading failed or the
-                user cancelled relinking or the save prompt.
+                user cancelled one of the questions.
         """
         _LOG.info(f"Opening project: {path}")
         try:
             xml_import = import_xml_project_file(path)
-            project = xml_import.project if xml_import else Project.load(path)
+            loaded = (
+                LoadedProject(xml_import.project) if xml_import else Project.load(path)
+            )
+            unknown = find_unknown_parts(loaded)
         except (OSError, ValueError, SyntaxError) as error:
             self._warn_cannot_open(path, error)
+            return False
+        project = loaded.project
+        if unknown and not self._opens_anyway(path, unknown, project.written_by):
             return False
         relinker = self._relink_missing_images(project)
         if relinker is None:
@@ -2545,10 +2567,33 @@ class MainWindowManager:
             stages,
             project_file=path,
             modified=dpi_fixed or not relinker.is_empty(),
+            file_has_unknown_parts=bool(unknown),
         )
+        if unknown:
+            _LOG.info(f"Auto-save leaves {path} alone until the user saves it")
         self._remember_project(path)
         _LOG.info(f"Opened project: {path}")
         return True
+
+    def _opens_anyway(
+        self, path: pathlib.Path, unknown: list[UnknownPart], written_by: str | None
+    ) -> bool:
+        """Ask whether to open a project that saving would strip of unknown parts.
+
+        Args:
+            path (pathlib.Path): The project file.
+            unknown (list[UnknownPart]): From ``find_unknown_parts``.
+            written_by (str | None): The version that saved the project, if known.
+
+        Returns:
+            bool: True if the user opens it anyway.
+        """
+        _LOG.warning(
+            f"{path} has parts this version does not know: {[*map(str, unknown)]}"
+        )
+        return self._run_dialog(
+            UnknownPartsDialog(path.name, unknown, written_by, self.ui)
+        )
 
     def _fix_dpi_of_opened_project(self, project: Project) -> bool | None:
         """Ask about stored images whose DPI is undefined or makes them oversized.
@@ -2837,7 +2882,13 @@ class MainWindowManager:
         self._apply_relinker(project, relinker)
         stages = restore_stages(project.stage_defaults, project.stage_params)
         project_file = pathlib.Path(self.projectFile) if self.projectFile else None
-        self._install_project(project, stages, project_file=project_file, modified=True)
+        self._install_project(
+            project,
+            stages,
+            project_file=project_file,
+            modified=True,
+            file_has_unknown_parts=self._file_has_unknown_parts,
+        )
 
     def toggleTwoPageSpreadReadingOrder(self, _checked: bool = False) -> None:
         """Swap which half of a two-page image comes first, in the list and names."""
@@ -3115,6 +3166,7 @@ class MainWindowManager:
         *,
         project_file: pathlib.Path | None,
         modified: bool,
+        file_has_unknown_parts: bool = False,
     ) -> None:
         """Make ``project`` the open project and refresh everything derived from it.
 
@@ -3124,6 +3176,8 @@ class MainWindowManager:
             project_file (pathlib.Path | None): Where the project is stored, or
                 None for one that was never saved.
             modified (bool): Whether the project has unsaved changes.
+            file_has_unknown_parts (bool): Whether saving would remove parts of
+                the file that this version does not know.
         """
         self._discard_panels()
         self.renderer.sources.clear()
@@ -3135,6 +3189,7 @@ class MainWindowManager:
         self._remember_aggregate_size()
         self._list_pages_in_thumbnails(project)
         self.projectFile = str(project_file) if project_file else ""
+        self._file_has_unknown_parts = file_has_unknown_parts
         if not project.pdf_sources:
             found = PdfSource.find(info.id.file_path for info in project.images)
             project.pdf_sources = found
@@ -3263,6 +3318,7 @@ class MainWindowManager:
             return False
         self._saved_state = self._state_snapshot()
         self.modified = False
+        self._file_has_unknown_parts = False
         if project.pdf_sources:
             PdfSource.discard_sidecars(info.id.file_path for info in project.images)
         return True
@@ -3354,6 +3410,7 @@ class MainWindowManager:
         self._render_info = {}
         self.current_page = None
         self._modified = False
+        self._file_has_unknown_parts = False
         self._saved_state = None
         self._update_welcome_panel()
         self._attach_stages()

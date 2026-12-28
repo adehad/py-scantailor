@@ -153,7 +153,7 @@ Choose **File > Open Project ...**, or pick a name from the welcome panel or
 **File > Open Recent**. ScanTailor also opens ScanTailor Advanced project files.
 Saving one replaces it with ScanTailor's own format.
 
-Two problems can stop the opening.
+These problems can stop the opening.
 
 .. list-table::
    :header-rows: 1
@@ -161,12 +161,37 @@ Two problems can stop the opening.
 
    * - Problem
      - What opens
+   * - The file has parts this version does not know
+     - A question that lists them. See :ref:`newer-projects`.
    * - An image folder or the output folder has moved
      - The relinking dialog. See :ref:`relinking`.
    * - An image has no usable resolution
      - The Fix DPI dialog.
 
-Cancelling either dialog leaves the project closed.
+Cancelling any of them leaves the project closed.
+
+.. _newer-projects:
+
+Projects from a newer version
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A newer ScanTailor can store stages, settings and values that this one does not
+know. ScanTailor lists them before it opens the project. **Open Anyway** leaves
+the file as it is and works without those parts, with the default in place of an
+unknown value. **Saving the project makes that permanent**. Auto-save is disabled
+until your first manual save. To keep everything, use the version that
+wrote the project, or copy the file first.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 50 50
+
+   * - ``scantailor-cli`` command
+     - With unknown parts in the project
+   * - ``status``, ``options show``, ``export``
+     - Logs the list and goes on.
+   * - ``run``, ``options set``
+     - Logs the list and stops. Add ``--force`` to go on and save without them.
 
 .. _open-project-argument:
 

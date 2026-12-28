@@ -18,6 +18,6 @@ def test_only_a_light_on_dark_page_stored_without_the_manual_flag_counts_as_chos
     path = tmp_path / "old.ScanTailor"
     path.write_text(json.dumps({"stage_params": {"output": [entry]}}), "utf-8")
 
-    params = Project.load(path).stage_params["output"][0].params
+    params = Project.load(path).project.stage_params["output"][0].params
 
     assert params.get("black_on_white_set_manually") is chosen

@@ -66,7 +66,7 @@ def test_the_saved_project_lists_both_halves_of_the_spread(
 ) -> None:
     run_project(spread_project, max_workers=1)
 
-    pages = Project.load(spread_project).get_pages()
+    pages = Project.load(spread_project).project.get_pages()
     assert [page.sub_page for page in pages] == [SubPage.LEFT_PAGE, SubPage.RIGHT_PAGE]
     status = project_status(spread_project)
     assert status.page_count == 2
@@ -154,7 +154,7 @@ def test_a_rerun_of_an_unsplit_project_leaves_only_the_two_halves(
     ]
     recorded = {
         record.page.sub_page
-        for record in Project.load(spread_and_single_page).output_records
+        for record in Project.load(spread_and_single_page).project.output_records
         if record.page.image_id.file_path.name == "spread.tif"
     }
     assert recorded == {SubPage.LEFT_PAGE, SubPage.RIGHT_PAGE}

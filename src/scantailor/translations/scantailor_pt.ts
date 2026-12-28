@@ -3469,6 +3469,57 @@ Deve removê-los do projeto.</translation>
     </message>
 </context>
 <context>
+    <name>UnknownPartsDialog</name>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="53"/>
+        <source>Open Project</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Abrir projeto</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="83"/>
+        <source>{file} is from a newer version</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{file} é de uma versão mais recente</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="85"/>
+        <source>{file} has parts this version cannot read</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{file} tem partes que esta versão não consegue ler</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="60"/>
+        <source>This version, {version}, cannot read the parts below. The rest opens as usual.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Esta versão, {version}, não consegue ler as partes abaixo. O resto abre como de costume.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="70"/>
+        <source>&lt;b&gt;Opening is safe.&lt;/b&gt; The file stays as it is. Auto-save is disabled until your first manual save.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>&lt;b&gt;Abrir é seguro.&lt;/b&gt; O arquivo permanece como está. O salvamento automático fica desativado até o primeiro salvamento manual.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="96"/>
+        <source>&lt;b&gt;Saving removes these parts for good.&lt;/b&gt; To keep them, use the version that wrote the file or copy the file first.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>&lt;b&gt;Salvar remove estas partes para sempre.&lt;/b&gt; Para mantê-las, use a versão que gravou o arquivo ou copie o arquivo antes.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="100"/>
+        <source>&lt;b&gt;Saving removes these parts for good.&lt;/b&gt; To keep them, use {writer} or copy the file first.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>&lt;b&gt;Salvar remove estas partes para sempre.&lt;/b&gt; Para mantê-las, use {writer} ou copie o arquivo antes.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="108"/>
+        <source>Open Anyway</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Abrir mesmo assim</translation>
+    </message>
+</context>
+<context>
     <name>ZoneContextMenuInteraction</name>
     <message>
         <location filename="../app/ui/image_views/output.py" line="1723"/>
@@ -3568,6 +3619,75 @@ Deve removê-los do projeto.</translation>
         <location filename="../app/ui/image_views/output.py" line="173"/>
         <source>Move the vertex to one of its neighbors to merge them.</source>
         <translation>Mova o vértice para um de seus vizinhos para os unir.</translation>
+    </message>
+</context>
+<context>
+    <name>_PartsTree</name>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="125"/>
+        <source>Setting</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Configuração</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="125"/>
+        <source>In this version</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Nesta versão</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="125"/>
+        <source>Pages</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Páginas</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="149"/>
+        <source>Unknown stage, left out</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Etapa desconhecida, omitida</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="153"/>
+        <source>Whole project</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Projeto inteiro</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="160"/>
+        <source>File format</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Formato do arquivo</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="186"/>
+        <source>{number}, this version reads up to {known}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{number}, esta versão lê até {known}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="190"/>
+        <source>Left out</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Omitido</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="192"/>
+        <source>Unreadable entry left out</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Entrada ilegível omitida</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="194"/>
+        <source>Replaced by the default</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Substituído pelo valor padrão</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="195"/>
+        <source>{value}, replaced by the default</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>{value}, substituído pelo valor padrão</translation>
     </message>
 </context>
 <context>

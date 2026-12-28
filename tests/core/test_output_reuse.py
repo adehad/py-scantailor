@@ -463,7 +463,7 @@ class TestProjectOutputRecords:
         path = tmp_path / "project.json"
 
         project.save(path)
-        loaded = Project.load(path)
+        loaded = Project.load(path).project
 
         assert loaded.output_record_map() == project.output_record_map()
 
@@ -485,7 +485,7 @@ class TestProjectOutputRecords:
         del data["output_records"]
         path.write_text(json.dumps(data), encoding="utf-8")
 
-        assert Project.load(path).output_records == []
+        assert Project.load(path).project.output_records == []
 
     def test_new_records_replace_those_of_the_same_page(self, tmp_path, page):
         project = self._project(page, tmp_path)

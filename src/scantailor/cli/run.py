@@ -10,6 +10,7 @@ from scantailor.cli.project_file import (
     read_project,
     restore_project_stages,
     save_project,
+    warn_of_unknown_parts,
 )
 from scantailor.cli.reports import BatchReport, absolute
 from scantailor.core.models import page_name
@@ -17,7 +18,11 @@ from scantailor.core.worker_pool import pool_size, spawn_pool, start_workers
 
 
 def run_project(
-    project_path: Path, max_workers: int, keep_scans: bool | None = None
+    project_path: Path,
+    max_workers: int,
+    keep_scans: bool | None = None,
+    *,
+    force: bool = False,
 ) -> BatchReport:
     """Process every page of a project through all stages and save the result.
 
@@ -32,11 +37,16 @@ def run_project(
         project_path (pathlib.Path): The project JSON file.
         max_workers (int): Worker processes.
         keep_scans (bool | None): As for ``run_batch``.
+        force (bool): Save even if that removes parts this version does not know.
 
     Returns:
         BatchReport: Counts of written, failed and cancelled pages.
+
+    Raises:
+        CliError: As ``load_project``.
     """
-    project = read_project(project_path)
+    loaded = read_project(project_path)
+    project = loaded.project
     workers = pool_size(max_workers)
     with spawn_pool(workers) as pool:
         start_workers(pool, min(workers, len(project.images)))
@@ -52,6 +62,7 @@ def run_project(
             adopt_stored_page_counts,
         )
 
+        warn_of_unknown_parts(loaded, project_path, refuse_unknown=not force)
         stages = restore_project_stages(project, project_path)
         out_dir = output_directory_of(project, project_path)
         out_dir.mkdir(parents=True, exist_ok=True)

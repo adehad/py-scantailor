@@ -10,7 +10,8 @@ class ExitCode(IntEnum):
         OK: The command completed.
         FAILED: The command ran but some pages failed to process.
         USAGE: The command line could not be parsed (argparse's own code).
-        PROJECT: The project file is missing, unreadable or would be overwritten.
+        PROJECT: The project file is missing, unreadable, would be overwritten or
+            would lose parts this version does not know.
         INPUT: The source folder or PDF is missing, unreadable or has no pages.
         OPTION: A stage option name or value was rejected.
         NOTHING_TO_EXPORT: No processed output exists to export.

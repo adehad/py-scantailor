@@ -76,7 +76,9 @@ def show_options(project_path: Path) -> OptionsReport:
     return OptionsReport(defaults=collect_stage_defaults(stages))
 
 
-def set_option(project_path: Path, name: str, raw_value: str) -> OptionsReport:
+def set_option(
+    project_path: Path, name: str, raw_value: str, *, force: bool = False
+) -> OptionsReport:
     """Change one stage-wide default and save the project.
 
     The value is read as JSON when it parses, otherwise taken as text, so
@@ -86,12 +88,14 @@ def set_option(project_path: Path, name: str, raw_value: str) -> OptionsReport:
         project_path (pathlib.Path): The project JSON file.
         name (str): An option name from show_options.
         raw_value (str): The value as typed on the command line.
+        force (bool): Save even if that removes parts this version does not know.
 
     Returns:
         OptionsReport: The defaults after the change.
 
     Raises:
-        CliError: With ExitCode.OPTION for an unknown name or rejected value.
+        CliError: With ExitCode.OPTION for an unknown name or rejected value,
+            or as ``load_project``.
     """
     known = collect_stage_defaults(StageSequence())
     if name not in known:
@@ -104,7 +108,7 @@ def set_option(project_path: Path, name: str, raw_value: str) -> OptionsReport:
         accepted = ", ".join(_as_typed(choice) for choice in choices)
         msg = f"{name} cannot be {raw_value!r}; accepted values: {accepted}"
         raise CliError(ExitCode.OPTION, msg)
-    project, stages = load_project(project_path)
+    project, stages = load_project(project_path, refuse_unknown=not force)
     try:
         apply_stage_defaults(stages, {name: value})
     except (TypeError, ValueError) as error:

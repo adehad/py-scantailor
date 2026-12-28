@@ -1,7 +1,8 @@
-"""Upgrades of project JSON written by older versions, and the format number.
+"""Upgrades of project JSON written by other versions.
 
-Each migration recognises the old shape by its content, so it leaves data that
-is already current alone. New ones go at the end of ``_MIGRATIONS``.
+A project file holds the number of its format; a file without a number has
+format 0. Each entry of ``_UPGRADES`` takes the data one format further. To change
+the format, add a function at the end.
 """
 
 from collections.abc import Callable
@@ -9,20 +10,30 @@ from typing import Any, Final
 
 ProjectData = dict[str, Any]
 
-# Raise it when older versions must notice that they cannot read the file fully.
-PROJECT_FORMAT: Final = 1
-
 
 def migrate_project_data(data: ProjectData) -> None:
-    """Turn the JSON of any older project into the current shape, in place.
+    """Bring the JSON of a project to ``PROJECT_FORMAT``, in place.
 
-    Malformed parts are left as they are for validation to report.
+    A newer format is left as it is, and so are malformed parts, which validation
+    reports.
 
     Args:
         data (dict[str, Any]): Project data as read from the file.
     """
-    for migrate in _MIGRATIONS:
-        migrate(data)
+    # 1.0.0 opens a file only by this number. It says nothing about the format:
+    # projects imported from ScanTailor Advanced can have the number of that file.
+    data.pop("version", None)
+    stored = data.setdefault("format", 0)
+    if not isinstance(stored, int) or stored >= PROJECT_FORMAT:
+        return
+    for upgrade in _UPGRADES[max(stored, 0) :]:
+        upgrade(data)
+    data["format"] = PROJECT_FORMAT
+
+
+def _to_format_1(data: ProjectData) -> None:
+    _list_the_single_pdf_source(data)
+    _mark_light_on_dark_as_chosen(data)
 
 
 def _list_the_single_pdf_source(data: ProjectData) -> None:
@@ -48,7 +59,6 @@ def _mark_light_on_dark_as_chosen(data: ProjectData) -> None:
             params.setdefault("black_on_white_set_manually", True)
 
 
-_MIGRATIONS: Final[tuple[Callable[[ProjectData], None], ...]] = (
-    _list_the_single_pdf_source,
-    _mark_light_on_dark_as_chosen,
-)
+_UPGRADES: Final[tuple[Callable[[ProjectData], None], ...]] = (_to_format_1,)
+
+PROJECT_FORMAT: Final = len(_UPGRADES)

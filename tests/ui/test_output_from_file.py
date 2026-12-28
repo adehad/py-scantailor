@@ -342,7 +342,7 @@ def test_the_dewarping_note_comes_from_the_record_of_a_saved_project(
     project = project_window.project
     assert project is not None
     project.save(tmp_path / "book.json")
-    saved = Project.load(tmp_path / "book.json").output_record_map()
+    saved = Project.load(tmp_path / "book.json").project.output_record_map()
     project.set_output_records(saved)
     project_window._refresh_written_output()
     visits.open_output()

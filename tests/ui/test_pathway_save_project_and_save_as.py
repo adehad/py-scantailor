@@ -242,6 +242,6 @@ def test_saved_file_loads_as_a_project_with_stage_params(
 
     project_window.actionSaveProjectAs.trigger()
 
-    loaded = Project.load(target)
+    loaded = Project.load(target).project
     assert [entry.page for entry in loaded.stage_params["deskew"]] == [page]
     assert loaded.selected_page == page

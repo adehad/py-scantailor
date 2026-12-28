@@ -18,7 +18,7 @@ from scantailor.app.ui.MainWindow import MainWindowManager
 from scantailor.app.ui.thumbnails import PictureSize
 from scantailor.core.batch import BatchResult, PageDone
 from scantailor.core.models import Dpi, ImageId, Margins, PageId, SubPage
-from scantailor.core.project import ImageMetadata
+from scantailor.core.project import ImageMetadata, Project
 from scantailor.core.propagation import ApplyScope, select_pages
 from scantailor.core.settings import ApplicationSettings
 from scantailor.core.stage_sequence import FilterStage
@@ -1363,6 +1363,21 @@ class TestAutoSave:
         qtbot.waitUntil(target.is_file, timeout=10_000)
         assert not settled_window.modified
         settled_window.renderer.wait_for_done()
+
+    def test_a_detection_made_by_browsing_is_saved(
+        self, settled_window, tmp_path, auto_save_enabled
+    ):
+        window = settled_window
+        target = tmp_path / "auto.ScanTailor"
+        self._arm(window, target)
+        window._write_project(target)
+
+        _switch_stage(window, FilterStage.DESKEW)
+        settle(window)
+        assert not window.modified
+        window._auto_save_project()
+
+        assert Project.load(target).project.stage_params["deskew"]
 
     def test_nothing_is_written_when_auto_save_is_off(
         self,

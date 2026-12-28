@@ -7,8 +7,11 @@ every save, the same way the GUI does it.
 
 from pathlib import Path
 
+from loguru import logger
+
+from scantailor.__about__ import APP_NAME
 from scantailor.cli.errors import CliError, ExitCode
-from scantailor.core.project import Project
+from scantailor.core.project import LoadedProject, Project
 from scantailor.core.stage_params import (
     collect_stage_defaults,
     collect_stage_params,
@@ -17,11 +20,14 @@ from scantailor.core.stage_params import (
 from scantailor.core.stage_sequence import StageSequence
 
 
-def load_project(project_path: Path) -> tuple[Project, StageSequence]:
+def load_project(
+    project_path: Path, *, refuse_unknown: bool = False
+) -> tuple[Project, StageSequence]:
     """Open a project and rebuild its stage settings.
 
     Args:
         project_path (pathlib.Path): The project JSON file.
+        refuse_unknown (bool): As for ``warn_of_unknown_parts``.
 
     Returns:
         tuple[Project, StageSequence]: The project and its stages, with the
@@ -29,20 +35,21 @@ def load_project(project_path: Path) -> tuple[Project, StageSequence]:
 
     Raises:
         CliError: With ExitCode.PROJECT when the file is missing, unreadable or
-            holds values the stages reject.
+            holds broken values without a default, or as ``warn_of_unknown_parts``.
     """
-    project = read_project(project_path)
-    return project, restore_project_stages(project, project_path)
+    loaded = read_project(project_path)
+    warn_of_unknown_parts(loaded, project_path, refuse_unknown=refuse_unknown)
+    return loaded.project, restore_project_stages(loaded.project, project_path)
 
 
-def read_project(project_path: Path) -> Project:
+def read_project(project_path: Path) -> LoadedProject:
     """Open a project without building its stages, which loads the image libraries.
 
     Args:
         project_path (pathlib.Path): The project JSON file.
 
     Returns:
-        Project: The project as stored.
+        LoadedProject: The project and what this version left out of it.
 
     Raises:
         CliError: With ExitCode.PROJECT when the file is missing or unreadable.
@@ -57,6 +64,41 @@ def read_project(project_path: Path) -> Project:
         raise CliError(ExitCode.PROJECT, msg) from error
 
 
+def warn_of_unknown_parts(
+    loaded: LoadedProject, project_path: Path, *, refuse_unknown: bool
+) -> None:
+    """Log what a project holds that saving it with this version would lose.
+
+    Args:
+        loaded (LoadedProject): The project from ``read_project``.
+        project_path (pathlib.Path): Its file, named in the messages.
+        refuse_unknown (bool): Whether to stop the command then, because it
+            would save the project.
+
+    Raises:
+        CliError: With ExitCode.PROJECT when there is such a part and
+            ``refuse_unknown`` is set.
+    """
+    from scantailor.core.unknown_parts import find_unknown_parts
+
+    parts = find_unknown_parts(loaded)
+    if not parts:
+        return
+    writer = loaded.project.written_by
+    logger.warning(
+        "{} was saved by {} and has parts this version does not know:{}",
+        project_path,
+        f"{APP_NAME} {writer}" if writer else "another version",
+        "".join(f"\n  {part}" for part in parts),
+    )
+    if refuse_unknown:
+        msg = (
+            f"saving {project_path} would lose what this version does not know; "
+            "use the version that wrote it, or back it up and pass --force"
+        )
+        raise CliError(ExitCode.PROJECT, msg)
+
+
 def restore_project_stages(project: Project, project_path: Path) -> StageSequence:
     """Build the stages of a project with its saved parameters applied.
 
@@ -68,7 +110,8 @@ def restore_project_stages(project: Project, project_path: Path) -> StageSequenc
         StageSequence: The stages.
 
     Raises:
-        CliError: With ExitCode.PROJECT when the stages reject a stored value.
+        CliError: With ExitCode.PROJECT when a stored value is broken and has no
+            default.
     """
     try:
         return restore_stages(project.stage_defaults, project.stage_params)
