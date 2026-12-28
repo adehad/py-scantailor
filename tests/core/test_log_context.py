@@ -29,13 +29,14 @@ def _records_with(records: list[dict[str, Any]], message: str) -> list[dict[str,
 def test_a_line_logged_inside_a_stage_carries_the_page_and_the_stage(
     monkeypatch: pytest.MonkeyPatch, log_records: list[dict[str, Any]]
 ) -> None:
-    deskew = pipeline._process_deskew
+    process_stage = pipeline._process_stage
 
     def logging_deskew(*args: Any, **kwargs: Any) -> dict:
-        logger.debug("inside deskew")
-        return deskew(*args, **kwargs)
+        if FilterStage.DESKEW in args:
+            logger.debug("inside deskew")
+        return process_stage(*args, **kwargs)
 
-    monkeypatch.setattr(pipeline, "_process_deskew", logging_deskew)
+    monkeypatch.setattr(pipeline, "_process_stage", logging_deskew)
     page = PageId(
         image_id=ImageId(file_path=Path("books/scan07.tif")),
         sub_page=SubPage.LEFT_PAGE,

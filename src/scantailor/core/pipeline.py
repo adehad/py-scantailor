@@ -1,47 +1,69 @@
 """Pipeline execution for the ScanTailor filter chain.
 
-This module provides functions to execute the 6-stage filter pipeline
-on images, processing them through each stage in sequence.
+This module provides functions to execute the filter pipeline on images,
+processing them through each stage in sequence. The built-in stages are
+functions here, declared with :func:`~scantailor.core.stages.stage`.
 
-The pipeline stages are:
-1. Fix Orientation - Apply orthogonal rotation
-2. Page Split - Crop to the selected sub-page
-3. Deskew - Rotate by the detected or manual skew angle
-4. Select Content - Detect content and page boundaries
-5. Page Layout - Apply margins and alignment, fixing the final page size
-6. Output - Generate final output with binarization
+The built-in stages, in the order a new project runs them:
 
-Stages 2, 3 and 5 only store numbers. After each, the page's transformation is
-composed again from all the numbers so far (see
-:mod:`scantailor.core.page_geometry`). Pixels are resampled from the oriented
-source image through it, either to give a later stage something to detect on or to
-produce the result.
+- Fix Orientation - Apply orthogonal rotation
+- Page Split - Crop to the selected sub-page
+- Deskew - Rotate by the detected or manual skew angle
+- Select Content - Detect content and page boundaries
+- Page Layout - Apply margins and alignment, fixing the final page size
+- Output - Generate final output with binarization
+
+:attr:`PipelineOptions.stages` lists the stages that run and their order. A
+stage that places the page returns a
+:class:`~scantailor.core.stages.Transformation`, which goes into the page's
+geometry. After each, the page's transformation is composed again from all the
+numbers so far (see :mod:`scantailor.core.page_geometry`). Pixels are resampled
+from the oriented source image through it, either to give a later stage
+something to detect on or to produce the result.
 """
 
 import pickle
 import time
-from collections.abc import Callable, Hashable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
 from loguru import logger
 from numpy.typing import NDArray
+from pydantic import ConfigDict, Field
 
 from scantailor.core.black_on_white_estimator import is_black_on_white
 from scantailor.core.debug_images import DebugImages
 from scantailor.core.estimate_background import working_size
 from scantailor.core.models import Dpi, OrthogonalDegrees, PageId, SubPage, page_name
 from scantailor.core.page_geometry import (
-    PageFrame,
     PageGeometry,
     page_crop_area,
-    selection_rects,
     transformation_dpi,
 )
 from scantailor.core.settings import BlackOnWhiteDetection
 from scantailor.core.sheet_area import SheetArea, SheetCut
 from scantailor.core.stage_summary import summarize_stage
+from scantailor.core.stages import (
+    ContentArea,
+    OutputPage,
+    PageRun,
+    Polygon,
+    Prefers,
+    Scan,
+    Scope,
+    Sheet,
+    Skew,
+    SplitLine,
+    Stage,
+    StageOutput,
+    Transformation,
+    Turn,
+    arguments,
+    plan,
+)
+from scantailor.core.stages import stage as declared_stage
 from scantailor.core.text_geometry import SourceArea
 from scantailor.core.transformation import (
     ImageTransformation,
@@ -61,6 +83,7 @@ from scantailor.dewarping.page_dewarper import (
     dewarper_from_polylines,
 )
 from scantailor.filters.deskew.dependencies import Dependencies as DeskewDependencies
+from scantailor.filters.fix_orientation.filter import turned_upright
 from scantailor.filters.fix_orientation.image_trim import merge_with_trim
 from scantailor.filters.output.dewarping_options import DewarpingMode
 from scantailor.filters.output.generator import (
@@ -201,13 +224,21 @@ class OutputMemo:
     last: OutputSteps | None = None
 
 
-@dataclass
+@dataclass(kw_only=True)
 class PipelineOptions:
     """Options for pipeline execution.
 
     Attributes:
-        start_stage: First stage to execute (default: FIX_ORIENTATION).
-        end_stage: Last stage to execute (default: OUTPUT).
+        stages: The stages that run, first to last. A list that
+            :func:`~scantailor.core.stages.plan` refuses raises
+            :class:`ValueError`. A stage left out stores nothing and its stored
+            values are not applied.
+        start_stage: First stage to report (default: FIX_ORIENTATION).
+        end_stage: Last stage to execute (default: OUTPUT). When ``stages``
+            leaves either out, its place is that of the next listed
+            stage the built-in order puts after it, so a left-out end stage
+            stops the run before that stage. That is no error, because the
+            defaults name stages a list may drop.
         dpi: Resolution of the image as decoded, before Fix Orientation; a
             number means the same on both axes. The views after Fix
             Orientation are resampled to square pixels at the smaller axis's.
@@ -243,6 +274,7 @@ class PipelineOptions:
             ``source_key``.
     """
 
+    stages: tuple[Stage, ...] = field(default_factory=lambda: DEFAULT_STAGES)
     start_stage: FilterStage = FilterStage.FIX_ORIENTATION
     end_stage: FilterStage = FilterStage.OUTPUT
     dpi: Dpi | float = 300.0
@@ -265,6 +297,37 @@ class PipelineOptions:
     def debug_images_for(self, stage: FilterStage) -> DebugImages | None:
         """Return where ``stage`` records its intermediate images, or None."""
         return self.debug_images if stage == self.end_stage else None
+
+    @property
+    def order(self) -> list[FilterStage]:
+        """The listed stages in the order they run.
+
+        Margins listed above Deskew runs just after it, because the sheet is
+        laid out in the view Deskew leaves.
+
+        Raises:
+            ValueError: If the list has a stage that is not one of
+                :data:`DEFAULT_STAGES` as declared
+                there. The code that runs is picked by id, so another
+                declaration under a built-in id would be checked as one stage
+                and run as another.
+        """
+        unknown = [stage.name for stage in self.stages if stage not in DEFAULT_STAGES]
+        if unknown:
+            msg = f"the pipeline cannot run {', '.join(unknown)}"
+            raise ValueError(msg)
+        order = [_BUILT_IN[stage.id] for stage in self.stages]
+        margins, deskew = FilterStage.PAGE_LAYOUT, FilterStage.DESKEW
+        if margins in order and deskew in order[order.index(margins) :]:
+            order.remove(margins)
+            order.insert(order.index(deskew) + 1, margins)
+        return order
+
+    @property
+    def running(self) -> list[FilterStage]:
+        """The stages of :attr:`order` up to :attr:`end_stage`."""
+        order, end = self.order, self.end_stage
+        return order[: _position(order, end) + (end in order)]
 
 
 class _PageState:
@@ -329,11 +392,8 @@ class _PageState:
             (width, height), transformation_dpi(dpi, rotation_degrees)
         )
         self._xform: ImageTransformation | None = None
-        # Content rectangle in source coordinates, set by the page layout stage;
-        # kept there because the later transformation changes the view's frame.
-        # Without content it is Page Layout's stand-in, a speck at the page's
-        # centre, which tells Output to leave the page blank.
-        self.content_polygon_source: NDArray[np.float64] | None = None
+        # What each stage that ran returned, by stage id, in the order they ran.
+        self.outputs: dict[str, tuple[StageOutput, ...]] = {}
 
     @property
     def xform(self) -> ImageTransformation:
@@ -438,7 +498,6 @@ class _PageState:
             self._set_source(lambda: turn(deferred()))
         self._rotation_degrees = rotation_degrees
         width, height = self._decoded_size
-        self.content_polygon_source = None
         self._source_gray = None
         self._forget_polarity()
         self.store(
@@ -457,7 +516,7 @@ class _PageState:
         views = {"_view", "_gray_view", "_gray_cut", "_detection_views"}
         pixels = {"_source", "_deferred", "_source_gray"} | views
         measured = {"_outside_masks", "_black_on_white", "_polarity_recorded"}
-        skipped = pixels | measured | {"_owns_source", "stored", "_xform"}
+        skipped = pixels | measured | {"_owns_source", "stored", "_xform", "outputs"}
         held = {k: v for k, v in vars(self).items() if k not in skipped}
         return pickle.dumps((self.xform, held))
 
@@ -740,6 +799,35 @@ def _read_only(image: NDArray[np.uint8]) -> NDArray[np.uint8]:
     return view
 
 
+class ScanViews(Scan, provided=True):
+    """The scan as the pipeline holds it for one page.
+
+    It gives a stage the scan's pixels and the views of the page as the stages
+    above placed it. It holds no array itself, so the pixels are freed when the
+    pipeline lets go of them.
+    """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    state: _PageState = Field(exclude=True, repr=False)
+    """The pixels and the views."""
+
+
+class _Rendered(OutputPage):
+    """The page Output rendered, with what the render found out on the way."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    content: NDArray[np.float64] | None = Field(default=None, exclude=True)
+    """The outline Output took as the content, in the scan's pixels."""
+    result: OutputResult | None = Field(default=None, exclude=True)
+    """The rendered page; None when the run only detects."""
+    distortion_model: DistortionModelSpec | None = None
+    extras: OutputExtras | None = Field(default=None, exclude=True)
+    dewarp_metrics: DewarpMetrics | None = None
+    auto_zones: AutoPictureZones | None = None
+
+
 def hand_over(image: NDArray[np.uint8]) -> Callable[[], NDArray[np.uint8]]:
     """Wrap an image so that ``process_page`` can free it during the render.
 
@@ -855,19 +943,23 @@ def render_from_reduced_source(
     if options.end_stage >= FilterStage.OUTPUT:
         msg = "a reduced source cannot render the Output stage"
         raise ValueError(msg)
+    running = _running([page_id], sequence, options)
     orientation = sequence.fix_orientation_filter
-    oriented = orientation.process_image(source, page_id.image_id)
+    oriented, rotation = source, 0
+    if FilterStage.FIX_ORIENTATION in running:
+        oriented = orientation.process_image(source, page_id.image_id)
+        rotation = orientation.get_rotation(page_id.image_id).degrees
     full_width, full_height = full_size
-    if orientation.get_rotation(page_id.image_id).degrees % 180:
+    if rotation % 180:
         full_width, full_height = full_height, full_width
     # Zero strides: the geometry only reads the full-size source's shape.
-    stand_in = np.broadcast_to(np.uint8(0), (full_height, full_width))
-    rotation = orientation.get_rotation(page_id.image_id).degrees
-    state = _PageState(stand_in, options.dpi, rotation)
-    _apply_trim(state, page_id, sequence)
-    for stage in FilterStage:
-        if FilterStage.FIX_ORIENTATION < stage <= options.end_stage:
-            _process_stage(state, page_id, sequence, stage, options, detect=False)
+    turned = np.broadcast_to(np.uint8(0), (full_height, full_width))
+    state = _PageState(np.broadcast_to(np.uint8(0), full_size[::-1]), options.dpi)
+    stored_only = replace(
+        options, detect_only=False, orient=lambda _image, _degrees: turned
+    )
+    for stage in running:
+        _process_stage(state, page_id, sequence, stage, stored_only, detect=False)
     source_scale = (oriented.shape[1] / full_width, oriented.shape[0] / full_height)
     return _resample_reduced(oriented, source_scale, state.xform, fit)
 
@@ -918,6 +1010,43 @@ def _resample_reduced(
     return result, full_size
 
 
+def _position(order: Sequence[FilterStage], stage: FilterStage) -> int:
+    """Return the index of a stage in a list.
+
+    A stage the list leaves out takes the index of the first listed stage that
+    the built-in order puts after it, or the list's length when there is none.
+    """
+    if stage in order:
+        return order.index(stage)
+    return next((i for i, listed in enumerate(order) if listed > stage), len(order))
+
+
+def _running(
+    pages: Iterable[PageId], sequence: StageSequence, options: PipelineOptions
+) -> list[FilterStage]:
+    """Return the listed stages up to ``options.end_stage``, first to last.
+
+    Args:
+        pages (Iterable[PageId]): Every page the caller is about to run.
+        sequence (StageSequence): Stages holding the pages' turns and trims.
+        options (PipelineOptions): The stage list and where the run ends.
+
+    Raises:
+        ValueError: If :func:`~scantailor.core.stages.plan` refuses the list
+            for these pages, or the pipeline cannot run a listed stage.
+    """
+    orientation = sequence.fix_orientation_filter
+    turned = sum(
+        orientation.get_rotation(image_id).degrees != 0
+        or orientation.get_trim(image_id).enabled
+        for image_id in {page.image_id for page in pages}
+    )
+    refusals = plan(options.stages, turned_scans=turned).refusals
+    if refusals:
+        raise ValueError(". ".join(refusal.message for refusal in refusals))
+    return options.running
+
+
 def _run_stages(
     image: NDArray[np.uint8] | Callable[[], NDArray[np.uint8]],
     page_id: PageId,
@@ -950,10 +1079,18 @@ def _run_stages(
 
     Returns:
         PipelineResult for the stages from options.start_stage on.
+
+    Raises:
+        ValueError: If :func:`~scantailor.core.stages.plan` refuses
+            ``options.stages`` for this page.
     """
+    running = _running([page_id], sequence, options)
+    # ``running`` may end above the start stage and then says nothing of its place.
+    first_detecting = _position(options.order, detect_from)
+    first_reported = _position(options.order, options.start_stage)
     # The stages that only detect read the gray alone; a rendered view and
     # Output read the colour source.
-    only_detects = not render and options.end_stage < FilterStage.OUTPUT
+    only_detects = not render and FilterStage.OUTPUT not in running
     # Stages read the source and never write it, so a read-only view stands in
     # for a copy of the caller's page.
     source = image
@@ -976,46 +1113,37 @@ def _run_stages(
     output_image: NDArray[np.uint8] | None = None
     output_dpi: Dpi | None = None
     split: SplitImages | None = None
-    distortion_model: DistortionModelSpec | None = None
-    extras: OutputExtras | None = None
-    dewarp_metrics: DewarpMetrics | None = None
-    auto_zones: AutoPictureZones | None = None
+    rendered = _Rendered()
     kept_areas: tuple[SourceArea, ...] = ()
 
     with logger.contextualize(page=page_name(page_id)):
-        for stage in FilterStage:
-            if stage > options.end_stage:
-                break
-            detect = stage >= detect_from
+        for position, stage in enumerate(running):
+            detect = position >= first_detecting
             if options.should_cancel is not None and options.should_cancel():
                 raise PipelineCancelled
 
             with logger.contextualize(stage=stage.name.lower()):
                 started = time.perf_counter()
-                if stage == FilterStage.OUTPUT:
-                    (
-                        stage_meta,
-                        generated,
-                        distortion_model,
-                        extras,
-                        dewarp_metrics,
-                        auto_zones,
-                    ) = _process_output(state, page_id, sequence, options)
-                    if generated is not None:
-                        output_image = generated.image
-                        split = generated.split
-                        params = sequence.output_filter.get_params(page_id)
-                        output_dpi = params.output_dpi
-                        kept_areas = _kept_areas(state, params)
-                else:
-                    stage_meta = _process_stage(
-                        state, page_id, sequence, stage, options, detect
-                    )
-                if stage < options.start_stage:
+                stage_meta = _process_stage(
+                    state, page_id, sequence, stage, options, detect
+                )
+                for value in state.outputs[_listed(stage, options).id]:
+                    if isinstance(value, _Rendered):
+                        rendered = value
+                if rendered.result is not None and output_image is None:
+                    output_image = rendered.result.image
+                    split = rendered.result.split
+                    params = sequence.output_filter.get_params(page_id)
+                    output_dpi = params.output_dpi
+                    kept_areas = _kept_areas(state, params, rendered.content)
+                if position < first_reported:
                     continue
                 if not render or stage == options.end_stage:
                     _log_stage(
-                        stage, stage_meta, dewarp_metrics, time.perf_counter() - started
+                        stage,
+                        stage_meta,
+                        rendered.dewarp_metrics,
+                        time.perf_counter() - started,
                     )
             stages_completed.append(stage)
             if stage_meta:
@@ -1037,21 +1165,22 @@ def _run_stages(
         dpi=output_dpi,
         split=split,
         transformation=state.xform,
-        distortion_model=distortion_model,
-        output_extras=extras,
-        dewarp_metrics=dewarp_metrics,
-        auto_picture_zones=auto_zones,
+        distortion_model=rendered.distortion_model,
+        output_extras=rendered.extras,
+        dewarp_metrics=rendered.dewarp_metrics,
+        auto_picture_zones=rendered.auto_zones,
         polarity=state.measured_polarity(options.source_key),
         kept_areas=kept_areas,
     )
 
 
-def _kept_areas(state: _PageState, params: Params) -> tuple[SourceArea, ...]:
+def _kept_areas(
+    state: _PageState, params: Params, content: NDArray[np.float64] | None
+) -> tuple[SourceArea, ...]:
     """Return the areas the output shows the source inside of, in source pixels."""
     # Resampling whitens what lies outside the page's outline, whatever Output fills.
     outline = state.xform.resulting_pre_crop_area
     areas = [state.xform.map_polygon_back(outline)]
-    content = state.content_polygon_source
     if RenderParams.from_params(params).fill_margins and content is not None:
         blank = encloses_no_pixel(state.to_view(content))
         areas.append(content[:0] if blank else content)
@@ -1085,7 +1214,11 @@ def _process_stage(
     options: PipelineOptions,
     detect: bool,
 ) -> dict:
-    """Process a single stage of the pipeline.
+    """Run one stage: call its function and take what it returns.
+
+    The function's parameters get the values the stages above returned. A
+    :class:`~scantailor.core.stages.Transformation` it returns is placed on the
+    page's geometry, and every value is kept for the stages below.
 
     Args:
         state: Source pixels and the geometry stored so far.
@@ -1098,81 +1231,75 @@ def _process_stage(
     Returns:
         Stage metadata.
     """
-    if stage == FilterStage.FIX_ORIENTATION:
-        return _process_fix_orientation(state, page_id, sequence, options)
-    if stage == FilterStage.PAGE_SPLIT:
-        return _process_page_split(state, page_id, sequence, options, detect)
-    if stage == FilterStage.DESKEW:
-        return _process_deskew(state, page_id, sequence, options, detect)
-    if stage == FilterStage.SELECT_CONTENT:
-        return _process_select_content(state, page_id, sequence, options, detect)
-    return _process_page_layout(state, page_id, sequence, options)
-
-
-def _process_fix_orientation(
-    state: _PageState,
-    page_id: PageId,
-    sequence: StageSequence,
-    options: PipelineOptions,
-) -> dict:
-    """Process the Fix Orientation stage.
-
-    The rotation is applied to the pixels directly: an orthogonal rotation is
-    lossless, and every later stage then works in the upright image's coordinates.
-    The manual trim becomes the transformation's first crop, which Page Split
-    narrows further.
-    """
-    filter_ = sequence.fix_orientation_filter
-    rotation = filter_.get_rotation(page_id.image_id)
-    metadata: dict[str, object] = {"rotation_degrees": rotation.degrees}
-
-    if not options.detect_only:
-
-        def turn(source: NDArray[np.uint8]) -> NDArray[np.uint8]:
-            if options.orient is None:
-                return filter_.process_image(source, page_id.image_id)
-            return options.orient(source, rotation.degrees)
-
-        state.turn_source(turn, rotation.degrees)
-        trim_area = _apply_trim(state, page_id, sequence)
-        if trim_area is not None:
-            metadata["trim_area"] = trim_area.tolist()
-    return metadata
-
-
-def _apply_trim(
-    state: _PageState, page_id: PageId, sequence: StageSequence
-) -> NDArray[np.float64] | None:
-    """Crop the oriented source to Fix Orientation's manual trim, if there is one.
-
-    Returns:
-        The trimmed region in oriented source pixels, or None without a trim.
-    """
-    width, height = state.full_size
-    trim_area = sequence.fix_orientation_filter.trim_crop_area(
-        page_id.image_id, (width, height)
+    declared = _listed(stage, options)
+    run = PageRun(
+        page_id=page_id,
+        settings=sequence,
+        options=options,
+        detect=detect,
+        geometry=state.stored,
     )
-    if trim_area is not None:
-        state.store(replace(state.stored, trim_area=trim_area))
-    return trim_area
+    returned = declared(
+        **arguments(declared, run, ScanViews(state=state), state.outputs)
+    )
+    values = returned if isinstance(returned, tuple) else (returned,)
+    state.outputs[declared.id] = tuple(v for v in values if isinstance(v, StageOutput))
+    for value in state.outputs[declared.id]:
+        if isinstance(value, Turn):
+            if options.detect_only:
+                continue
+            _turn_pixels(state, value, options)
+        if isinstance(value, Transformation):
+            placed = value.place(state.stored)
+            if placed is not state.stored:
+                state.store(placed)
+    return run.metadata
 
 
-def _process_page_split(
-    state: _PageState,
-    page_id: PageId,
-    sequence: StageSequence,
-    options: PipelineOptions,
-    detect: bool,
-) -> dict:
-    """Process the Page Split stage, cropping to this page's region."""
-    filter_ = sequence.page_split_filter
-    dbg = options.debug_images_for(FilterStage.PAGE_SPLIT)
-    rotation_degrees = sequence.fix_orientation_filter.get_rotation(
-        page_id.image_id
-    ).degrees
+def _listed(stage: FilterStage, options: PipelineOptions) -> Stage:
+    """Return the listed stage that a built-in stage's number stands for."""
+    return next(each for each in options.stages if _BUILT_IN[each.id] == stage)
+
+
+def _turn_pixels(state: _PageState, turn: Turn, options: PipelineOptions) -> None:
+    """Turn the scan's pixels, which loses nothing.
+
+    Every later stage then works in the upright image's coordinates.
+    """
+    orient = options.orient or turned_upright
+    state.turn_source(lambda source: orient(source, turn.degrees), turn.degrees)
+
+
+@declared_stage(id="st-fix-orientation", name="Fix Orientation", scope=Scope.SCAN)
+def fix_orientation(run: PageRun) -> Turn:
+    """Return the turn and the trim stored for the page's scan.
+
+    The trim becomes the transformation's first crop, which Split Pages narrows
+    further.
+    """
+    filter_ = run.settings.fix_orientation_filter
+    image_id = run.page_id.image_id
+    rotation = filter_.get_rotation(image_id)
+    run.metadata["rotation_degrees"] = rotation.degrees
+    width, height = rotation.rotate_dimensions(*run.geometry.oriented_size)
+    trim_area = filter_.trim_crop_area(image_id, (round(width), round(height)))
+    if trim_area is None:
+        return Turn(degrees=rotation.degrees)
+    if not run.options.detect_only:
+        run.metadata["trim_area"] = trim_area.tolist()
+    return Turn(degrees=rotation.degrees, trim=_polygon(trim_area))
+
+
+@declared_stage(id="st-split-pages", name="Split Pages", scope=Scope.SCAN)
+def split_pages(run: PageRun, scan: ScanViews, turn: Turn | None) -> SplitLine:
+    """Find or read the scan's layout and return this page's region of it."""
+    state, page_id, detect = scan.state, run.page_id, run.detect
+    filter_ = run.settings.page_split_filter
+    dbg = run.options.debug_images_for(FilterStage.PAGE_SPLIT)
+    rotation_degrees = 0 if turn is None else turn.degrees
 
     width, height = state.full_size
-    trim_area = state.stored.trim_area
+    trim_area = run.geometry.trim_area
     detected = False
     if detect and not filter_.keeps_stored_layout(
         page_id, (width, height), rotation_degrees, trim_area
@@ -1199,13 +1326,12 @@ def _process_page_split(
         )
 
     params = filter_.get_params(page_id)
-    metadata: dict[str, object] = {
-        "layout_type": params.layout_type.value,
-        "is_manual": params.is_manual(),
-    }
+    metadata = run.metadata
+    metadata["layout_type"] = params.layout_type.value
+    metadata["is_manual"] = params.is_manual()
 
     if params.page_layout is None:
-        return metadata
+        return SplitLine()
 
     metadata["num_sub_pages"] = params.page_layout.num_sub_pages
     metadata["page_layout"] = params.page_layout.layout_type.value
@@ -1218,11 +1344,10 @@ def _process_page_split(
             page_id.sub_page,
             params.page_layout.layout_type,
         )
-        return metadata
+        return SplitLine()
 
-    state.store(replace(state.stored, page_area=area))
     metadata["crop_area"] = merge_with_trim(area, trim_area).tolist()
-    return metadata
+    return SplitLine(page_area=_polygon(area))
 
 
 def _cutters_x(layout: PageLayout) -> list[tuple[float, float]]:
@@ -1235,18 +1360,14 @@ def _cutters_x(layout: PageLayout) -> list[tuple[float, float]]:
     return spans
 
 
-def _process_deskew(
-    state: _PageState,
-    page_id: PageId,
-    sequence: StageSequence,
-    options: PipelineOptions,
-    detect: bool,
-) -> dict:
-    """Process the Deskew stage, rotating by the correction angle."""
-    filter_ = sequence.deskew_filter
+@declared_stage(id="st-deskew", name="Deskew", scope=Scope.PAGE)
+def deskew(run: PageRun, scan: ScanViews, turn: Turn | None) -> Skew:
+    """Find or read the angles that straighten the page."""
+    state, page_id, options, detect = scan.state, run.page_id, run.options, run.detect
+    filter_ = run.settings.deskew_filter
     dependencies = DeskewDependencies.of(
         state.xform.pre_crop_area,
-        sequence.fix_orientation_filter.get_rotation(page_id.image_id).degrees,
+        0 if turn is None else turn.degrees,
         dpi=state.dpi.horizontal,
         measures_polarity=options.black_on_white_detection.enabled,
     )
@@ -1282,20 +1403,18 @@ def _process_deskew(
             params = recorded
         else:
             params = filter_.get_params(page_id)
-    state.store(
-        replace(
-            state.stored,
-            rotation_deg=params.deskew_angle_deg,
-            oblique_deg=params.oblique_angle_deg,
-        )
+    run.metadata.update(
+        {
+            "skew_angle": params.deskew_angle_deg,
+            "oblique_angle": params.oblique_angle_deg,
+            "is_manual": params.is_manual(),
+            "detected_by": None if skew is None else skew.method,
+            "confident": skew is None or skew.is_confident(),
+        }
     )
-    return {
-        "skew_angle": params.deskew_angle_deg,
-        "oblique_angle": params.oblique_angle_deg,
-        "is_manual": params.is_manual(),
-        "detected_by": None if skew is None else skew.method,
-        "confident": skew is None or skew.is_confident(),
-    }
+    return Skew(
+        rotation_deg=params.deskew_angle_deg, oblique_deg=params.oblique_angle_deg
+    )
 
 
 def _outside_source_key(state: _PageState) -> tuple:
@@ -1310,23 +1429,32 @@ def _outside_source_key(state: _PageState) -> tuple:
     )
 
 
-def _process_select_content(
-    state: _PageState,
-    page_id: PageId,
-    sequence: StageSequence,
-    options: PipelineOptions,
-    detect: bool,
-) -> dict:
-    """Process the Select Content stage.
+@declared_stage(
+    id="st-select-content",
+    name="Select Content",
+    scope=Scope.PAGE,
+    prefers=(
+        Prefers(
+            deskew,
+            reason="The content box comes out looser when the page is not straight yet",
+        ),
+    ),
+)
+def select_content(run: PageRun, scan: ScanViews) -> ContentArea:
+    """Find or read the page's boxes, in the view the stages above leave.
 
-    Boxes are expressed in the transformed view's coordinates and the
-    transformation itself is left unchanged. Without detection the stored
-    boxes are used as they are.
+    Without detection the stored boxes are used as they are.
     """
+    state, page_id, sequence, options = (
+        scan.state,
+        run.page_id,
+        run.settings,
+        run.options,
+    )
     filter_ = sequence.select_content_filter
     dbg = options.debug_images_for(FilterStage.SELECT_CONTENT)
     page_detected = content_detected = False
-    if detect:
+    if run.detect:
         params, page_detected, content_detected = filter_.settle(
             lambda: state.detection_view(
                 options.black_on_white_detection, dbg, SELECT_CONTENT_DPI
@@ -1355,22 +1483,25 @@ def _process_select_content(
 
     box = params.content_box
     page_box = params.page_box
-    return {
-        "content_detection_mode": params.content_detection_mode.value,
-        "page_detection_mode": params.page_detection_mode.value,
-        "content_box": {
-            "x": box.x,
-            "y": box.y,
-            "width": box.width,
-            "height": box.height,
-        },
-        "page_box": {
-            "x": page_box.x,
-            "y": page_box.y,
-            "width": page_box.width,
-            "height": page_box.height,
-        },
-    }
+    run.metadata.update(
+        {
+            "content_detection_mode": params.content_detection_mode.value,
+            "page_detection_mode": params.page_detection_mode.value,
+            "content_box": {
+                "x": box.x,
+                "y": box.y,
+                "width": box.width,
+                "height": box.height,
+            },
+            "page_box": {
+                "x": page_box.x,
+                "y": page_box.y,
+                "width": page_box.width,
+                "height": page_box.height,
+            },
+        }
+    )
+    return ContentArea(selection=params, view=_matrix(state.xform.transform))
 
 
 def _debug_select_content(
@@ -1414,22 +1545,20 @@ def _debug_select_content(
         )
 
 
-def _process_page_layout(
-    state: _PageState,
-    page_id: PageId,
-    sequence: StageSequence,
-    options: PipelineOptions,
-) -> dict:
-    """Process the Page Layout stage, fixing the final page rectangle.
+@declared_stage(id="st-margins", name="Margins", scope=Scope.PAGE)
+def margins(run: PageRun, area: ContentArea | None) -> Sheet:
+    """Lay the page out around its content.
 
-    Margins and alignment decide the page around the content box, which the
-    transformation is then cropped to.
+    Margins and alignment decide the sheet around the content box, which the
+    transformation is then cropped to. Without a content box the whole page is
+    the content.
     """
-    filter_ = sequence.page_layout_filter
-    selection = sequence.select_content_filter.get_params(page_id)
-    xform = state.xform
+    page_id = run.page_id
+    filter_ = run.settings.page_layout_filter
+    xform = run.geometry.compose()
 
-    page_rect, content_rect = selection_rects(selection, xform.resulting_rect)
+    view = xform.resulting_rect
+    page_rect, content_rect = (view, view) if area is None else area.seen_in(xform)
     adapted_content = adapt_content_rect(xform, content_rect)
 
     content_width_mm, content_height_mm = rect_size_mm(xform, content_rect)
@@ -1447,66 +1576,85 @@ def _process_page_layout(
     )
     params = update.params
     aggregate = update.aggregate_after
-    state.content_polygon_source = xform.map_polygon_back(adapted_content.to_polygon())
-    frame = PageFrame(content_rect, params, (aggregate.width_mm, aggregate.height_mm))
-    state.store(replace(state.stored, frame=frame))
+    sheet = Sheet(
+        content=(
+            content_rect.x,
+            content_rect.y,
+            content_rect.width,
+            content_rect.height,
+        ),
+        margins=params,
+        shared_size_mm=(aggregate.width_mm, aggregate.height_mm),
+        content_outline=_polygon(xform.map_polygon_back(adapted_content.to_polygon())),
+    )
 
-    margins = params.hard_margins_mm
-    final_rect = state.xform.resulting_rect
-    return {
-        "aggregate_size_changed": update.aggregate_changed,
-        "margins": {
-            "left": margins.left,
-            "right": margins.right,
-            "top": margins.top,
-            "bottom": margins.bottom,
-        },
-        "alignment": {
-            "horizontal": params.alignment.horizontal.value,
-            "vertical": params.alignment.vertical.value,
-        },
-        "page_size_px": (round(final_rect.width), round(final_rect.height)),
-    }
+    hard_margins = params.hard_margins_mm
+    final_rect = sheet.place(run.geometry).compose().resulting_rect
+    run.metadata.update(
+        {
+            "aggregate_size_changed": update.aggregate_changed,
+            "margins": {
+                "left": hard_margins.left,
+                "right": hard_margins.right,
+                "top": hard_margins.top,
+                "bottom": hard_margins.bottom,
+            },
+            "alignment": {
+                "horizontal": params.alignment.horizontal.value,
+                "vertical": params.alignment.vertical.value,
+            },
+            "page_size_px": (round(final_rect.width), round(final_rect.height)),
+        }
+    )
+    return sheet
+
+
+def _polygon(points: NDArray[np.float64]) -> Polygon:
+    return tuple((float(x), float(y)) for x, y in points)
+
+
+def _matrix(matrix: NDArray[np.float64]) -> tuple[tuple[float, float, float], ...]:
+    return tuple((float(a), float(b), float(c)) for a, b, c in matrix)
 
 
 def _as_content_rect(rect: Rect) -> ContentRect:
     return ContentRect(x=rect.x, y=rect.y, width=rect.width, height=rect.height)
 
 
-def _process_output(
-    state: _PageState,
-    page_id: PageId,
-    sequence: StageSequence,
-    options: PipelineOptions,
-) -> tuple[
-    dict,
-    OutputResult | None,
-    DistortionModelSpec | None,
-    OutputExtras | None,
-    DewarpMetrics | None,
-    AutoPictureZones | None,
-]:
-    """Process the Output stage.
+@declared_stage(id="st-output", name="Output", scope=Scope.PAGE)
+def output(
+    run: PageRun, scan: ScanViews, selected: ContentArea | None, sheet: Sheet | None
+) -> OutputPage:
+    """Render the page.
 
     The view is resampled at the output resolution through the page's
     transformation, in gray when the output takes no colour from the page, and
     then only in the area ``black_and_white_area`` gives. The page for the view's
     tabs is whole and has the scan's colours. Content, page outline and zones are
     mapped into the whole view's pixels. Auto picture zones the render settles
-    are stored in the page's parameters.
-
-    Returns:
-        Tuple of (stage metadata, generated output or None in detect-only mode,
-        the distortion model automatic or marginal dewarping built or None,
-        the pictures for the view's tabs or None unless the options ask, what
-        automatic dewarping found or None, the auto picture zones the render
-        settled or None when they stayed).
+    are stored in the page's parameters. The content is what Margins laid the
+    page out around, or the content box when no Margins handed it on. With
+    neither, the whole page is content.
     """
     from scantailor.filters.output.generator import (
         black_and_white_area,
         generate_output,
     )
 
+    state, page_id, sequence, options = (
+        scan.state,
+        run.page_id,
+        run.settings,
+        run.options,
+    )
+    polygon = None
+    if sheet is not None:
+        polygon = np.array(sheet.content_outline, dtype=np.float64)
+    elif selected is not None:
+        _, content_rect = selected.seen_in(state.xform)
+        polygon = state.xform.map_polygon_back(
+            adapt_content_rect(state.xform, content_rect).to_polygon()
+        )
     memo = options.output_memo
     # A run that records debug images has to go through every step, and a
     # dewarper has no value to compare.
@@ -1518,7 +1666,8 @@ def _process_output(
         memo = None
     inputs = kept = None
     if memo is not None:
-        inputs = (page_id, options.source_key, state.geometry())
+        content_key = None if polygon is None else polygon.tobytes()
+        inputs = (page_id, options.source_key, state.geometry(), content_key)
         # Another thread's render can replace ``last`` at any time.
         last = memo.last
         if last is not None and last.inputs == inputs:
@@ -1531,20 +1680,24 @@ def _process_output(
         state.adopt_polarity(options.polarity.black_on_white)
     params = _settled_polarity(state, page_id, sequence, options)
 
-    metadata: dict = {
-        "black_on_white": params.black_on_white,
-        "color_mode": params.color_mode.value,
-        "despeckle_level": params.despeckle_level.value,
-        "despeckle_strength": params.despeckle_strength,
-        "binarization_method": params.binarization.method.value,
-        "dewarping_mode": params.dewarping.mode.value,
-    }
+    metadata = run.metadata
+    metadata.update(
+        {
+            "black_on_white": params.black_on_white,
+            "color_mode": params.color_mode.value,
+            "despeckle_level": params.despeckle_level.value,
+            "despeckle_strength": params.despeckle_strength,
+            "binarization_method": params.binarization.method.value,
+            "dewarping_mode": params.dewarping.mode.value,
+        }
+    )
 
     if options.detect_only:
-        return metadata, None, None, None, None, None
+        return _Rendered(content=polygon)
 
+    # The resolution of the render is Output's own, so it is set here and not
+    # returned for the stages below.
     state.store(replace(state.stored, output_dpi=params.output_dpi))
-    polygon = state.content_polygon_source
     content_polygon = (
         None if polygon is None else _polygon_points(state.to_view(polygon))
     )
@@ -1573,7 +1726,9 @@ def _process_output(
         )
     )
     found = _FoundModel()
-    source = _dewarper_source(state, view, page_id, params, options, found, steps)
+    source = _dewarper_source(
+        state, view, page_id, params, options, found, steps, polygon
+    )
     post_deskew_angle = None if steps is None else steps.post_deskew_angle
     if post_deskew_angle is None:
         post_deskew_angle, source = measure_post_deskew(
@@ -1645,14 +1800,28 @@ def _process_output(
             picture_shape=params.picture_shape,
         )
         sequence.output_filter.settings.replace_auto_picture_zones(page_id, auto_zones)
-    return (
-        metadata,
-        result,
-        found.as_source_spec(state),
-        extras,
-        found.metrics,
-        auto_zones,
+    return _Rendered(
+        content=polygon,
+        result=result,
+        distortion_model=found.as_source_spec(state),
+        extras=extras,
+        dewarp_metrics=found.metrics,
+        auto_zones=auto_zones,
     )
+
+
+DEFAULT_STAGES = (fix_orientation, split_pages, deskew, select_content, margins, output)
+"""The built-in stages in the order a new project runs them."""
+
+_BUILT_IN = {
+    declared.id: stage
+    for declared, stage in zip(DEFAULT_STAGES, FilterStage, strict=True)
+}
+"""The stage number each built-in id stands for.
+
+:data:`DEFAULT_STAGES` lists the built-in stages in the order of
+:class:`~scantailor.core.stage_sequence.FilterStage`.
+"""
 
 
 def _settled_polarity(
@@ -1817,6 +1986,7 @@ def _dewarper_source(
     options: PipelineOptions,
     found: _FoundModel,
     steps: OutputSteps | None,
+    polygon: NDArray[np.float64] | None,
 ) -> DewarperSource | None:
     """Pick how the page is dewarped, as the output parameters ask.
 
@@ -1845,7 +2015,6 @@ def _dewarper_source(
     if steps is not None and steps.detected is not None:
         return found.dewarper_for(steps.detected, depth)
 
-    polygon = state.content_polygon_source
     if polygon is None:
         content = (0.0, 0.0, float(view.shape[1]), float(view.shape[0]))
     else:
@@ -1896,6 +2065,10 @@ def process_batch(
     Returns:
         List of PipelineResult for each input image.
 
+    Raises:
+        ValueError: If :func:`~scantailor.core.stages.plan` refuses
+            ``options.stages`` for one of the pages. No page has run by then.
+
     Example:
         >>> results = process_batch(
         ...     [(image1, page_id1), (image2, page_id2)],
@@ -1905,7 +2078,8 @@ def process_batch(
     if options is None:
         options = PipelineOptions()
 
-    if options.end_stage >= FilterStage.PAGE_LAYOUT:
+    running = _running([page_id for _, page_id in images], sequence, options)
+    if FilterStage.PAGE_LAYOUT in running:
         fix_aggregate_page_size(images, sequence, options)
         detect_from = FilterStage.OUTPUT
     else:
@@ -1926,7 +2100,7 @@ def fix_aggregate_page_size(
 
     The final page size depends on the largest aligned page, which is only
     known once every page has been measured. Pixels from this pass are discarded.
-    Detection stops at ``options.end_stage`` when it comes before Margins.
+    Detection stops at ``options.end_stage`` when it is not Output.
     """
     for image, page_id in images:
         detect_geometry(image, page_id, sequence, options)
@@ -1939,7 +2113,7 @@ def detect_geometry(
     options: PipelineOptions,
     full_size: tuple[int, int] | None = None,
 ) -> MeasuredPolarity | None:
-    """Run one page's stages up to Margins, storing what detection settles.
+    """Run one page's stages above Output, storing what detection settles.
 
     Nothing is rendered, so ``image`` may be the decoded image shrunk to
     ``DETECTION_DPI``: every stage then settles as it does on the full-size
@@ -1958,15 +2132,25 @@ def detect_geometry(
         page_id (PageId): The page.
         sequence (StageSequence): Stages that store the page's parameters.
         options (PipelineOptions): ``dpi`` is the full-size image's resolution;
-            detection stops at ``end_stage`` when it comes before Margins.
+            detection stops at ``end_stage`` when it is not Output.
         full_size (tuple[int, int] | None): Width and height of the decoded
             image ``image`` was shrunk from, or has when it was not shrunk;
             None takes it from ``image``, which is then read at once.
 
     Returns:
         MeasuredPolarity | None: As in ``PipelineResult.polarity``.
+
+    Raises:
+        ValueError: If :func:`~scantailor.core.stages.plan` refuses
+            ``options.stages`` for this page.
     """
-    end_stage = min(options.end_stage, FilterStage.PAGE_LAYOUT)
+    end_stage = options.end_stage
+    if end_stage == FilterStage.OUTPUT:
+        order = _running([page_id], sequence, options)
+        measuring = order[: _position(order, FilterStage.OUTPUT)]
+        if not measuring:
+            return None
+        end_stage = measuring[-1]
     return _run_stages(
         image,
         page_id,
