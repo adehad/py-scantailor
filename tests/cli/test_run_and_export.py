@@ -21,6 +21,8 @@ from scantailor.core.carried_text import records_with_text_geometry
 from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi, ImageId, SubPage
 from scantailor.core.project import Project
+from scantailor.core.stage_params import collect_stage_params
+from scantailor.core.stage_sequence import StageSequence
 from tests.cli.source_text import add_source_text, write_text_pdf
 
 
@@ -186,6 +188,92 @@ def test_run_stores_what_the_export_needs_to_keep_the_source_text(tmp_path):
     assert report.kept == 0
     (text,) = texts(tmp_path / "out.pdf")
     assert all(line in text for line in lines)
+
+
+def _run_and_export(folder, size, lines, edit):
+    """Run a project made from a one-page PDF and export it.
+
+    Args:
+        folder (pathlib.Path): An empty folder.
+        size (tuple[int, int]): Width and height of the page in points.
+        lines (list[tuple[int, int, str]]): Left end of the baseline, in points
+            from the bottom left corner, and the words.
+        edit (Callable[[Project, StageSequence], None]): Changes the settings.
+
+    Returns:
+        pathlib.Path: The exported PDF. The project is proj/project.json.
+    """
+    source = write_text_pdf(folder / "book.pdf", size)
+    with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+        shown = [f"BT /F1 12 Tf {x} {y} Td ({words}) Tj ET" for x, y, words in lines]
+        pdf.pages[0].Contents = pdf.make_stream("\n".join(shown).encode("ascii"))
+        pdf.save(source)
+    path = folder / "proj" / "project.json"
+    create_project(
+        source,
+        path,
+        dpi=None,
+        layout_direction="LTR",
+        output_directory=None,
+        pages_directory=None,
+        force=False,
+    )
+    project, stages = Project.load(path), StageSequence()
+    edit(project, stages)
+    project.stage_params = collect_stage_params(stages, project.get_pages())
+    project.save(path)
+    run_project(path, max_workers=1)
+    export_pdf_file(path, folder / "out.pdf", "jbig2")
+    return folder / "out.pdf"
+
+
+def _ink_and_text_box(path):
+    """Measure where the first page of a PDF shows ink and where it has text.
+
+    Args:
+        path (pathlib.Path): The PDF.
+
+    Returns:
+        tuple[list[float], list[float]]: Left, bottom, right and top in points.
+    """
+    with pdfium.PdfDocument(path) as document:
+        page = document[0]
+        ys, xs = np.nonzero(page.render(scale=1).to_numpy()[:, :, 0] < 128)
+        height = page.get_height()
+        ink = [xs.min(), height - ys.max(), xs.max(), height - ys.min()]
+        textpage = page.get_textpage()
+        boxes = np.array(
+            [textpage.get_charbox(index) for index in range(textpage.count_chars())]
+        )
+        boxes = boxes[boxes[:, 2] > boxes[:, 0]]
+        return ink, [*boxes[:, :2].min(axis=0), *boxes[:, 2:].max(axis=0)]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("degrees", [90, 180, 270])
+def test_text_of_a_page_turned_by_fix_orientation_lies_on_its_ink(tmp_path, degrees):
+    def turn(project, stages):
+        (page,) = project.get_pages()
+        stages.fix_orientation_filter.settings.load_params(
+            page.image_id, {"degrees": degrees}
+        )
+        stages.deskew_filter.set_manual_angle(page, 0.0)
+
+    size = (300, 400) if degrees == 180 else (400, 300)
+    lines = [(40, 250 - 18 * row, "in the first corner only") for row in range(6)]
+    exported = _run_and_export(tmp_path, size, lines, turn)
+
+    ink, text = _ink_and_text_box(exported)
+    assert text == pytest.approx(ink, abs=4)
+
+    # As stored by a version that did not say how the page was turned.
+    project_path = tmp_path / "proj" / "project.json"
+    project = Project.load(project_path)
+    for entry in project.text_geometry:
+        del entry.geometry["rotation"]
+    project.save(project_path)
+    export_pdf_file(project_path, exported, "jbig2")
+    assert _ink_and_text_box(exported)[1] == pytest.approx(ink, abs=4)
 
 
 @pytest.mark.slow

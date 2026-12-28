@@ -9,10 +9,62 @@ from loguru import logger
 from scantailor.core.batch import RenderInfo
 from scantailor.core.models import Dpi, PageId
 from scantailor.core.project import PageOutputRecord, Project
+from scantailor.core.stage_params import STAGE_KEYS
+from scantailor.core.stage_sequence import FilterStage
 from scantailor.core.text_geometry import TextGeometry, TextLayerJob
 
 if TYPE_CHECKING:
     from scantailor.core.text_layer import TextLayer
+
+
+def text_geometry_of(info: RenderInfo) -> TextGeometry:
+    """Describe how a page a batch wrote relates to its source page.
+
+    Args:
+        info (RenderInfo): What the batch reported for the page.
+
+    Returns:
+        TextGeometry: What placing the source page's text takes.
+    """
+    return TextGeometry.of(
+        info.transformation,
+        info.output_dpi,
+        dewarped=info.was_dewarped,
+        dewarp=info.dewarp,
+        rotation=info.rotation_degrees,
+    )
+
+
+def stored_text_geometry(project: Project, page: PageId) -> TextGeometry | None:
+    """Read the geometry a project holds for a page.
+
+    Geometry stored without the turn that Fix Orientation gave the image takes it
+    from the project's settings.
+
+    Args:
+        project (Project): The project.
+        page (PageId): One of its pages.
+
+    Returns:
+        TextGeometry | None: The geometry, or None when none is stored.
+    """
+    stored = project.text_geometry_of(page)
+    if stored is None:
+        return None
+    turn = {} if "rotation" in stored else {"rotation": _turn_of(project, page)}
+    return TextGeometry.model_validate(stored | turn)
+
+
+def _turn_of(project: Project, page: PageId) -> int:
+    entries = project.stage_params.get(STAGE_KEYS[FilterStage.FIX_ORIENTATION], [])
+    return next(
+        (
+            entry.params.get("degrees", 0)
+            for entry in entries
+            if entry.page.image_id == page.image_id
+        ),
+        0,
+    )
 
 
 def remember_text_geometry(
@@ -27,16 +79,10 @@ def remember_text_geometry(
     """
     records = project.output_record_map()
     for page, info in render_info.items():
-        geometry = TextGeometry.of(
-            info.transformation,
-            info.output_dpi,
-            dewarped=info.was_dewarped,
-            dewarp=info.dewarp,
-        )
         record = records.get(page)
         project.set_text_geometry(
             page,
-            geometry.model_dump(mode="json"),
+            text_geometry_of(info).model_dump(mode="json"),
             None if record is None else record.params_hash,
         )
 
@@ -118,11 +164,10 @@ def _readable(paths: set[str]) -> set[str]:
 def _job_of(project: Project, page: PageId) -> TextLayerJob | None:
     file = page.image_id.file_path
     source = project.source_of(file)
-    stored = project.text_geometry_of(page)
-    if source is None or stored is None or not source.is_available:
+    geometry = stored_text_geometry(project, page)
+    if source is None or geometry is None or not source.is_available:
         return None
     index = source.page_index(file)
     if index is None:
         return None
-    geometry = TextGeometry.model_validate(stored)
     return geometry.job(source.pdf_path, index, Dpi.uniform(source.dpi))

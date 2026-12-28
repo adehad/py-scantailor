@@ -71,7 +71,6 @@ from scantailor.app.ui.pdf_worker import (
     PdfExportResult,
     PdfJob,
     PdfSource,
-    StoredTextRequest,
     TextRequest,
     export_pdf_pages,
 )
@@ -102,7 +101,11 @@ from scantailor.core.batch import (
     output_file_names,
     rename_split_outputs,
 )
-from scantailor.core.carried_text import remember_text_geometry
+from scantailor.core.carried_text import (
+    remember_text_geometry,
+    stored_text_geometry,
+    text_geometry_of,
+)
 from scantailor.core.debug_images import DebugImages
 from scantailor.core.default_params import apply_default_params
 from scantailor.core.default_params_profiles import (
@@ -128,7 +131,6 @@ from scantailor.core.stage_params import (
     restore_stages,
 )
 from scantailor.core.stage_sequence import FilterStage, StageSequence
-from scantailor.core.text_geometry import TextGeometry
 from scantailor.core.xml_compat import import_xml_project_file
 from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.filters.output.params import ApplyGroup, DistortionModelSpec
@@ -2405,17 +2407,11 @@ class MainWindowManager:
                 else None
             )
             if index is not None and info is not None:
-                text = TextRequest(
-                    index,
-                    info.transformation,
-                    info.output_dpi,
-                    info.was_dewarped,
-                    info.dewarp,
-                )
+                text = TextRequest(index, text_geometry_of(info))
             elif index is not None and project is not None:
-                stored = project.text_geometry_of(page)
+                stored = stored_text_geometry(project, page)
                 if stored is not None:
-                    text = StoredTextRequest(index, TextGeometry.model_validate(stored))
+                    text = TextRequest(index, stored)
             plans.append(
                 PagePlan(
                     file,

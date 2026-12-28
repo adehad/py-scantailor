@@ -20,12 +20,12 @@ from scantailor.core.batch import (
     PageDone,
     run_batch,
 )
+from scantailor.core.carried_text import text_geometry_of
 from scantailor.core.models import Dpi, ImageId, PageId
 from scantailor.core.pdf_export import BilevelCodec, export_pdf
 from scantailor.core.pdf_import import import_pdf
 from scantailor.core.project import LayoutDirection
 from scantailor.core.stage_sequence import StageSequence
-from scantailor.core.text_geometry import TextLayerJob
 from scantailor.core.text_layer import TextLayer, build_text_layers
 from scantailor.core.worker_pool import pool_size, spawn_pool
 
@@ -144,15 +144,7 @@ def rebuild_pdf(
         layers: list[TextLayer | None] = []
         if carry_text:
             jobs = [
-                TextLayerJob.of(
-                    pdf_path,
-                    index_of[page],
-                    info.transformation,
-                    Dpi.uniform(dpi),
-                    info.output_dpi,
-                    dewarped=info.was_dewarped,
-                    dewarp=info.dewarp,
-                )
+                text_geometry_of(info).job(pdf_path, index_of[page], Dpi.uniform(dpi))
                 for page in exported
                 if (info := batch.render_info.get(page)) is not None
             ]

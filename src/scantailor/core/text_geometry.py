@@ -9,7 +9,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from scantailor.core.dewarp_spec import DewarpSpec
-from scantailor.core.models import Dpi
+from scantailor.core.models import Dpi, OrthogonalDegrees
 from scantailor.core.transformation import ImageTransformation
 
 
@@ -19,6 +19,8 @@ class TextGeometry(BaseModel):
     This is everything a text layer needs beyond the source PDF itself, so it can
     be saved with a project and still map text after the pipeline has not run in
     the current session.
+
+    Source pixels here are those of the image as Fix Orientation turned it.
 
     Attributes:
         matrix: The 3x3 source-pixel to output-pixel matrix of the page's
@@ -30,6 +32,7 @@ class TextGeometry(BaseModel):
         output_dpi: Horizontal and vertical resolution of the output image.
         dewarped: True when the output was dewarped.
         dewarp: How it was dewarped; a dewarped page has text only when given.
+        rotation: Clockwise turn Fix Orientation gave the image, in degrees.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -42,6 +45,7 @@ class TextGeometry(BaseModel):
     output_dpi: tuple[float, float]
     dewarped: bool = False
     dewarp: DewarpSpec | None = None
+    rotation: OrthogonalDegrees = 0
 
     @classmethod
     def of(
@@ -51,6 +55,7 @@ class TextGeometry(BaseModel):
         *,
         dewarped: bool = False,
         dewarp: DewarpSpec | None = None,
+        rotation: OrthogonalDegrees = 0,
     ) -> TextGeometry:
         """Capture the geometry of a page from its final transformation."""
         rect = transformation.resulting_rect
@@ -63,6 +68,7 @@ class TextGeometry(BaseModel):
             output_dpi=(output_dpi.horizontal, output_dpi.vertical),
             dewarped=dewarped,
             dewarp=dewarp,
+            rotation=rotation,
         )
 
     def job(self, pdf_path: Path, page_index: int, source_dpi: Dpi) -> TextLayerJob:
@@ -73,12 +79,13 @@ class TextGeometry(BaseModel):
             matrix=self.matrix,
             rect_x=self.rect_x,
             rect_y=self.rect_y,
+            rect_width=self.rect_width,
             rect_height=self.rect_height,
             source_dpi=(source_dpi.horizontal, source_dpi.vertical),
             output_dpi=self.output_dpi,
             dewarped=self.dewarped,
             dewarp=self.dewarp,
-            rect_width=self.rect_width,
+            rotation=self.rotation,
         )
 
 
@@ -93,15 +100,16 @@ class TextLayerJob:
             of the page's transformation, row-major.
         rect_x (float): Left edge of the transformation's resulting rect.
         rect_y (float): Top edge of the transformation's resulting rect.
+        rect_width (float): Width of that rect, which is the output width.
         rect_height (float): Height of that rect, which is the output height.
         source_dpi (tuple[float, float]): Horizontal and vertical resolution the
-            source page was imported at.
+            source page was imported at, before any turn.
         output_dpi (tuple[float, float]): Horizontal and vertical resolution of
             the output image.
         dewarped (bool): True when the output was dewarped.
         dewarp (DewarpSpec | None): How it was dewarped; without it a dewarped
             page gets no text layer.
-        rect_width (float): Width of the resulting rect, which is the output width.
+        rotation (int): As in ``TextGeometry``.
     """
 
     pdf_path: str
@@ -109,26 +117,10 @@ class TextLayerJob:
     matrix: tuple[float, ...]
     rect_x: float
     rect_y: float
+    rect_width: float
     rect_height: float
     source_dpi: tuple[float, float]
     output_dpi: tuple[float, float]
     dewarped: bool = False
     dewarp: DewarpSpec | None = None
-    rect_width: float = 0.0
-
-    @staticmethod
-    def of(
-        pdf_path: Path,
-        page_index: int,
-        transformation: ImageTransformation,
-        source_dpi: Dpi,
-        output_dpi: Dpi,
-        *,
-        dewarped: bool = False,
-        dewarp: DewarpSpec | None = None,
-    ) -> TextLayerJob:
-        """Describe the text layer of a page from its transformation."""
-        geometry = TextGeometry.of(
-            transformation, output_dpi, dewarped=dewarped, dewarp=dewarp
-        )
-        return geometry.job(pdf_path, page_index, source_dpi)
+    rotation: OrthogonalDegrees = 0

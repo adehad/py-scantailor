@@ -15,7 +15,7 @@ from scantailor.core.models import Dpi, ImageId
 from scantailor.core.pdf_book import rebuild_pdf
 from scantailor.core.pdf_export import export_pdf
 from scantailor.core.pdf_import import import_pdf
-from scantailor.core.text_geometry import TextLayerJob
+from scantailor.core.text_geometry import TextGeometry, TextLayerJob
 from scantailor.core.text_layer import (
     build_text_layer,
     build_text_layers,
@@ -145,14 +145,8 @@ def test_pool_export_reports_an_unreadable_image(tmp_path, pool):
 def _job(source: Path, index: int, *, dewarped: bool = False) -> TextLayerJob:
     transformation = ImageTransformation.from_size(300, 400, Dpi.uniform(150))
     transformation.set_post_rotation(3.0)
-    return TextLayerJob.of(
-        source,
-        index,
-        transformation,
-        Dpi.uniform(150),
-        Dpi.uniform(300),
-        dewarped=dewarped,
-    )
+    geometry = TextGeometry.of(transformation, Dpi.uniform(300), dewarped=dewarped)
+    return geometry.job(source, index, Dpi.uniform(150))
 
 
 def test_worker_built_layers_match_the_serial_layers(tmp_path, pool):
