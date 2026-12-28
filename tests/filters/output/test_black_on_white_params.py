@@ -18,21 +18,6 @@ class TestStoredParams:
         assert params.black_on_white is True
         assert params.black_on_white_set_manually is False
 
-    def test_stored_white_on_black_without_the_flag_loads_as_chosen_by_hand(self):
-        stored = Params().with_black_on_white(False).model_dump(mode="json")
-        del stored["black_on_white_set_manually"]
-
-        params = Params.model_validate(stored)
-
-        assert params.black_on_white is False
-        assert params.black_on_white_set_manually is True
-
-    def test_stored_black_on_white_without_the_flag_stays_open_to_detection(self):
-        stored = Params().model_dump(mode="json")
-        del stored["black_on_white_set_manually"]
-
-        assert Params.model_validate(stored).black_on_white_set_manually is False
-
     @pytest.mark.parametrize("manual", [False, True])
     def test_flag_survives_a_json_round_trip(self, manual: bool):
         params = Params().model_copy(

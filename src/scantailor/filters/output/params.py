@@ -255,22 +255,6 @@ class Params(BaseModel):
             return {**data, "despeckle_level": level}
         return data
 
-    @model_validator(mode="before")
-    @classmethod
-    def _stored_white_on_black_was_chosen(cls, data: object) -> object:
-        """Treat a light-on-dark polarity stored without the manual flag as chosen.
-
-        Parameters written before detection reached Output could only hold
-        False because the user unticked the box, so detection must keep it.
-        """
-        if (
-            isinstance(data, dict)
-            and data.get("black_on_white") is False
-            and "black_on_white_set_manually" not in data
-        ):
-            return {**data, "black_on_white_set_manually": True}
-        return data
-
     @property
     def despeckle_strength(self) -> float:
         """Strength despeckling runs at, whether set by a step or a factor."""

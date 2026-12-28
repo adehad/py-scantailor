@@ -14,10 +14,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.pdf_source import PdfSource
+from scantailor.core.project_migrations import (
+    PROJECT_FORMAT,
+    migrate_project_data,
+)
 from scantailor.dewarping.metrics import DewarpMetrics
 
 LayoutDirection = Literal["LTR", "RTL"]
@@ -331,7 +335,7 @@ class Project(BaseModel):
             out the same.
     """
 
-    version: int = 1
+    version: int = PROJECT_FORMAT
     output_directory: Path = Field(default_factory=lambda: Path("out"))
     layout_direction: LayoutDirection = "LTR"
     images: list[ImageInfo] = Field(default_factory=list)
@@ -342,25 +346,6 @@ class Project(BaseModel):
     pdf_sources: list[PdfSource] = Field(default_factory=list)
     text_geometry: list[PageTextGeometry] = Field(default_factory=list)
     output_records: list[PageOutputRecord] = Field(default_factory=list)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _lift_single_pdf_source(cls, data: Any) -> Any:
-        """Read the single ``pdf_source`` that earlier versions wrote as a list.
-
-        Args:
-            data (Any): Raw project data before validation.
-
-        Returns:
-            Any: The data with ``pdf_sources`` set from the old field.
-        """
-        if not isinstance(data, dict) or "pdf_source" not in data:
-            return data
-        data = dict(data)
-        legacy = data.pop("pdf_source")
-        if legacy is not None and not data.get("pdf_sources"):
-            data["pdf_sources"] = [legacy]
-        return data
 
     def source_of(self, image_file: Path) -> PdfSource | None:
         """Return the source PDF that rendered an image file, if any.
@@ -795,6 +780,7 @@ class Project(BaseModel):
         stripped = content.lstrip()
         if stripped.startswith("{"):
             data = json.loads(content)
+            migrate_project_data(data)
             base = path.resolve().parent
             _map_paths(data, lambda stored: _from_stored_path(stored, base))
             return cls.model_validate(data)
@@ -884,7 +870,7 @@ def _path_holders(data: dict[str, Any]) -> Iterator[tuple[dict[str, Any], str]]:
     pages = [data.get("selected_page")]
     for key in ("text_geometry", "output_records"):
         pages.extend(entry.get("page") for entry in _dicts(data.get(key)))
-    for source in [*_dicts(data.get("pdf_sources")), *_dicts([data.get("pdf_source")])]:
+    for source in _dicts(data.get("pdf_sources")):
         yield source, "pdf_path"
         yield source, "pages_dir"
     stage_params = data.get("stage_params")
