@@ -67,6 +67,8 @@ nitpick_ignore = [
     ("py:class", "numpy.float64"),
     # numpy 2.5 defines NDArray as a type alias in a private module its inventory omits.
     ("py:class", "numpy._typing._array_like.NDArray"),
+    # The page geometry module has no page in the reference.
+    ("py:class", "PageGeometry"),
 ]
 
 # Add any paths that contain templates here, relative to this directory.

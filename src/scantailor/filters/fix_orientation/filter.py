@@ -11,7 +11,12 @@ from collections.abc import Iterable
 import numpy as np
 from numpy.typing import NDArray
 
-from scantailor.core.models import ImageId, OrthogonalRotation, PageId
+from scantailor.core.models import (
+    ImageId,
+    OrthogonalDegrees,
+    OrthogonalRotation,
+    PageId,
+)
 from scantailor.filters.fix_orientation.image_trim import ImageTrim
 from scantailor.filters.fix_orientation.settings import Settings
 from scantailor.imageproc.geometry import rotate_orthogonal
@@ -195,9 +200,24 @@ class Filter:
             The rotated image, new; a read-only view of ``image`` when no
             rotation is stored.
         """
-        rotation = self.get_rotation(image_id)
-        if rotation.degrees == 0:
-            unturned = image.view()
-            unturned.flags.writeable = False
-            return unturned
-        return rotate_orthogonal(image, rotation.degrees)
+        return turned_upright(image, self.get_rotation(image_id).degrees)
+
+
+def turned_upright(
+    image: NDArray[np.uint8], degrees: OrthogonalDegrees
+) -> NDArray[np.uint8]:
+    """Turn an image clockwise, without a copy when there is nothing to turn.
+
+    Args:
+        image (NDArray[np.uint8]): The image as it was read.
+        degrees (OrthogonalDegrees): The clockwise rotation.
+
+    Returns:
+        NDArray[np.uint8]: The turned image, new; a read-only view of ``image``
+        for no rotation.
+    """
+    if degrees:
+        return rotate_orthogonal(image, degrees)
+    unturned = image.view()
+    unturned.flags.writeable = False
+    return unturned

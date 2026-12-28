@@ -1,0 +1,744 @@
+"""What a stage declares, and the check of a stage list.
+
+An output is a type, a subclass of :class:`Pixels`, :class:`Transformation` or
+:class:`Measurement`. A stage is a function under :func:`stage`, and its
+signature is its declaration: every parameter but the :class:`PageRun` names an
+output the stage reads, and the return annotation names the outputs it writes.
+What connects two stages is the type they both name. A stage takes a value from
+the nearest stage above that writes the type or a subclass of it, so another
+stage that writes a :class:`ContentArea` can replace or follow Select Content
+without a change to Margins.
+
+:func:`plan` takes a proposed list and answers, from the declarations alone,
+whether the stages can run in that order and what a user should know about it.
+"""
+
+import inspect
+import types
+from abc import abstractmethod
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from enum import StrEnum
+from importlib import import_module
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    ClassVar,
+    Union,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
+
+import numpy as np
+from pydantic import BaseModel, ConfigDict
+
+from scantailor.core.models import OrthogonalDegrees, PageId
+from scantailor.core.page_geometry import PageFrame, PageGeometry, selection_rects
+from scantailor.core.transformation import ImageTransformation, Rect
+from scantailor.filters.page_layout.params import Params as MarginsParams
+from scantailor.filters.select_content.params import Params as SelectContentParams
+
+if TYPE_CHECKING:
+    from scantailor.core.pipeline import PipelineOptions
+    from scantailor.core.stage_sequence import StageSequence
+
+_FIX_ORIENTATION = "st-fix-orientation"
+
+type Polygon = tuple[tuple[float, float], ...]
+"""Corners as x and y, in the pixels of the scan after Fix Orientation."""
+
+
+class Scope(StrEnum):
+    """How often a stage runs, widest first.
+
+    :func:`plan` refuses a page stage above a scan stage, because the pages are
+    known only once every scan stage has run.
+    """
+
+    SCAN = "scan"
+    """Once for each scanned image, before it is cut into pages.
+
+    Both halves of a spread share the result.
+    """
+    PAGE = "page"
+    """Once for each page, so each half of a spread has its own result."""
+
+
+class StageOutput(BaseModel):
+    """One thing a stage can offer to the stages below it.
+
+    A subclass is one output. Its docstring says what it holds, and its fields
+    are the value.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    label: ClassVar[str]
+    """What a message to the user calls the output, such as "the content box"."""
+
+    provided: ClassVar[bool] = False
+    """Whether the host has a value of this type before any stage runs.
+
+    A class says it for itself, as ``class Scan(Pixels, provided=True)``. A
+    subclass does not inherit it. Only the host's own types may set it, because
+    :func:`plan` takes it at its word.
+    """
+
+    def __init_subclass__(cls, *, provided: bool = False, **config: Any) -> None:
+        """Note whether the host provides the new output."""
+        super().__init_subclass__(**config)
+        cls.provided = provided
+
+
+class Pixels(StageOutput):
+    """An image. The value is a handle to the pixels and does not hold them."""
+
+
+class Transformation(StageOutput):
+    """A value that places the page on the scan.
+
+    The host applies it to the page's geometry as soon as the stage returns it,
+    and composes every one of them into the transformation a page is resampled
+    through.
+    """
+
+    @abstractmethod
+    def place(self, geometry: PageGeometry) -> PageGeometry:
+        """Return a page's geometry with this value in it.
+
+        Args:
+            geometry (PageGeometry): The geometry the stages above left.
+        """
+
+
+class Measurement(StageOutput):
+    """Any other value, which the host keeps for the stages that read it."""
+
+
+class Scan(Pixels, provided=True):
+    """The scan's pixels, on the scan's own grid.
+
+    Every list has them, so a read of them needs no stage that writes them. A
+    stage that writes them replaces the pixels.
+    """
+
+    label = "the scan"
+
+
+class Turn(Transformation):
+    """The quarter turns and the trim that put a scan upright.
+
+    The host turns the pixels themselves, which loses nothing, so every other
+    output is in the pixels of the turned scan.
+    """
+
+    label = "the turn"
+    degrees: OrthogonalDegrees
+    """Clockwise rotation."""
+    trim: Polygon | None = None
+    """What the trim keeps of the scan; None keeps all of it."""
+
+    def place(self, geometry: PageGeometry) -> PageGeometry:
+        """Return the geometry cropped to the trim."""
+        if self.trim is None:
+            return geometry
+        return replace(geometry, trim_area=np.array(self.trim, dtype=np.float64))
+
+
+class SplitLine(Transformation):
+    """Where a scan is cut into its pages."""
+
+    label = "the split line"
+    page_area: Polygon | None = None
+    """The part of the scan that is this page; None is the whole scan."""
+
+    def place(self, geometry: PageGeometry) -> PageGeometry:
+        """Return the geometry cropped to the page."""
+        if self.page_area is None:
+            return geometry
+        return replace(geometry, page_area=np.array(self.page_area, dtype=np.float64))
+
+
+class Skew(Transformation):
+    """The rotation and the shear that straighten a page."""
+
+    label = "the angle"
+    rotation_deg: float
+    oblique_deg: float
+
+    def place(self, geometry: PageGeometry) -> PageGeometry:
+        """Return the geometry turned and sheared by the angles."""
+        return replace(
+            geometry, rotation_deg=self.rotation_deg, oblique_deg=self.oblique_deg
+        )
+
+
+class ContentArea(Measurement):
+    """The content box and the page box, in the view they were found in.
+
+    Margins lays the page out around the content box and Output whitens outside
+    of it.
+    """
+
+    label = "the content box"
+    selection: SelectContentParams
+    """The boxes, with the drawings they come from when the user drew them."""
+    view: tuple[tuple[float, float, float], ...]
+    """The 3x3 matrix from the scan's pixels to the view Select Content ran in."""
+
+    def seen_in(self, xform: ImageTransformation) -> tuple[Rect, Rect]:
+        """Return the page box and the content box in another view.
+
+        When the view has moved since the boxes were found, a box the user drew
+        is the smallest upright one around the drawing, and a found box the
+        smallest around where it went.
+
+        Args:
+            xform (ImageTransformation): The transformation to that view.
+
+        Returns:
+            tuple[Rect, Rect]: The page box, which is the whole view when none
+            is stored, and the content box.
+        """
+        view, now = xform.resulting_rect, xform.transform
+        if np.array_equal(now, np.array(self.view)):
+            # The boxes are read as stored, also when a run that detected nothing
+            # left the view they are stored with stale.
+            return selection_rects(self.selection, view)
+        page_box = self.selection.drawn_page().seen_in(now)
+        moved = self.selection.model_copy(
+            update={
+                "content_box": self.selection.drawn_content().seen_in(now),
+                "page_box": self.selection.page_box.model_copy(
+                    update=page_box.model_dump()
+                ),
+            }
+        )
+        return selection_rects(moved.ensure_content_within_page(), view)
+
+
+class Sheet(Transformation):
+    """The sheet a page is laid on.
+
+    It is the content with its margins, aligned in the size the pages share.
+    """
+
+    label = "the margins"
+    content: tuple[float, float, float, float]
+    """Left, top, width and height of the content in the view Deskew leaves."""
+    margins: MarginsParams
+    shared_size_mm: tuple[float, float]
+    """Width and height of the largest of the pages that are aligned together."""
+    content_outline: Polygon
+    """The corners of the content."""
+
+    def place(self, geometry: PageGeometry) -> PageGeometry:
+        """Return the geometry cropped to the sheet."""
+        x, y, width, height = self.content
+        content = Rect(x=x, y=y, width=width, height=height)
+        frame = PageFrame(content, self.margins, self.shared_size_mm)
+        return replace(geometry, frame=frame)
+
+
+class OutputPage(Pixels):
+    """The page as it is written to the output folder."""
+
+    label = "the output page"
+
+
+@dataclass(kw_only=True)
+class PageRun:
+    """One run of one stage on one page, as the stage's function sees it.
+
+    Attributes:
+        page_id: The page.
+        settings: The project's stage settings, which the stage reads and
+            stores its own in.
+        options: The options of the run.
+        detect: Whether the stage may detect what is not stored yet.
+        geometry: The page's geometry as the stages above placed it.
+        metadata: What the stage settled on, for the caller and the log. The
+            stage fills it.
+    """
+
+    page_id: PageId
+    settings: StageSequence
+    options: PipelineOptions
+    detect: bool
+    geometry: PageGeometry
+    metadata: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class From:
+    """Names the stage a parameter reads its output from.
+
+    It goes in the annotation, as ``Annotated[ContentArea, From(other)]``. A
+    parameter without it reads from the nearest stage above that writes the type.
+
+    Attributes:
+        stage: The stage to read from.
+    """
+
+    stage: Stage
+
+
+@dataclass(frozen=True)
+class Read:
+    """One output a stage reads, as its signature says.
+
+    Attributes:
+        output: The type of the output. A stage that writes a subclass
+            satisfies the read.
+        optional: The annotation allows None, so the stage also runs when no
+            stage in the list writes the output.
+        source: The stage to read it from. None reads it from the nearest stage
+            above that writes it.
+    """
+
+    output: type[StageOutput]
+    optional: bool = False
+    source: Stage | None = None
+
+
+@dataclass(frozen=True)
+class Prefers:
+    """A stage that gives a better result when it runs above the declaring one.
+
+    Attributes:
+        stage: The stage that should come first.
+        reason: What the user gets when it does not, as a sentence.
+    """
+
+    stage: Stage
+    reason: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class Stage:
+    """A stage: what :func:`stage` makes of a function.
+
+    Calling it calls the function.
+
+    Attributes:
+        id: Its name in a stage list. Built-in ids start with ``st-``.
+        name: What the user calls it.
+        scope: Whether it runs once per scanned image or once per page.
+        run: The function.
+        parameters: The function's parameters in order, each with the read it
+            stands for, or None for the :class:`PageRun`.
+        writes: The outputs the function returns.
+        prefers: Stages it works better below.
+    """
+
+    id: str
+    name: str
+    scope: Scope
+    run: Callable[..., object] = field(repr=False)
+    parameters: tuple[tuple[str, Read | None], ...] = ()
+    writes: tuple[type[StageOutput], ...] = ()
+    prefers: tuple[Prefers, ...] = ()
+
+    @property
+    def reads(self) -> tuple[Read, ...]:
+        """The outputs the function reads."""
+        return tuple(read for _, read in self.parameters if read is not None)
+
+    def __call__(self, *args: object, **kwargs: object) -> object:
+        """Call the function."""
+        return self.run(*args, **kwargs)
+
+    def __reduce__(self) -> tuple[Callable[[str, str], Stage], tuple[str, str]]:
+        """Pickle a stage as the name its module holds it under.
+
+        The decorator leaves the stage where the function was, so the function
+        cannot be pickled by its own name.
+        """
+        return _declared, (self.run.__module__, self.run.__qualname__)
+
+
+def _declared(module: str, name: str) -> Stage:
+    return getattr(import_module(module), name)
+
+
+def stage[**P, R: StageOutput | tuple[StageOutput, ...] | None](
+    *, id: str, name: str, scope: Scope, prefers: tuple[Prefers, ...] = ()
+) -> Callable[[Callable[P, R]], Stage]:
+    """Declare a function as a stage.
+
+    The signature is the declaration. A parameter annotated :class:`PageRun`
+    gets the run. Every other parameter reads the output its annotation names:
+    ``T`` must be written above, ``T | None`` may be missing, and
+    ``Annotated[T, From(other)]`` reads it from one stage. The function returns
+    the outputs it writes: one, a tuple of several, or None.
+
+    A parameter is recognised by its type alone. Its name carries no meaning,
+    and the parameters may come in any order.
+
+    Args:
+        id (str): The stage's name in a stage list.
+        name (str): What the user calls it.
+        scope (Scope): How often it runs.
+        prefers (tuple[Prefers, ...]): Stages it works better below.
+
+    Returns:
+        Callable[[Callable[P, R]], Stage]: Turns the function into its stage.
+
+    Raises:
+        TypeError: From the returned decorator, when the signature leaves a
+            parameter or the return without an annotation, names a type that is
+            neither an output with a label nor the run, has a parameter with a
+            default or one that cannot be passed by name, or writes an output
+            twice. The message names the stage and the parameter.
+    """
+
+    def declare(run: Callable[P, R]) -> Stage:
+        hints = get_type_hints(run, include_extras=True)
+        parameters = []
+        for parameter in inspect.signature(run).parameters.values():
+            where = f"{name}: the parameter {parameter.name}"
+            _refuse_uncallable(parameter, where)
+            if parameter.name not in hints:
+                msg = f"{where} has no annotation"
+                raise TypeError(msg)
+            parameters.append((parameter.name, _read(hints[parameter.name], where)))
+        if "return" not in hints:
+            msg = f"{name}: the function has no return annotation"
+            raise TypeError(msg)
+        return Stage(
+            id=id,
+            name=name,
+            scope=scope,
+            run=run,
+            parameters=tuple(parameters),
+            writes=_written(hints["return"], name),
+            prefers=prefers,
+        )
+
+    return declare
+
+
+def _refuse_uncallable(parameter: inspect.Parameter, where: str) -> None:
+    """Refuse a parameter that :func:`arguments` cannot fill as declared."""
+    by_name = (parameter.POSITIONAL_OR_KEYWORD, parameter.KEYWORD_ONLY)
+    if parameter.kind not in by_name:
+        msg = f"{where} cannot be passed by name"
+        raise TypeError(msg)
+    if parameter.default is not parameter.empty:
+        msg = f"{where} has a default. Allow None when the output may be missing"
+        raise TypeError(msg)
+
+
+def _read(hint: object, where: str) -> Read | None:
+    """Return the read an annotation stands for, or None for the run."""
+    hint, outer = _without_marks(hint)
+    optional = False
+    if get_origin(hint) in (Union, types.UnionType):
+        members = [each for each in get_args(hint) if each is not type(None)]
+        if len(members) > 1:
+            msg = f"{where} names several types. Give each its own parameter"
+            raise TypeError(msg)
+        optional = True
+        hint = members[0]
+    hint, inner = _without_marks(hint)
+    source = outer or inner
+    if hint is not PageRun:
+        return Read(_output(hint, where), optional, source)
+    if optional or source:
+        msg = f"{where} is the run, which every stage gets. Annotate it PageRun alone"
+        raise TypeError(msg)
+    return None
+
+
+def _without_marks(hint: object) -> tuple[object, Stage | None]:
+    """Return an annotation without ``Annotated``, and the stage it named."""
+    if get_origin(hint) is not Annotated:
+        return hint, None
+    hint, *marks = get_args(hint)
+    return hint, next((mark.stage for mark in marks if isinstance(mark, From)), None)
+
+
+def _written(hint: object, name: str) -> tuple[type[StageOutput], ...]:
+    """Return the outputs a return annotation names."""
+    if hint is type(None):
+        return ()
+    named = get_args(hint) if get_origin(hint) is tuple else (hint,)
+    outputs = tuple(_output(each, f"{name}: the return") for each in named)
+    twice = [output for output in outputs if outputs.count(output) > 1]
+    if twice:
+        msg = f"{name}: the return has {twice[0].__name__} twice"
+        raise TypeError(msg)
+    return outputs
+
+
+def _output(hint: object, where: str) -> type[StageOutput]:
+    if not (isinstance(hint, type) and issubclass(hint, StageOutput)):
+        msg = f"{where} is annotated {hint}, which is neither an output nor the run"
+        raise TypeError(msg)
+    if not isinstance(getattr(hint, "label", None), str):
+        msg = f"{where} is annotated {hint.__name__}, which has no label"
+        raise TypeError(msg)
+    return hint
+
+
+def arguments(
+    declared: Stage,
+    run: PageRun,
+    scan: Scan,
+    above: Mapping[str, Sequence[StageOutput]],
+) -> dict[str, object]:
+    """Return the keyword arguments a stage's function is called with.
+
+    A parameter gets the value of the nearest stage above that returned its
+    type, or of the stage it names. A parameter that reads the scan gets
+    ``scan`` unless a stage above replaced the pixels.
+
+    Args:
+        declared (Stage): The stage about to run.
+        run (PageRun): What the parameter annotated :class:`PageRun` gets.
+        scan (Scan): The handle to the scan's pixels.
+        above (Mapping[str, Sequence[StageOutput]]): What each stage that ran
+            returned, by stage id, in the order they ran.
+
+    Raises:
+        LookupError: If a parameter that does not allow None has no value.
+    """
+    found: dict[str, object] = {}
+    for name, read in declared.parameters:
+        if read is None:
+            found[name] = run
+            continue
+        if read.source is None:
+            offered = [value for values in above.values() for value in values]
+        else:
+            offered = list(above.get(read.source.id, ()))
+        matching = [value for value in offered if isinstance(value, read.output)]
+        if matching:
+            found[name] = matching[-1]
+        elif _provided(read) and isinstance(scan, read.output):
+            found[name] = scan
+        elif read.optional:
+            found[name] = None
+        else:
+            msg = f"{declared.name} has no value for {name}"
+            raise LookupError(msg)
+    return found
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One thing :func:`plan` has to say about a stage list.
+
+    Attributes:
+        message: What is wrong and which move mends it, for the user.
+        stages: Ids of the stages the message is about. For a move, the stage
+            to move and then the stage it has to pass.
+    """
+
+    message: str
+    stages: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What :func:`plan` found out about one stage list.
+
+    Attributes:
+        refusals: Why the list cannot run; empty when it can.
+        warnings: What works in this order but gives a worse result.
+    """
+
+    refusals: tuple[Finding, ...]
+    warnings: tuple[Finding, ...]
+
+
+def plan(order: Sequence[Stage], turned_scans: int = 0) -> Plan:
+    """Check a proposed stage list.
+
+    A stage that sits too high gets one refusal, which names the furthest stage
+    it has to pass, so that one move mends it. That move can bring up another
+    refusal, between stages that were in a good order before it.
+
+    Args:
+        order (Sequence[Stage]): The stages, first to last.
+        turned_scans (int): How many scans of the project have a turn or a trim
+            stored. Every stored coordinate is in the turned scan's pixels, so
+            such a project cannot lose Fix Orientation, which applies them.
+
+    Returns:
+        Plan: The refusals and the warnings.
+    """
+    refusals = [*_repeats(order), *_unmet_reads(order)]
+    for index, stage in enumerate(order):
+        below = order[index + 1 :]
+        too_high = _must_pass(stage, order[:index], below)
+        if too_high:
+            # ``max`` keeps the first of equals, so the first rule gives the reason.
+            reason, passed = max(too_high, key=lambda found: below.index(found[1]))
+            refusals.append(
+                Finding(
+                    f"{reason}. Move {stage.name} below {passed.name}",
+                    (stage.id, passed.id),
+                )
+            )
+    if turned_scans and all(stage.id != _FIX_ORIENTATION for stage in order):
+        scans = "1 scan is" if turned_scans == 1 else f"{turned_scans} scans are"
+        refusals.append(
+            Finding(
+                f"{scans} turned or trimmed. Reset every turn and trim before "
+                "removing Fix Orientation",
+                (_FIX_ORIENTATION,),
+            )
+        )
+    return Plan(tuple(refusals), tuple(_broken_preferences(order)))
+
+
+def _repeats(order: Sequence[Stage]) -> list[Finding]:
+    ids = [stage.id for stage in order]
+    repeated = {stage.id: stage for stage in order if ids.count(stage.id) > 1}
+    return [
+        Finding(f"{stage.name} is in the list twice", (stage.id,))
+        for stage in repeated.values()
+    ]
+
+
+def _unmet_reads(order: Sequence[Stage]) -> list[Finding]:
+    """Refuse a read that no place in the list could satisfy.
+
+    A stage never satisfies its own read. One that reads an output and offers
+    it again, changed, takes it from another stage.
+    """
+    found = []
+    for index, stage in enumerate(order):
+        others = [*order[:index], *order[index + 1 :]]
+        for read in stage.reads:
+            label, source = read.output.label, read.source
+            needs = f"{stage.name} needs {label}"
+            named = [other for other in others if source and other.id == source.id]
+            if source and source.id == stage.id:
+                found.append(
+                    Finding(
+                        f"{stage.name} cannot take {label} from itself",
+                        (stage.id,),
+                    )
+                )
+            elif source and not named:
+                if not read.optional:
+                    found.append(
+                        Finding(
+                            f"{needs} from {source.name}, which is not in the list",
+                            (stage.id,),
+                        )
+                    )
+            elif named and not _offering(named, read):
+                found.append(
+                    Finding(
+                        f"{stage.name} asks {named[0].name} for {label}, "
+                        f"which {named[0].name} does not offer",
+                        (stage.id, named[0].id),
+                    )
+                )
+            elif not (read.optional or _provided(read) or _offering(others, read)):
+                found.append(
+                    Finding(
+                        f"{needs}, which no stage in the list provides", (stage.id,)
+                    )
+                )
+    return found
+
+
+def _must_pass(
+    stage: Stage, above: Sequence[Stage], below: Sequence[Stage]
+) -> list[tuple[str, Stage]]:
+    """Return why a stage cannot sit above stages that are below it now.
+
+    Args:
+        stage (Stage): The stage that may be too high.
+        above (Sequence[Stage]): The stages listed above it.
+        below (Sequence[Stage]): The stages listed below it.
+
+    Returns:
+        list[tuple[str, Stage]]: A reason and the stage it names, rule by rule.
+    """
+    scopes = list(Scope)
+    found = [
+        (
+            f"{stage.name} works on a {stage.scope}, and {other.name} below it "
+            f"works on a {other.scope}",
+            other,
+        )
+        for other in below
+        if scopes.index(other.scope) < scopes.index(stage.scope)
+    ]
+    for read in stage.reads:
+        makers = _offering(below, read)
+        if makers and not _offering(above, read):
+            found.append(
+                (
+                    f"{stage.name} needs {read.output.label} from "
+                    f"{makers[0].name}, which is further down",
+                    makers[0],
+                )
+            )
+    for other in below:
+        if _offers(stage, OutputPage) and (
+            _offers(other, Transformation) or _offers(other, Scan)
+        ):
+            found.append(
+                (
+                    f"{other.name} changes the page, and {stage.name} above it "
+                    "has already written the page",
+                    other,
+                )
+            )
+        # Every stage that places the page runs before any page is rendered,
+        # on a shrunk gray scan. Margins is one of them, because the size the
+        # pages share has to be known by then.
+        if _offers(stage, Scan) and _offers(other, Transformation):
+            found.append(
+                (
+                    f"{stage.name} changes the scan, and {other.name} below it "
+                    "still sets up the page",
+                    other,
+                )
+            )
+    return found
+
+
+def _offers(stage: Stage, output: type[StageOutput]) -> bool:
+    """Tell whether a stage writes an output or a subclass of it."""
+    return any(issubclass(written, output) for written in stage.writes)
+
+
+def _provided(read: Read) -> bool:
+    """Tell whether the host can satisfy a read without any stage."""
+    return read.output.provided and read.source is None
+
+
+def _offering(stages: Sequence[Stage], read: Read) -> list[Stage]:
+    """Return the stages a read can be satisfied by, in their order."""
+    if _provided(read):
+        return []
+    return [
+        stage
+        for stage in stages
+        if (read.source is None or read.source.id == stage.id)
+        and _offers(stage, read.output)
+    ]
+
+
+def _broken_preferences(order: Sequence[Stage]) -> list[Finding]:
+    found = []
+    for index, stage in enumerate(order):
+        for preferred in stage.prefers:
+            below = [s for s in order[index + 1 :] if s.id == preferred.stage.id]
+            if below:
+                found.append(
+                    Finding(
+                        f"{stage.name} is above {below[0].name}. {preferred.reason}",
+                        (stage.id, below[0].id),
+                    )
+                )
+    return found
