@@ -11,7 +11,12 @@ from pydantic import BaseModel, Field, PrivateAttr
 
 from scantailor.core.models import PageId
 from scantailor.filters.deskew.dependencies import Dependencies
-from scantailor.filters.deskew.params import AutoManualMode, Params
+from scantailor.filters.deskew.params import (
+    AutoManualMode,
+    DetectedOblique,
+    DetectedRotation,
+    Params,
+)
 
 
 class Detection(StrEnum):
@@ -152,18 +157,38 @@ class Settings(BaseModel):
             return self.content_based
 
     def request_detection(self, page_id: PageId, part: Detection) -> None:
-        """Make one part of a page automatic and have it detected again.
+        """Make one part of a page automatic.
 
-        The other part keeps its mode and value.
+        A manual part goes back to the angle detected before, which counts
+        until ``Filter.needs_detection`` finds its dependencies changed. It is
+        detected again when none is kept, when it was already automatic, when
+        the method changed, or when the oblique angle was measured under another
+        rotation than the one the page ends up with. The other part keeps its
+        mode and value.
 
         Args:
             page_id: The page.
-            part: The part to detect again.
+            part: The part to make automatic.
         """
         with self._lock:
             current = self.params.get(page_id) or self._fresh_params(redetect=True)
-            update = _AUTO_ROTATION if part is Detection.ROTATION else _AUTO_OBLIQUE
-            self.params[page_id] = current.model_copy(update=update)
+            self.params[page_id] = self._made_automatic(current, part)
+
+    def _made_automatic(self, params: Params, part: Detection) -> Params:
+        """Return a copy with one part automatic; see ``request_detection``."""
+        if part is Detection.OBLIQUE:
+            restored = (
+                params.with_detected_oblique() if params.is_oblique_manual() else None
+            )
+            return restored or params.model_copy(update=_AUTO_OBLIQUE)
+        restored = params.with_detected_rotation() if params.is_manual() else None
+        # Thumbnails do not notice a changed method, so it is compared here.
+        if (
+            restored is None
+            or restored.dependencies.content_based != self.content_based
+        ):
+            return params.model_copy(update=_AUTO_ROTATION)
+        return restored
 
     def replace_params(self, page_id: PageId, expected: Params, params: Params) -> bool:
         """Store computed parameters unless the page changed since they were read.
@@ -193,6 +218,7 @@ class Settings(BaseModel):
         dependencies: Dependencies,
         rotation: float | None = None,
         oblique: float | None = None,
+        oblique_measured_at: float = 0.0,
     ) -> bool:
         """Store detected angles, keeping any part the user made manual.
 
@@ -205,21 +231,35 @@ class Settings(BaseModel):
             dependencies: What the detection ran on.
             rotation: The detected deskew angle, or None if not detected.
             oblique: The detected oblique angle, or None if not detected.
+            oblique_measured_at: The deskew angle the page was turned by to
+                measure the oblique angle.
 
         Returns:
-            True if anything was stored, False if every detected part was kept
-            manual.
+            True if an angle was stored, False if every detected part was kept
+            manual or the rotation became automatic meanwhile.
         """
         with self._lock:
             current = self.params.get(page_id)
             base = current or self._fresh_params()
+            if rotation is None and base.is_auto():
+                # The rotation was manual when the detection started, so the
+                # result belongs to a rotation the page no longer has.
+                return False
             update: dict[str, object] = {}
             if rotation is not None and base.is_auto():
                 update["deskew_angle_deg"] = rotation
                 update["redetect_rotation"] = False
+                update["detected_rotation"] = DetectedRotation(
+                    angle_deg=rotation, dependencies=dependencies
+                )
             if oblique is not None and base.is_oblique_auto():
                 update["oblique_angle_deg"] = oblique
                 update["redetect_oblique"] = False
+                update["detected_oblique"] = DetectedOblique(
+                    angle_deg=oblique,
+                    rotation_deg=oblique_measured_at,
+                    dependencies=dependencies,
+                )
             if not update and current is not None:
                 return False
             update["dependencies"] = dependencies
@@ -262,7 +302,8 @@ class Settings(BaseModel):
         """Copy the chosen parts of a page's parameters to other pages.
 
         A manual part is copied as it is. An automatic one is not: each target
-        detects its own. A part that is not chosen stays as the target has it.
+        uses its own, as after ``request_detection``. A part that is not chosen
+        stays as the target has it.
 
         Args:
             source: The parameters being copied.
@@ -279,7 +320,7 @@ class Settings(BaseModel):
                             source.deskew_angle_deg, AutoManualMode.MANUAL
                         )
                         if source.is_manual()
-                        else target.model_copy(update=_AUTO_ROTATION)
+                        else self._made_automatic(target, Detection.ROTATION)
                     )
                 if oblique:
                     target = (
@@ -287,7 +328,7 @@ class Settings(BaseModel):
                             source.oblique_angle_deg, AutoManualMode.MANUAL
                         )
                         if source.is_oblique_manual()
-                        else target.model_copy(update=_AUTO_OBLIQUE)
+                        else self._made_automatic(target, Detection.OBLIQUE)
                     )
                 self.params[page_id] = target
 

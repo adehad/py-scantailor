@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -19,6 +20,7 @@ from scantailor.core.stage_params import (
     restore_stages,
 )
 from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.filters.deskew.filter import Filter as DeskewFilter
 from scantailor.filters.page_split.layout_type import LayoutType
 
 
@@ -103,6 +105,23 @@ def test_a_repeat_batch_decodes_nothing_and_reports_the_same(
     assert second.reused == pages
     assert second.detected == first.detected
     assert second.source_sizes == first.source_sizes
+    assert collect_stage_params(stages, pages) == params
+
+
+def test_a_batch_after_manual_and_back_to_auto_detects_no_angle_again(
+    stages, pages, monkeypatch
+):
+    _run(stages, pages, end_stage=FilterStage.DESKEW)
+    params = collect_stage_params(stages, pages)
+    stages.deskew_filter.set_manual_angle(pages[0], 3.0)
+    _run(stages, pages, end_stage=FilterStage.DESKEW)
+    detect = Mock(wraps=stages.deskew_filter.detect_skew)
+    monkeypatch.setattr(DeskewFilter, "detect_skew", detect)
+
+    stages.deskew_filter.redetect_rotation(pages[0])
+    _run(stages, pages, end_stage=FilterStage.DESKEW)
+
+    detect.assert_not_called()
     assert collect_stage_params(stages, pages) == params
 
 

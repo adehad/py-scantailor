@@ -21,6 +21,7 @@ from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.deskew.dependencies import Dependencies
 from scantailor.filters.deskew.params import Params
 from scantailor.filters.output.color_mode import ColorMode
+from tests.core.kept_detections import keep_detections
 
 
 def _write_scan(path: Path, height: int = 120) -> None:
@@ -61,6 +62,16 @@ def test_an_edit_at_the_shown_stage_changes_the_digest(page: PageId) -> None:
     stages.deskew_filter.set_manual_angle(page, 2.0)
 
     assert thumbnail_file_digest([page], stages, FilterStage.DESKEW) != before
+
+
+def test_a_detected_angle_kept_under_a_manual_one_leaves_the_digest_alone(page):
+    stages = StageSequence()
+    stages.deskew_filter.set_manual_angle(page, 2.0)
+    before = thumbnail_file_digest([page], stages, FilterStage.DESKEW)
+
+    keep_detections(stages, page)
+
+    assert thumbnail_file_digest([page], stages, FilterStage.DESKEW) == before
 
 
 def test_an_output_edit_changes_the_output_digest_only(page: PageId) -> None:

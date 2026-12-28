@@ -42,6 +42,7 @@ from scantailor.filters.page_layout.params import ContentSize, Params
 from scantailor.filters.page_split.layout_type import LayoutType
 from scantailor.filters.select_content.content_box import ContentBox
 from tests.core.dark_pages import dark_page
+from tests.core.kept_detections import keep_detections
 from tests.dewarping.synthetic import PAGE_DPI, curved_text_page
 
 COMPRESSIONS = TiffCompressions()
@@ -204,6 +205,15 @@ class TestOutputParamsHash:
             update={"dpi": 300, "measures_polarity": True, "content_based": True}
         )
         deskew.set_params(page, params.model_copy(update={"dependencies": found}))
+
+        assert _hash(stages, page) == before
+
+    def test_a_detected_angle_kept_under_a_manual_one_leaves_the_hash_alone(
+        self, stages, page
+    ):
+        before = _hash(stages, page)
+
+        keep_detections(stages, page)
 
         assert _hash(stages, page) == before
 

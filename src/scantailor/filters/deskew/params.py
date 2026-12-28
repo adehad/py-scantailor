@@ -7,11 +7,15 @@ on a per-page basis.
 from enum import StrEnum
 from typing import Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .dependencies import Dependencies
 
 MAX_OBLIQUE_DEG = 5.0
+
+# Fields of ``Params`` that only a later switch to automatic reads, so they never
+# change a picture.
+KEPT_DETECTIONS = frozenset({"detected_rotation", "detected_oblique"})
 
 
 class AutoManualMode(StrEnum):
@@ -23,6 +27,37 @@ class AutoManualMode(StrEnum):
 
     AUTO = "auto"
     MANUAL = "manual"
+
+
+class DetectedRotation(BaseModel):
+    """A detected deskew angle and what it was detected from."""
+
+    model_config = ConfigDict(frozen=True)
+
+    angle_deg: float = Field(ge=-45.0, le=45.0)
+    dependencies: Dependencies
+
+
+class DetectedOblique(BaseModel):
+    """A detected oblique angle and what it was detected from.
+
+    Attributes:
+        angle_deg: The oblique angle.
+        rotation_deg: The deskew angle the page was turned by for the measurement.
+        dependencies: The upstream geometry and settings.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    angle_deg: float = Field(ge=-MAX_OBLIQUE_DEG, le=MAX_OBLIQUE_DEG)
+    rotation_deg: float
+    dependencies: Dependencies
+
+    def belongs_to(self, rotation: DetectedRotation) -> bool:
+        """Tell whether this was measured on the page as ``rotation`` leaves it."""
+        return self.rotation_deg == rotation.angle_deg and self.dependencies.matches(
+            rotation.dependencies
+        )
 
 
 class Params(BaseModel):
@@ -46,6 +81,9 @@ class Params(BaseModel):
         redetect_oblique: Same for the oblique angle.
         dependencies: What the angles were detected from; the angles are trusted
             as far as it is unknown.
+        detected_rotation: The last detected rotation, kept while the angle is
+            manual; None when none is known.
+        detected_oblique: Same for the oblique angle.
     """
 
     deskew_angle_deg: float = Field(default=0.0, ge=-45.0, le=45.0)
@@ -57,6 +95,8 @@ class Params(BaseModel):
     redetect_rotation: bool = False
     redetect_oblique: bool = False
     dependencies: Dependencies = Field(default_factory=Dependencies)
+    detected_rotation: DetectedRotation | None = None
+    detected_oblique: DetectedOblique | None = None
 
     def is_manual(self) -> bool:
         """Return True if the angle was manually specified."""
@@ -150,6 +190,44 @@ class Params(BaseModel):
             New Params instance with MANUAL oblique mode.
         """
         return self.with_oblique(angle, AutoManualMode.MANUAL)
+
+    def with_detected_rotation(self) -> Self | None:
+        """Return a copy that uses the kept rotation, with its dependencies.
+
+        Returns:
+            The automatic parameters, or None when no rotation is kept or an
+            automatic oblique angle was measured under another one.
+        """
+        found = self.detected_rotation
+        if found is None:
+            return None
+        if self.is_oblique_auto() and not (
+            self.detected_oblique and self.detected_oblique.belongs_to(found)
+        ):
+            return None
+        return self.with_auto_angle(found.angle_deg).model_copy(
+            update={"dependencies": found.dependencies}
+        )
+
+    def with_detected_oblique(self) -> Self | None:
+        """Return a copy that uses the kept oblique angle, with its dependencies.
+
+        Returns:
+            The parameters with an automatic oblique angle, or None when none is
+            kept or it was measured under another rotation.
+        """
+        found = self.detected_oblique
+        if found is None or found.rotation_deg != self.deskew_angle_deg:
+            return None
+        dependencies = found.dependencies
+        if self.is_auto():
+            rotation = self.detected_rotation
+            if rotation is None or not found.belongs_to(rotation):
+                return None
+            dependencies = rotation.dependencies
+        return self.with_oblique(found.angle_deg, AutoManualMode.AUTO).model_copy(
+            update={"dependencies": dependencies}
+        )
 
 
 def shown_deskew_angle(deskew_angle_deg: float) -> float:

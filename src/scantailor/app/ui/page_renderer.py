@@ -42,6 +42,7 @@ from scantailor.core.settings import ApplicationSettings
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.filters.deskew.dependencies import DETECTION_SETTINGS
+from scantailor.filters.deskew.params import KEPT_DETECTIONS
 from scantailor.filters.output.params import DistortionModelSpec
 
 __all__ = [
@@ -758,7 +759,10 @@ class _ParamDigests:
             if stage > end_stage:
                 break
             unseen = (
-                {"dependencies": set(DETECTION_SETTINGS)}
+                {
+                    "dependencies": set(DETECTION_SETTINGS),
+                    **dict.fromkeys(KEPT_DETECTIONS, True),
+                }
                 if stage == FilterStage.DESKEW
                 else None
             )

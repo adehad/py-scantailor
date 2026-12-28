@@ -279,18 +279,21 @@ class Filter:
         # The correction is the negated skew; a weak skew counts as none.
         rotation = (0.0 - skew.angle) if skew.is_confident() else 0.0
         oblique: float | None = None
+        turned_by = (
+            rotation
+            if detect_rotation
+            else self._settings.get_params(page_id).deskew_angle_deg
+        )
         if detect_oblique:
-            kept = self._settings.get_params(page_id).deskew_angle_deg
             oblique = find_oblique(
-                binary,
-                rotation if detect_rotation else kept,
-                dpi.horizontal if dpi else _USUAL_DPI,
+                binary, turned_by, dpi.horizontal if dpi else _USUAL_DPI
             )
         self._settings.store_detection(
             page_id,
             dependencies,
             rotation=rotation if detect_rotation else None,
             oblique=oblique,
+            oblique_measured_at=turned_by,
         )
 
     def needs_detection(self, page_id: PageId, dependencies: Dependencies) -> bool:
@@ -337,6 +340,8 @@ class Filter:
     def redetect_rotation(self, page_id: PageId) -> None:
         """Make the rotation automatic again; the oblique correction is kept.
 
+        See ``Settings.request_detection`` for when it is detected again.
+
         Args:
             page_id: The page to reset.
         """
@@ -344,6 +349,8 @@ class Filter:
 
     def redetect_oblique(self, page_id: PageId) -> None:
         """Make the oblique correction automatic again; the rotation is kept.
+
+        See ``Settings.request_detection`` for when it is detected again.
 
         Args:
             page_id: The page to reset.
