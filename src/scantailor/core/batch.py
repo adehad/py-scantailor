@@ -61,7 +61,11 @@ from scantailor.core.output_reuse import (
     is_reusable,
     output_params_hash,
 )
-from scantailor.core.page_geometry import build_transformation, transformation_dpi
+from scantailor.core.page_geometry import (
+    PageGeometry,
+    build_transformation,
+    transformation_dpi,
+)
 from scantailor.core.page_source import (
     DpiOverrides,
     LoadedPage,
@@ -716,11 +720,13 @@ def _deskewed_page_size_mm(
             stages, page, oriented_size, dpi, FilterStage.DESKEW
         )
     else:
-        xform = ImageTransformation.from_size(
-            *oriented_size, transformation_dpi(dpi, rotation.degrees)
-        )
-        deskew = stages.deskew_filter
-        deskew.apply_geometry(xform, deskew.get_params(page))
+        deskew = stages.deskew_filter.get_params(page)
+        xform = PageGeometry(
+            oriented_size,
+            transformation_dpi(dpi, rotation.degrees),
+            rotation_deg=deskew.deskew_angle_deg,
+            oblique_deg=deskew.oblique_angle_deg,
+        ).compose()
     return rect_size_mm(xform, xform.resulting_rect)
 
 

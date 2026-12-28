@@ -1,10 +1,16 @@
 """The crop and page rectangles that the pipeline and the views both use."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
-from scantailor.core.models import SubPage
-from scantailor.core.page_geometry import page_crop_area, selection_rects
+from scantailor.core.models import Dpi, SubPage
+from scantailor.core.page_geometry import (
+    PageGeometry,
+    page_crop_area,
+    selection_rects,
+)
 from scantailor.core.transformation import Rect
 from scantailor.filters.page_split.page_layout import PageLayout, PageLayoutType
 from scantailor.filters.select_content.content_box import ContentBox, PageBox
@@ -29,8 +35,8 @@ def _bounds(polygon: np.ndarray) -> tuple[float, float, float, float]:
 
 class TestPageCropArea:
     def test_each_page_of_a_split_keeps_its_side_of_the_cutter(self):
-        left = page_crop_area(_two_pages(), SubPage.LEFT_PAGE, SIZE, None)
-        right = page_crop_area(_two_pages(), SubPage.RIGHT_PAGE, SIZE, None)
+        left = page_crop_area(_two_pages(), SubPage.LEFT_PAGE, SIZE)
+        right = page_crop_area(_two_pages(), SubPage.RIGHT_PAGE, SIZE)
 
         assert left is not None
         assert right is not None
@@ -43,15 +49,17 @@ class TestPageCropArea:
             layout_type=PageLayoutType.SINGLE_PAGE_UNCUT,
         )
 
-        area = page_crop_area(layout, SubPage.SINGLE_PAGE, SIZE, None)
+        area = page_crop_area(layout, SubPage.SINGLE_PAGE, SIZE)
 
         assert area is not None
         assert _bounds(area) == pytest.approx((0, 0, WIDTH, HEIGHT))
 
-    def test_the_manual_trim_narrows_the_page(self):
+    def test_a_trim_stored_after_the_page_area_narrows_it(self):
         trim = np.array([[100, 50], [WIDTH, 50], [WIDTH, HEIGHT], [100, HEIGHT]], float)
+        left = page_crop_area(_two_pages(), SubPage.LEFT_PAGE, SIZE)
+        geometry = PageGeometry(SIZE, Dpi.uniform(300), page_area=left)
 
-        area = page_crop_area(_two_pages(), SubPage.LEFT_PAGE, SIZE, trim)
+        area = replace(geometry, trim_area=trim).kept_area
 
         assert area is not None
         assert _bounds(area) == pytest.approx((100, 50, 300, HEIGHT))
@@ -64,7 +72,7 @@ class TestPageCropArea:
             cutter2=((300, 0), (100, HEIGHT)),
         )
 
-        area = page_crop_area(crossing, SubPage.SINGLE_PAGE, SIZE, None)
+        area = page_crop_area(crossing, SubPage.SINGLE_PAGE, SIZE)
 
         assert area is not None
         assert _bounds(area) == pytest.approx((0, 0, WIDTH, HEIGHT))
@@ -75,7 +83,7 @@ class TestPageCropArea:
             layout_type=PageLayoutType.SINGLE_PAGE_UNCUT,
         )
 
-        assert page_crop_area(outside, SubPage.SINGLE_PAGE, SIZE, None) is None
+        assert page_crop_area(outside, SubPage.SINGLE_PAGE, SIZE) is None
 
     def test_a_half_wholly_beyond_a_slanted_cutter_gives_none(self):
         layout = PageLayout(
@@ -84,7 +92,7 @@ class TestPageCropArea:
             cutter1=((-5, 0), (-1, HEIGHT)),
         )
 
-        assert page_crop_area(layout, SubPage.LEFT_PAGE, SIZE, None) is None
+        assert page_crop_area(layout, SubPage.LEFT_PAGE, SIZE) is None
 
     def test_a_sub_page_the_layout_does_not_have_gives_none(self):
         single = PageLayout(
@@ -92,7 +100,7 @@ class TestPageCropArea:
             layout_type=PageLayoutType.SINGLE_PAGE_UNCUT,
         )
 
-        assert page_crop_area(single, SubPage.RIGHT_PAGE, SIZE, None) is None
+        assert page_crop_area(single, SubPage.RIGHT_PAGE, SIZE) is None
 
 
 class TestSelectionRects:

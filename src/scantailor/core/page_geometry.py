@@ -1,11 +1,12 @@
-"""Page transformations rebuilt from stored stage parameters.
+"""A page's transformation, composed from the numbers its stages stored.
 
-The image views show the oriented source image through the transformation
-that the stages before them define. This module builds those transformations
-from the parameters alone, without detection and without touching pixels, so
-it is cheap enough for the GUI thread. It applies the stages the same way
-``core.pipeline`` does.
+:class:`PageGeometry` holds the numbers and composes them in one fixed order,
+whatever order they were stored in. The pipeline adds to it as the stages run,
+and :func:`build_transformation` fills it from stored parameters, without
+detection and without touching pixels, so it is cheap enough for the GUI thread.
 """
+
+from dataclasses import dataclass, replace
 
 import numpy as np
 from numpy.typing import NDArray
@@ -28,6 +29,95 @@ from scantailor.filters.select_content.params import Params as SelectContentPara
 # Smallest crop edge, in pixels, that is still worth applying.
 _MIN_CROP_EDGE_PX = 1.0
 _MIN_DPI = 2
+
+
+@dataclass(frozen=True)
+class PageFrame:
+    """What Page Layout makes the final page from.
+
+    Attributes:
+        content_rect: Content rectangle in the view Deskew leaves; empty when
+            the page has no content.
+        layout: The page's margins and alignment.
+        aggregate_hard_size_mm: Largest hard size among aligned pages, as width
+            and height.
+    """
+
+    content_rect: Rect
+    layout: PageLayoutParams
+    aggregate_hard_size_mm: tuple[float, float]
+
+
+@dataclass(frozen=True, eq=False)
+class PageGeometry:
+    """The numbers that place a page, each as its stage stored it.
+
+    Attributes:
+        oriented_size: Width and height in pixels of the source image after Fix
+            Orientation.
+        dpi: Resolution of those pixels, from :func:`transformation_dpi`.
+        trim_area: Polygon Fix Orientation's manual trim keeps, in oriented
+            source pixels; None without a trim.
+        page_area: Polygon Page Split keeps, in the same pixels and not yet
+            narrowed by the trim; None keeps the whole image.
+        rotation_deg: Deskew's rotation.
+        oblique_deg: Deskew's shear.
+        frame: What the final page is made from; None leaves the page uncropped.
+        output_dpi: Resolution the page is resampled to; None keeps the view's.
+    """
+
+    oriented_size: tuple[int, int]
+    dpi: Dpi
+    trim_area: NDArray[np.float64] | None = None
+    page_area: NDArray[np.float64] | None = None
+    rotation_deg: float = 0.0
+    oblique_deg: float = 0.0
+    frame: PageFrame | None = None
+    output_dpi: Dpi | None = None
+
+    @property
+    def kept_area(self) -> NDArray[np.float64] | None:
+        """The part of the oriented image the page is cropped to, or None for all."""
+        if self.page_area is None:
+            return self.trim_area
+        return merge_with_trim(self.page_area, self.trim_area)
+
+    def keeps_same_area_as(self, other: PageGeometry) -> bool:
+        """Tell whether both crop the oriented image to the same polygon.
+
+        Args:
+            other (PageGeometry): Numbers of the same image.
+        """
+        mine, theirs = self.kept_area, other.kept_area
+        if mine is None or theirs is None:
+            return mine is theirs
+        return np.array_equal(mine, theirs)
+
+    def compose(self) -> ImageTransformation:
+        """Build the transformation: crop, rotation, shear, frame, then scale.
+
+        Returns:
+            ImageTransformation: Maps oriented source pixels to the page's.
+        """
+        xform = ImageTransformation.from_size(*self.oriented_size, self.dpi)
+        # Each setter resets the steps after it, so they must run in this order.
+        kept_area = self.kept_area
+        if kept_area is not None:
+            xform.set_pre_crop_area(xform.orig_polygon_to_pre_crop_space(kept_area))
+        xform.set_post_rotation(self.rotation_deg)
+        xform.set_post_oblique(self.oblique_deg)
+        if self.frame is not None:
+            xform.set_post_crop_area(
+                calc_page_polygon(
+                    xform,
+                    adapt_content_rect(xform, self.frame.content_rect),
+                    self.frame.layout,
+                    self.frame.aggregate_hard_size_mm,
+                )
+            )
+        if self.output_dpi is not None:
+            xform.post_scale_to_dpi(self.output_dpi)
+        return xform
 
 
 def transformation_dpi(dpi: Dpi | float, rotation_degrees: int = 0) -> Dpi:
@@ -94,42 +184,40 @@ def build_transformation(
         ImageTransformation: Maps oriented source pixels to the coordinates the
         stages after ``through`` work in.
     """
-    width, height = oriented_size
-    rotation = sequence.fix_orientation_filter.get_rotation(page_id.image_id)
-    xform = ImageTransformation.from_size(
-        width, height, transformation_dpi(dpi, rotation.degrees)
+    orientation = sequence.fix_orientation_filter
+    geometry = PageGeometry(
+        oriented_size,
+        transformation_dpi(dpi, orientation.get_rotation(page_id.image_id).degrees),
+        trim_area=orientation.trim_crop_area(page_id.image_id, oriented_size),
     )
-    trim_area = sequence.fix_orientation_filter.trim_crop_area(
-        page_id.image_id, oriented_size
-    )
-    if trim_area is not None:
-        xform.set_pre_crop_area(xform.orig_polygon_to_pre_crop_space(trim_area))
-    if through < FilterStage.PAGE_SPLIT:
-        return xform
-
-    layout = sequence.page_split_filter.get_params(page_id).page_layout
-    crop = (
-        None
-        if layout is None
-        else page_crop_area(layout, page_id.sub_page, oriented_size, trim_area)
-    )
-    if crop is not None:
-        xform.set_pre_crop_area(xform.orig_polygon_to_pre_crop_space(crop))
-    if through < FilterStage.DESKEW:
-        return xform
-
-    deskew = sequence.deskew_filter
-    deskew.apply_geometry(xform, deskew.get_params(page_id))
+    if through >= FilterStage.PAGE_SPLIT:
+        layout = sequence.page_split_filter.get_params(page_id).page_layout
+        if layout is not None:
+            area = page_crop_area(layout, page_id.sub_page, oriented_size)
+            geometry = replace(geometry, page_area=area)
+    if through >= FilterStage.DESKEW:
+        deskew = sequence.deskew_filter.get_params(page_id)
+        geometry = replace(
+            geometry,
+            rotation_deg=deskew.deskew_angle_deg,
+            oblique_deg=deskew.oblique_angle_deg,
+        )
     if through >= FilterStage.PAGE_LAYOUT:
-        xform.set_post_crop_area(_page_polygon(sequence, page_id, xform))
-    return xform
+        layout_filter = sequence.page_layout_filter
+        aggregate = layout_filter.get_aggregate_hard_size()
+        frame = PageFrame(
+            content_rect_of(sequence, page_id),
+            layout_filter.get_params(page_id),
+            (aggregate.width_mm, aggregate.height_mm),
+        )
+        geometry = replace(geometry, frame=frame)
+    return geometry.compose()
 
 
 def page_crop_area(
     layout: PageLayout,
     sub_page: SubPage,
     size: tuple[int, int],
-    trim_area: NDArray[np.float64] | None,
 ) -> NDArray[np.float64] | None:
     """Return the region Page Split keeps of the oriented image for one page.
 
@@ -138,12 +226,10 @@ def page_crop_area(
             the cutters it has.
         sub_page (SubPage): Which page of the layout.
         size (tuple[int, int]): Width and height in pixels of the oriented image.
-        trim_area (NDArray[np.float64] | None): Region Fix Orientation's manual
-            trim keeps, in the same coordinates; None when there is no trim.
 
     Returns:
         NDArray[np.float64] | None: Polygon in oriented source pixels, clipped to
-        the image and to the trim; None when the layout has no such page or the
+        the image; None when the layout has no such page or the
         clipped region is degenerate, in which case the whole image is kept.
     """
     layout = correct_page_layout_type(layout)
@@ -158,7 +244,7 @@ def page_crop_area(
     extent = clipped.max(axis=0) - clipped.min(axis=0)
     if np.any(extent < _MIN_CROP_EDGE_PX):
         return None
-    return merge_with_trim(clipped, trim_area)
+    return clipped
 
 
 def content_rect_of(sequence: StageSequence, page_id: PageId) -> Rect:
@@ -205,42 +291,3 @@ def selection_rects(
         height=content_box.height,
     )
     return page_rect, content_rect
-
-
-def page_polygon(
-    xform: ImageTransformation,
-    content_rect: Rect,
-    layout_params: PageLayoutParams,
-    aggregate_hard_size_mm: tuple[float, float],
-) -> NDArray[np.float64]:
-    """Return the final page polygon Page Layout crops to.
-
-    Args:
-        xform (ImageTransformation): Transformation the content rectangle is in.
-        content_rect (Rect): Content rectangle as Select Content stored it.
-        layout_params (PageLayoutParams): The page's margins and alignment.
-        aggregate_hard_size_mm (tuple[float, float]): Largest hard size among
-            aligned pages.
-
-    Returns:
-        NDArray[np.float64]: (4, 2) polygon in the coordinates of ``xform``.
-    """
-    return calc_page_polygon(
-        xform,
-        adapt_content_rect(xform, content_rect),
-        layout_params,
-        aggregate_hard_size_mm,
-    )
-
-
-def _page_polygon(
-    sequence: StageSequence, page_id: PageId, xform: ImageTransformation
-) -> NDArray[np.float64]:
-    layout_filter = sequence.page_layout_filter
-    aggregate = layout_filter.get_aggregate_hard_size()
-    return page_polygon(
-        xform,
-        content_rect_of(sequence, page_id),
-        layout_filter.get_params(page_id),
-        (aggregate.width_mm, aggregate.height_mm),
-    )

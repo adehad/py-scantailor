@@ -114,6 +114,28 @@ def test_content_mask_of_an_inverted_dark_page_matches_the_printed_one():
     assert np.array_equal(dark.image, light.image)
 
 
+def test_the_polarity_is_measured_again_only_when_the_page_area_changes(monkeypatch):
+    measured: list[bool] = []
+    measure = pipeline.is_black_on_white
+
+    def counting(*args):
+        measured.append(measure(*args))
+        return measured[-1]
+
+    monkeypatch.setattr(pipeline, "is_black_on_white", counting)
+    dark, light = dark_page(400, 500), printed_page(400, 500)
+    state = pipeline._PageState(np.hstack([dark, light]), 300.0)
+    left = np.array([(0, 0), (400, 0), (400, 500), (0, 500)], float)
+    right = left + np.array([400, 0])
+    for area in (left, right):
+        state.store(replace(state.stored, page_area=area))
+        state.is_black_on_white()
+        state.store(replace(state.stored, page_area=area.copy(), rotation_deg=1.0))
+        state.is_black_on_white()
+
+    assert measured == [False, True]
+
+
 class TestOutputPolarity:
     """Output takes the measured polarity unless the user chose one."""
 

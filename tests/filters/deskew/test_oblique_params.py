@@ -8,7 +8,6 @@ import pytest
 from scantailor.core.models import ImageId, PageId, SubPage
 from scantailor.core.stage_params import apply_stage_params, collect_stage_params
 from scantailor.core.stage_sequence import StageSequence
-from scantailor.core.transformation import ImageTransformation
 from scantailor.core.xml_reader import XmlProjectContext
 from scantailor.filters.deskew.dependencies import Dependencies
 from scantailor.filters.deskew.filter import Filter
@@ -460,25 +459,3 @@ class TestNeedsDetection:
         filter_.detect_skew(text_page(), page, dependencies=DEPENDENCIES)
 
         assert not filter_.needs_detection(page, DEPENDENCIES)
-
-
-class TestApplyGeometry:
-    """The filter hands both angles to a transformation."""
-
-    def test_rotation_and_oblique_reach_the_transformation(self):
-        xform = ImageTransformation.from_size(400, 600)
-        filter_ = Filter()
-
-        filter_.apply_geometry(
-            xform, Params(deskew_angle_deg=1.5, oblique_angle_deg=-2.0)
-        )
-
-        assert xform.post_rotation == 1.5
-        assert xform.post_oblique == -2.0
-
-    def test_a_page_without_oblique_gives_an_unsheared_transformation(self):
-        xform = ImageTransformation.from_size(400, 600)
-
-        Filter().apply_geometry(xform, Params(deskew_angle_deg=1.0))
-
-        assert xform.post_oblique == 0.0

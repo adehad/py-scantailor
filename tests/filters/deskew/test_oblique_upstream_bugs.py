@@ -16,7 +16,8 @@ from scantailor.core.default_params import (
     DeskewDefaults,
     apply_default_params,
 )
-from scantailor.core.models import ImageId, PageId, SubPage
+from scantailor.core.models import Dpi, ImageId, PageId, SubPage
+from scantailor.core.page_geometry import PageGeometry
 from scantailor.core.pipeline import PipelineOptions, process_page
 from scantailor.core.propagation import apply_deskew
 from scantailor.core.stage_sequence import FilterStage, StageSequence
@@ -54,9 +55,13 @@ def _tilted_page(degrees: float) -> np.ndarray:
 
 
 def _geometry(filter_: Filter, page: PageId) -> ImageTransformation:
-    xform = ImageTransformation.from_size(700, 900)
-    filter_.apply_geometry(xform, filter_.get_params(page))
-    return xform
+    params = filter_.get_params(page)
+    return PageGeometry(
+        (700, 900),
+        Dpi.uniform(300),
+        rotation_deg=params.deskew_angle_deg,
+        oblique_deg=params.oblique_angle_deg,
+    ).compose()
 
 
 def _process(filter_: Filter, page: PageId, image: np.ndarray) -> None:

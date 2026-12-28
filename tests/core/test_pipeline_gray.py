@@ -1,6 +1,7 @@
 """Every detection step sees one gray page, converted with qGray's weights."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -115,7 +116,7 @@ def test_the_detection_view_is_the_gray_source_resampled(
 ) -> None:
     page = _colour_page()
     state = pipeline._PageState(page, 300.0)
-    state.xform.set_post_rotation(2.0)
+    state.store(replace(state.stored, rotation_deg=2.0))
     monkeypatch.setattr(state, "is_black_on_white", lambda dbg=None: black_on_white)
     gray = qgray(page) if black_on_white else 255 - qgray(page)
 
