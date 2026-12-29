@@ -187,7 +187,7 @@ class Settings(BaseModel):
     def get_aggregate_hard_size_mm(self) -> ContentSize:
         """Calculate the aggregate hard size across all aligned pages.
 
-        This is the maximum width and height among all pages that
+        This is the maximum width and height among all measured pages that
         participate in alignment (alignment.is_null is False), or the frozen
         size while the aggregate size is frozen.
 
@@ -391,11 +391,7 @@ class Settings(BaseModel):
         """
         with self._lock:
             recorded = [self.params.get(page) for page in pages if page != ignore]
-        return all(
-            params is not None
-            and not (params.content_size_mm.is_empty() and params.page_rect.is_empty())
-            for params in recorded
-        )
+        return all(params is not None and params.is_measured() for params in recorded)
 
     def invalidate_content_size(self, page_id: PageId) -> None:
         """Forget a page's measured geometry, keeping its margins and alignment.
@@ -431,7 +427,7 @@ class Settings(BaseModel):
         max_width = 0.0
         max_height = 0.0
         for params in self.params.values():
-            if params.alignment.aligned_with_others():
+            if params.is_measured() and params.alignment.aligned_with_others():
                 max_width = max(max_width, params.hard_width_mm())
                 max_height = max(max_height, params.hard_height_mm())
         return ContentSize(width_mm=max_width, height_mm=max_height)

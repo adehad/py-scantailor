@@ -3519,22 +3519,40 @@ Debería elimnarlos del proyecto.</translation>
         <translation>Esta versión, {version}, no puede leer las partes siguientes. El resto se abre como siempre.</translation>
     </message>
     <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="83"/>
+        <source>&lt;b&gt;Stages marked as kept stay in the file.&lt;/b&gt; This version does not run them, and saves their settings unchanged.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>&lt;b&gt;Las etapas marcadas como conservadas permanecen en el archivo.&lt;/b&gt; Esta versión no las ejecuta y guarda sus ajustes sin cambios.</translation>
+    </message>
+    <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="70"/>
         <source>&lt;b&gt;Opening is safe.&lt;/b&gt; The file stays as it is. Auto-save is disabled until your first manual save.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>&lt;b&gt;Abrirlo es seguro.&lt;/b&gt; El archivo queda como está. El guardado automático está desactivado hasta el primer guardado manual.</translation>
     </message>
     <message>
-        <location filename="../app/ui/dialogs/unknown_parts.py" line="96"/>
-        <source>&lt;b&gt;Saving removes these parts for good.&lt;/b&gt; To keep them, use the version that wrote the file or copy the file first.</source>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="1"/>
+        <source>Saving removes the other parts for good.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
-        <translation>&lt;b&gt;Al guardar, estas partes se pierden para siempre.&lt;/b&gt; Para conservarlas, use la versión que escribió el archivo o copie antes el archivo.</translation>
+        <translation>Al guardar, las demás partes se pierden para siempre.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="1"/>
+        <source>Saving removes these parts for good.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Al guardar, estas partes se pierden para siempre.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="96"/>
+        <source>To keep them, use the version that wrote the file or copy the file first.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Para conservarlas, use la versión que escribió el archivo o copie antes el archivo.</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="100"/>
-        <source>&lt;b&gt;Saving removes these parts for good.&lt;/b&gt; To keep them, use {writer} or copy the file first.</source>
+        <source>To keep them, use {writer} or copy the file first.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
-        <translation>&lt;b&gt;Al guardar, estas partes se pierden para siempre.&lt;/b&gt; Para conservarlas, use {writer} o copie antes el archivo.</translation>
+        <translation>Para conservarlas, use {writer} o copie antes el archivo.</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="108"/>
@@ -3660,6 +3678,12 @@ Debería elimnarlos del proyecto.</translation>
         <source>Pages</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Páginas</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="162"/>
+        <source>Unknown stage, kept</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Etapa desconocida, conservada</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="149"/>

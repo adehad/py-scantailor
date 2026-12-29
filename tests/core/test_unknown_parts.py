@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from scantailor.core.known_values import read_known_values
 from scantailor.core.project import Project
+from scantailor.core.project_migrations import PROJECT_FORMAT, default_stage_list
 from scantailor.core.stage_params import restore_stages
 from scantailor.core.unknown_parts import find_unknown_parts
 from scantailor.core.xml_compat import import_xml_project
@@ -35,6 +36,23 @@ def _add_stage(data: dict[str, Any]) -> None:
     data["stage_params"]["text_recognition"] = [entry, entry]
 
 
+def _list_a_stage(data: dict[str, Any]) -> None:
+    data["format"] = 2
+    data["stages"] = [*default_stage_list(), {"id": "st-text-recognition"}]
+
+
+def _list_a_newer_deskew(data: dict[str, Any]) -> None:
+    data["format"] = 2
+    data["stages"] = default_stage_list()
+    data["stages"][2]["version"] = 2
+    for entry in data["stage_params"]["deskew"]:
+        entry["params"]["shear"] = 1
+
+
+def _add_stage_with_a_broken_page(data: dict[str, Any]) -> None:
+    data["stage_params"]["ocr"] = [{"page": {"sub_page": 9}, "params": {}}]
+
+
 def _add_setting(data: dict[str, Any]) -> None:
     data["stage_params"]["output"][0]["params"]["ink_colour"] = "sepia"
 
@@ -55,6 +73,10 @@ def _add_trim_setting(data: dict[str, Any]) -> None:
 
 def _add_project_wide_setting(data: dict[str, Any]) -> None:
     data["stage_defaults"]["ocr_language"] = "eng"
+
+
+def _add_setting_of_new_pages(data: dict[str, Any]) -> None:
+    data["new_page_params"] = {"page_layout": {"gutter_mm": 5}}
 
 
 def _add_stage_of_another_shape(data: dict[str, Any]) -> None:
@@ -95,7 +117,7 @@ def _store_the_format_as_text(data: dict[str, Any]) -> None:
 
 def _raise_format(data: dict[str, Any]) -> None:
     data["version"] = "needs ScanTailor 1.1 or later"
-    data["format"] = 2
+    data["format"] = PROJECT_FORMAT + 1
 
 
 def _store_an_unknown_value(data: dict[str, Any]) -> None:
@@ -124,7 +146,16 @@ def _store_an_unknown_reading_order(data: dict[str, Any]) -> None:
     [
         (_add_top_level_part, 'Project data "bookmarks"'),
         (_add_image_detail, 'Project data "images > metadata > paper" in 1 place'),
-        (_add_stage, 'The stage "text recognition", with settings for 2 pages'),
+        (
+            _add_stage,
+            'The stage "text recognition", with settings for 2 pages, kept when saving',
+        ),
+        (_list_a_stage, 'The stage "text recognition", kept when saving'),
+        (
+            _list_a_newer_deskew,
+            'The stage "Deskew, version 2", with settings for 1 page, kept when saving',
+        ),
+        (_add_stage_with_a_broken_page, 'The stage "ocr"'),
         (_add_stage_of_another_shape, 'The stage "ocr"'),
         (_add_stage_without_a_list, 'The stage "ocr"'),
         (_add_file_detail, 'Project data "output records > files > owner" in 1 place'),
@@ -152,8 +183,12 @@ def _store_an_unknown_reading_order(data: dict[str, Any]) -> None:
         ),
         (_add_trim_setting, 'Fix Orientation: the setting "trim > feather" on 1 page'),
         (_add_project_wide_setting, 'The project-wide setting "ocr language"'),
+        (
+            _add_setting_of_new_pages,
+            'The project-wide setting "new page params > page layout > gutter mm"',
+        ),
         (_store_the_format_as_text, 'Project data "format" has the unknown value "1"'),
-        (_raise_format, "File format 2. This version reads formats up to 1."),
+        (_raise_format, "File format 3. This version reads formats up to 2."),
         (
             _store_an_unknown_value,
             'Output: the setting "color mode" has the unknown value "sepia" on 1 page',
@@ -273,10 +308,10 @@ def test_a_project_this_version_saves_has_no_unknown_parts(tmp_path):
 
 def test_saving_a_newer_project_writes_what_1_0_0_opens(tmp_path):
     path = tmp_path / "p.ScanTailor"
-    newer = {"version": "needs ScanTailor 1.1 or later", "format": 2}
+    newer = {"version": "needs ScanTailor 1.1 or later", "format": PROJECT_FORMAT + 1}
     path.write_text(json.dumps(newer), "utf-8")
 
     Project.load(path).project.save(path)
 
     saved = json.loads(path.read_text("utf-8"))
-    assert (saved["version"], saved["format"]) == (1, 1)
+    assert (saved["version"], saved["format"]) == (1, PROJECT_FORMAT)

@@ -209,6 +209,34 @@ class TestAggregateSizeChange:
 
         assert window._thumbnail_digest(other, "5") == before
 
+    def test_splitting_the_widest_page_refreshes_other_pages(
+        self, settled_window: MainWindowManager
+    ):
+        window = settled_window
+        whole = next(p for p in window.pages() if p.sub_page is SubPage.SINGLE_PAGE)
+        other = next(p for p in window.pages() if p.image_id != whole.image_id)
+        self._record_content(window, whole, 400.0)
+        window._remember_aggregate_size()
+        before = window._thumbnail_digest(other, "5")
+
+        window._on_page_count_requested(whole.image_id, 2)
+
+        assert window._thumbnail_digest(other, "5") != before
+
+    def test_removing_the_widest_page_refreshes_other_pages(
+        self, settled_window: MainWindowManager
+    ):
+        window = settled_window
+        widest, other = window.pages()[0], window.pages()[-1]
+        self._record_content(window, widest, 400.0)
+        window._remember_aggregate_size()
+        before = window._thumbnail_digest(other, "5")
+        window.remove_pages_prompt = lambda count, parent: False
+
+        window.remove_pages([widest])
+
+        assert window._thumbnail_digest(other, "5") != before
+
     def test_a_change_is_reported_once(self, settled_window: MainWindowManager):
         window = settled_window
         window._remember_aggregate_size()

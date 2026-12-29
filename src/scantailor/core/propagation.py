@@ -20,7 +20,6 @@ from scantailor.core.page_geometry import build_transformation
 from scantailor.core.pipeline import PipelineOptions, fix_aggregate_page_size
 from scantailor.core.project import ImageInfo, ImageMetadata, Project
 from scantailor.core.stage_sequence import FilterStage, StageSequence
-from scantailor.filters.deskew.params import AutoManualMode as DeskewMode
 from scantailor.filters.output.params import ApplyGroup
 from scantailor.filters.page_layout.settings import MARGIN_SIDES
 from scantailor.filters.page_split.dependencies import (
@@ -145,24 +144,24 @@ def propagate_page_orientations(
         count = advise_logical_page_count(
             info.metadata, rotations.get_rotation_for(info.id)
         )
-        if count == 2 and info.left_half_removed != info.right_half_removed:
-            count = 1
-        if count == info.num_sub_pages:
+        if not _change_page_count(project, stages, info, count):
             continue
-        info.num_sub_pages = count
         for page in candidates:
             split.clear_params(page)
         changed.append(info.id)
     return changed
 
 
-def set_page_count(project: Project, image_id: ImageId, count: int) -> bool:
+def set_page_count(
+    project: Project, stages: StageSequence, image_id: ImageId, count: int
+) -> bool:
     """Make an image hold one or two logical pages.
 
     An image with exactly one half removed keeps a single page whatever is asked.
 
     Args:
         project (Project): The open project; updated in place.
+        stages (StageSequence): The project's stages.
         image_id (ImageId): The image to change.
         count (int): The wanted number of pages, 1 or 2.
 
@@ -170,16 +169,34 @@ def set_page_count(project: Project, image_id: ImageId, count: int) -> bool:
         bool: True if the image's page count changed.
     """
     info = next((info for info in project.images if info.id == image_id), None)
-    return info is not None and _change_page_count(info, count)
+    return info is not None and _change_page_count(project, stages, info, count)
 
 
-def _change_page_count(info: ImageInfo, count: int) -> bool:
+def _change_page_count(
+    project: Project, stages: StageSequence, info: ImageInfo, count: int
+) -> bool:
     """Give an image the page count it allows; False if it had that already."""
     count = _allowed_page_count(info, count)
     if count == info.num_sub_pages:
         return False
+    before = project.pages_of_image(info)
     info.num_sub_pages = count
+    listed = project.pages_of_image(info)
+    forget_measured_sizes(stages, [page for page in before if page not in listed])
     return True
+
+
+def forget_measured_sizes(stages: StageSequence, pages: Iterable[PageId]) -> None:
+    """Drop the sizes measured on pages, which keep their margins and alignment.
+
+    A page outside the page list must not count for the size the listed ones share.
+
+    Args:
+        stages (StageSequence): The stages whose Page Layout settings are updated.
+        pages (Iterable[PageId]): The pages, such as those that left the list.
+    """
+    for page in pages:
+        stages.page_layout_filter.settings.invalidate_content_size(page)
 
 
 def _allowed_page_count(info: ImageInfo, count: int) -> int:
@@ -212,7 +229,7 @@ def adopt_requested_page_counts(
         if info is None:
             continue
         count = split.get_layout_type(PageId(image_id=image_id)).sub_page_count()
-        if count is not None and _change_page_count(info, count):
+        if count is not None and _change_page_count(project, stages, info, count):
             changed.append(image_id)
     return changed
 
@@ -242,7 +259,7 @@ def adopt_stored_page_counts(
         if info is None:
             continue
         count = _stored_page_count(stages, image_id, info.metadata)
-        if count is not None and _change_page_count(info, count):
+        if count is not None and _change_page_count(project, stages, info, count):
             changed.append(image_id)
     return changed
 
@@ -397,7 +414,7 @@ def _propagate_content_box(
     if not stages.select_content_filter.is_params_set(page) or not (
         metadata.width and metadata.height
     ):
-        _forget_geometry(stages, page)
+        forget_measured_sizes(stages, [page])
         return
     dpi = metadata.dpi if metadata.is_dpi_ok() else DEFAULT_DPI
     source = _geometry_source(stages, page, metadata, dpi)
@@ -447,15 +464,8 @@ def seed_new_pages(
         images (Iterable[ImageId]): The images that were added.
         defaults (DefaultParams): The selected default parameters.
     """
-    factory = DefaultParams()
     image_list = list(images)
-    pages = [
-        PageId(image_id=image_id, sub_page=sub_page)
-        for image_id in image_list
-        for sub_page in SubPage
-    ]
-
-    if defaults.fix_orientation != factory.fix_orientation:
+    if defaults.fix_orientation != DefaultParams().fix_orientation:
         orientation = stages.fix_orientation_filter.settings
         for image_id in image_list:
             if not orientation.is_rotation_set(image_id):
@@ -463,30 +473,18 @@ def seed_new_pages(
                     image_id, defaults.fix_orientation.image_rotation
                 )
 
-    seeds: list[tuple[Any, Any]] = []
-    if defaults.deskew.mode is DeskewMode.MANUAL:
-        seeds.append((stages.deskew_filter.settings, defaults.get_deskew_params()))
-    if defaults.select_content != factory.select_content:
-        seeds.append(
-            (
-                stages.select_content_filter.settings,
-                defaults.get_select_content_params(),
-            )
-        )
-    if defaults.page_layout != factory.page_layout:
-        seeds.append(
-            (stages.page_layout_filter.settings, defaults.get_page_layout_params())
-        )
-    if defaults.output != factory.output:
-        seeds.append((stages.output_filter.settings, defaults.get_output_params()))
-    for settings, params in seeds:
-        for page in pages:
-            if not settings.is_params_set(page):
-                settings.set_params(page, params)
-
-
-def _forget_geometry(stages: StageSequence, page: PageId) -> None:
-    stages.page_layout_filter.settings.invalidate_content_size(page)
+    new_page_params = defaults.new_page_params()
+    if new_page_params != stages.new_page_params:
+        # One set of values cannot stand for the pages of two profiles, so the
+        # project stores each page's own.
+        stages.new_page_params = {}
+    for stage, params in new_page_params.items():
+        settings: Any = stages.filter_at(stage).settings
+        for image_id in image_list:
+            for sub_page in SubPage:
+                page = PageId(image_id=image_id, sub_page=sub_page)
+                if not settings.is_params_set(page):
+                    settings.set_params(page, params)
 
 
 def apply_orientation(

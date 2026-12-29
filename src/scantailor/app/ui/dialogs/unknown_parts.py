@@ -1,4 +1,4 @@
-"""Question asked before opening a project this version would not save whole."""
+"""Question asked before opening a project with parts this version does not know."""
 
 import html
 import re
@@ -7,7 +7,7 @@ from typing import Any
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from scantailor.__about__ import APP_NAME, __version__
-from scantailor.app.ui.icons import IconLabel, Tint
+from scantailor.app.ui.icons import IconLabel, Tint, icon
 from scantailor.app.ui.widgets.stage_list_view import translated_stage_names
 from scantailor.core.known_values import Loss
 from scantailor.core.project_migrations import PROJECT_FORMAT
@@ -22,6 +22,8 @@ _GAP = 12
 _NAME_WIDTH = 270
 _PAGES_WIDTH = 80
 _NAME, _RESULT, _PAGES = range(3)
+_KEPT_GLYPH = "archive-restore"
+_LOST_GLYPH = "trash-2"
 _PARENTS_ROLE = QtCore.Qt.ItemDataRole.UserRole
 _TO_THE_RIGHT = (
     QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
@@ -74,7 +76,25 @@ class UnknownPartsDialog(QtWidgets.QDialog):
                 ),
             )
         )
-        layout.addLayout(_note("trash-2", self._advice(written_by), "danger"))
+        some_kept = any(part.kept for part in parts)
+        if some_kept:
+            layout.addLayout(
+                _note(
+                    _KEPT_GLYPH,
+                    self.tr(
+                        "<b>Stages marked as kept stay in the file.</b> This version "
+                        "does not run them, and saves their settings unchanged."
+                    ),
+                )
+            )
+        if not all(part.kept for part in parts):
+            loss = (
+                self.tr("Saving removes the other parts for good.")
+                if some_kept
+                else self.tr("Saving removes these parts for good.")
+            )
+            advice = f"<b>{loss}</b> {self._advice(written_by)}"
+            layout.addLayout(_note(_LOST_GLYPH, advice, "danger"))
         layout.addWidget(self._buttons())
         # A size hint supposes narrower text than this, so more lines of it.
         self.setFixedHeight(layout.totalHeightForWidth(_WIDTH))
@@ -95,13 +115,12 @@ class UnknownPartsDialog(QtWidgets.QDialog):
     def _advice(self, written_by: str | None) -> str:
         if not written_by:
             return self.tr(
-                "<b>Saving removes these parts for good.</b> To keep them, use the "
-                "version that wrote the file or copy the file first."
+                "To keep them, use the version that wrote the file or copy the file "
+                "first."
             )
-        return self.tr(
-            "<b>Saving removes these parts for good.</b> To keep them, use {writer} "
-            "or copy the file first."
-        ).format(writer=html.escape(f"{APP_NAME} {written_by}"))
+        return self.tr("To keep them, use {writer} or copy the file first.").format(
+            writer=html.escape(f"{APP_NAME} {written_by}")
+        )
 
     def _buttons(self) -> QtWidgets.QDialogButtonBox:
         buttons = QtWidgets.QDialogButtonBox(self)
@@ -147,7 +166,12 @@ class _PartsTree(QtWidgets.QTreeWidget):
     def _add(self, part: UnknownPart) -> None:
         if part.place is Place.UNKNOWN_STAGE:
             row = self._add_group(_capitalised(part.names[-1]))
-            self._fill(row, self.tr("Unknown stage, left out"), part.count)
+            result = (
+                self.tr("Unknown stage, kept")
+                if part.kept
+                else self.tr("Unknown stage, left out")
+            )
+            self._fill(row, part, result, part.count)
             return
         in_project = isinstance(part.place, Place)
         group = (
@@ -162,7 +186,8 @@ class _PartsTree(QtWidgets.QTreeWidget):
         row.setText(_NAME, _capitalised(name))
         row.setData(_NAME, _PARENTS_ROLE, _capitalised(", ".join(parents)))
         row.setToolTip(_NAME, _plain_tooltip(str(part)))
-        self._fill(row, self._result_of(part), None if in_project else part.count)
+        pages = None if in_project else part.count
+        self._fill(row, part, self._result_of(part), pages)
         if part.loss is not Loss.REJECTED_VALUE:
             row.setForeground(_RESULT, self.palette().placeholderText())
 
@@ -176,7 +201,14 @@ class _PartsTree(QtWidgets.QTreeWidget):
         return group
 
     @staticmethod
-    def _fill(row: QtWidgets.QTreeWidgetItem, result: str, pages: int | None) -> None:
+    def _fill(
+        row: QtWidgets.QTreeWidgetItem,
+        part: UnknownPart,
+        result: str,
+        pages: int | None,
+    ) -> None:
+        fate = icon(_KEPT_GLYPH) if part.kept else icon(_LOST_GLYPH, tint="danger")
+        row.setIcon(_RESULT, fate)
         row.setText(_RESULT, result)
         row.setToolTip(_RESULT, _plain_tooltip(result))
         row.setText(_PAGES, "" if pages is None else str(pages))

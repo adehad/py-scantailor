@@ -132,11 +132,7 @@ from scantailor.core.project import (
 from scantailor.core.recent_projects import RecentProjects
 from scantailor.core.relinker import Relinker, image_directories
 from scantailor.core.settings import ApplicationSettings, Units
-from scantailor.core.stage_params import (
-    collect_stage_defaults,
-    collect_stage_params,
-    restore_stages,
-)
+from scantailor.core.stage_list import restore_settings, store_settings
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.core.unknown_parts import UnknownPart, find_unknown_parts
 from scantailor.core.xml_compat import import_xml_project_file
@@ -1457,9 +1453,13 @@ class MainWindowManager:
             count (int): 1 or 2.
         """
         project = self.project
-        if project is not None and propagation.set_page_count(project, image_id, count):
+        if project is not None and propagation.set_page_count(
+            project, self.stages, image_id, count
+        ):
             self.modified = True
             self._refresh_page_list()
+            if self._remember_aggregate_size():
+                self._on_aggregate_size_changed()
 
     def _remember_auto_oblique_default(self, enabled: bool) -> None:
         """Keep the oblique default of new pages in the default parameters in use.
@@ -2570,7 +2570,7 @@ class MainWindowManager:
             return False
         try:
             self._apply_relinker(project, relinker)
-            stages = restore_stages(project.stage_defaults, project.stage_params)
+            stages = restore_settings(project)
         except ValueError as error:
             self._warn_cannot_open(path, error)
             return False
@@ -2894,11 +2894,10 @@ class MainWindowManager:
         )
         if relinker is None or relinker.is_empty():
             return
-        project.stage_params = collect_stage_params(self.stages, project.get_pages())
-        project.stage_defaults = collect_stage_defaults(self.stages)
+        store_settings(project, self.stages)
         project.selected_page = self.current_page
         self._apply_relinker(project, relinker)
-        stages = restore_stages(project.stage_defaults, project.stage_params)
+        stages = restore_settings(project)
         project_file = pathlib.Path(self.projectFile) if self.projectFile else None
         self._install_project(
             project,
@@ -3090,9 +3089,12 @@ class MainWindowManager:
                 keep=sources,
                 file_labels=project.output_file_label_map(),
             )
+        propagation.forget_measured_sizes(self.stages, removed)
         self._refresh_dpi_overrides()
         self.modified = True
         self._refresh_page_list(survivor)
+        if self._remember_aggregate_size():
+            self._on_aggregate_size_changed()
 
     def _page_to_select_after_removal(self, doomed: set[PageId]) -> PageId | None:
         """Pick the page to show once ``doomed`` are gone.
@@ -3321,8 +3323,7 @@ class MainWindowManager:
         project = self.project
         if project is None:
             return False
-        project.stage_params = collect_stage_params(self.stages, project.get_pages())
-        project.stage_defaults = collect_stage_defaults(self.stages)
+        store_settings(project, self.stages)
         project.selected_page = self.current_page
         try:
             project.save(path)
@@ -3350,14 +3351,9 @@ class MainWindowManager:
         project = self.project
         if project is None:
             return ""
-        stage_params = collect_stage_params(self.stages, project.get_pages())
-        return project.model_copy(
-            update={
-                "stage_params": stage_params,
-                "stage_defaults": collect_stage_defaults(self.stages),
-                "selected_page": None,
-            }
-        ).model_dump_json()
+        content = project.model_copy(update={"selected_page": None})
+        store_settings(content, self.stages)
+        return content.model_dump_json()
 
     def has_unsaved_changes(self) -> bool:
         """Whether the open project differs from what is on disk.

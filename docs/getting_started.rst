@@ -178,9 +178,10 @@ Projects from a newer version
 A newer ScanTailor can store stages, settings and values that this one does not
 know. ScanTailor lists them before it opens the project. **Open Anyway** leaves
 the file as it is and works without those parts, with the default in place of an
-unknown value. **Saving the project makes that permanent**. Auto-save is disabled
-until your first manual save. To keep everything, use the version that
-wrote the project, or copy the file first.
+unknown value. **Saving the project makes that permanent**, except for the stages
+marked as kept. They stay in the file with their settings, and this version does not
+run them. Auto-save is disabled until your first manual save. To keep everything, use
+the version that wrote the project, or copy the file first.
 
 .. list-table::
    :header-rows: 1
@@ -191,7 +192,8 @@ wrote the project, or copy the file first.
    * - ``status``, ``options show``, ``export``
      - Logs the list and goes on.
    * - ``run``, ``options set``
-     - Logs the list and stops. Add ``--force`` to go on and save without them.
+     - Logs the list and stops if saving would lose a part. Add ``--force`` to go on
+       and save without it. ``run`` always stops at a stage it does not have.
 
 .. _open-project-argument:
 

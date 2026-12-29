@@ -202,7 +202,6 @@ class TestProject:
 
     def test_default_values(self):
         project = Project()
-        assert project.version == 1
         assert project.layout_direction == "LTR"
         assert project.images == []
         assert project.selected_page is None
@@ -602,6 +601,7 @@ class TestRemapImagePaths:
         project.stage_params = {
             "output": [StageParamsEntry(page=page, params={"k": 1})]
         }
+        project.unlisted_params = project.stage_params
 
         project.remap_image_paths(lambda path: new / path.name)
 
@@ -614,6 +614,7 @@ class TestRemapImagePaths:
         assert entry.page.image_id == moved
         assert entry.page.sub_page == SubPage.LEFT_PAGE
         assert entry.params == {"k": 1}
+        assert project.unlisted_params == project.stage_params
 
     def test_keeps_image_metadata_and_flags(self, tmp_path: Path):
         project = Project()

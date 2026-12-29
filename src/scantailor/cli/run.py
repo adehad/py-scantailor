@@ -5,6 +5,7 @@ Importing this module loads neither NumPy nor OpenCV, so the workers start first
 
 from pathlib import Path
 
+from scantailor.cli.errors import CliError, ExitCode
 from scantailor.cli.project_file import (
     output_directory_of,
     read_project,
@@ -24,7 +25,7 @@ def run_project(
     *,
     force: bool = False,
 ) -> BatchReport:
-    """Process every page of a project through all stages and save the result.
+    """Process every page of a project through its stages and save the result.
 
     An image that Page Split finds to hold two pages is processed and saved
     as its two halves. Pages that fail are reported and left out of the
@@ -43,7 +44,8 @@ def run_project(
         BatchReport: Counts of written, failed and cancelled pages.
 
     Raises:
-        CliError: As :func:`~scantailor.cli.project_file.load_project`.
+        CliError: As :func:`~scantailor.cli.project_file.load_project`, or with
+            ExitCode.PROJECT when the project's stage list cannot be read or run.
     """
     loaded = read_project(project_path)
     project = loaded.project
@@ -61,24 +63,34 @@ def run_project(
             ProjectPageLister,
             adopt_stored_page_counts,
         )
+        from scantailor.core.stage_list import stages_of
+        from scantailor.core.stages import StageListError
 
         warn_of_unknown_parts(loaded, project_path, refuse_unknown=not force)
+        if loaded.stage_list_is_broken:
+            msg = f"cannot read the stage list of {project_path}"
+            raise CliError(ExitCode.PROJECT, msg)
         stages = restore_project_stages(project, project_path)
         out_dir = output_directory_of(project, project_path)
         out_dir.mkdir(parents=True, exist_ok=True)
-        result = run_batch(
-            stages,
-            project.get_pages(),
-            out_dir,
-            layout_direction=project.layout_direction,
-            max_workers=workers,
-            dpi_overrides=dpi_overrides_of(project),
-            executor=pool,
-            file_labels=project.output_file_label_map(),
-            output_records=records_with_text_geometry(project),
-            page_lister=ProjectPageLister(project, stages),
-            keep_scans=keep_scans,
-        )
+        try:
+            result = run_batch(
+                stages,
+                project.get_pages(),
+                out_dir,
+                layout_direction=project.layout_direction,
+                max_workers=workers,
+                dpi_overrides=dpi_overrides_of(project),
+                executor=pool,
+                file_labels=project.output_file_label_map(),
+                output_records=records_with_text_geometry(project),
+                page_lister=ProjectPageLister(project, stages),
+                keep_scans=keep_scans,
+                stage_list=stages_of(project),
+            )
+        except StageListError as error:
+            msg = f"cannot run the stages of {project_path}: {error}"
+            raise CliError(ExitCode.PROJECT, msg) from error
     adopt_stored_page_counts(project, stages, result.reached_images())
     project.forget_output_records(result.replaced)
     project.set_output_records(result.output_records)

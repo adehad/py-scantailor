@@ -3482,22 +3482,40 @@ Należy je usunąć z projektu.</translation>
         <translation>Ta wersja, {version}, nie może odczytać poniższych części. Reszta otwiera się jak zwykle.</translation>
     </message>
     <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="83"/>
+        <source>&lt;b&gt;Stages marked as kept stay in the file.&lt;/b&gt; This version does not run them, and saves their settings unchanged.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>&lt;b&gt;Etapy oznaczone jako zachowane pozostają w pliku.&lt;/b&gt; Ta wersja ich nie uruchamia i zapisuje ich ustawienia bez zmian.</translation>
+    </message>
+    <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="70"/>
         <source>&lt;b&gt;Opening is safe.&lt;/b&gt; The file stays as it is. Auto-save is disabled until your first manual save.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>&lt;b&gt;Otwarcie jest bezpieczne.&lt;/b&gt; Plik pozostaje bez zmian. Automatyczny zapis jest wyłączony do pierwszego ręcznego zapisu.</translation>
     </message>
     <message>
-        <location filename="../app/ui/dialogs/unknown_parts.py" line="96"/>
-        <source>&lt;b&gt;Saving removes these parts for good.&lt;/b&gt; To keep them, use the version that wrote the file or copy the file first.</source>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="1"/>
+        <source>Saving removes the other parts for good.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
-        <translation>&lt;b&gt;Zapisanie trwale usuwa te części.&lt;/b&gt; Aby je zachować, użyj wersji, która zapisała plik, lub najpierw skopiuj plik.</translation>
+        <translation>Zapisanie trwale usuwa pozostałe części.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="1"/>
+        <source>Saving removes these parts for good.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Zapisanie trwale usuwa te części.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="96"/>
+        <source>To keep them, use the version that wrote the file or copy the file first.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Aby je zachować, użyj wersji, która zapisała plik, lub najpierw skopiuj plik.</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="100"/>
-        <source>&lt;b&gt;Saving removes these parts for good.&lt;/b&gt; To keep them, use {writer} or copy the file first.</source>
+        <source>To keep them, use {writer} or copy the file first.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
-        <translation>&lt;b&gt;Zapisanie trwale usuwa te części.&lt;/b&gt; Aby je zachować, użyj {writer} lub najpierw skopiuj plik.</translation>
+        <translation>Aby je zachować, użyj {writer} lub najpierw skopiuj plik.</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="108"/>
@@ -3615,6 +3633,12 @@ Należy je usunąć z projektu.</translation>
         <source>Pages</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Strony</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="162"/>
+        <source>Unknown stage, kept</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Nieznany etap, zachowany</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="149"/>

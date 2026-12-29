@@ -6,7 +6,7 @@ are applied when processing new pages.
 """
 
 from collections.abc import Iterable
-from typing import Self
+from typing import Any, Self
 
 from pydantic import BaseModel, Field
 
@@ -19,7 +19,7 @@ from scantailor.core.models import (
     SubPage,
 )
 from scantailor.core.settings import Units
-from scantailor.core.stage_sequence import StageSequence
+from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.dewarping import DEFAULT_MIN_SPAN_PERCENT
 from scantailor.filters.deskew.params import AutoManualMode as DeskewMode
 from scantailor.filters.deskew.params import Params as DeskewParams
@@ -229,6 +229,25 @@ class DefaultParams(BaseModel):
             ),
         )
 
+    def new_page_params(self) -> dict[FilterStage, BaseModel]:
+        """Return what each stage stores for a new page.
+
+        A stage whose defaults are the factory ones is left out, so that it keeps
+        detecting by itself. Deskew is there only when manual, as an explicit
+        automatic entry would be trusted instead of detected.
+        """
+        factory = DefaultParams()
+        params: dict[FilterStage, BaseModel] = {}
+        if self.deskew.mode is DeskewMode.MANUAL:
+            params[FilterStage.DESKEW] = self.get_deskew_params()
+        if self.select_content != factory.select_content:
+            params[FilterStage.SELECT_CONTENT] = self.get_select_content_params()
+        if self.page_layout != factory.page_layout:
+            params[FilterStage.PAGE_LAYOUT] = self.get_page_layout_params()
+        if self.output != factory.output:
+            params[FilterStage.OUTPUT] = self.get_output_params()
+        return params
+
     def get_deskew_params(self) -> DeskewParams:
         """Get default Deskew filter parameters."""
         return self.deskew.to_params()
@@ -255,10 +274,6 @@ def apply_default_params(
 ) -> None:
     """Make the stages of a new project start from ``defaults``.
 
-    Stages whose defaults equal the factory ones are left alone so that the
-    pipeline keeps detecting by itself. Deskew is only seeded when manual, as an
-    explicit automatic entry would be trusted instead of detected.
-
     Pages that a split will create later (left and right) are seeded together
     with the single page, because the filters keep no default for them.
 
@@ -269,11 +284,6 @@ def apply_default_params(
     """
     factory = DefaultParams()
     image_list = list(images)
-    pages = [
-        PageId(image_id=image_id, sub_page=sub_page)
-        for image_id in image_list
-        for sub_page in SubPage
-    ]
 
     if defaults.fix_orientation != factory.fix_orientation:
         for image_id in image_list:
@@ -287,26 +297,18 @@ def apply_default_params(
         )
 
     stages.deskew_filter.auto_oblique_default = defaults.deskew.auto_oblique
-    if defaults.deskew.mode is DeskewMode.MANUAL:
-        deskew_params = defaults.get_deskew_params()
-        for page in pages:
-            stages.deskew_filter.settings.set_params(page, deskew_params)
 
     if defaults.select_content != factory.select_content:
         size = defaults.select_content.page_rect_size_mm
         stages.select_content_filter.settings.set_page_detection_box(
             size.width_mm, size.height_mm
         )
-        select_params = defaults.get_select_content_params()
-        for page in pages:
-            stages.select_content_filter.settings.set_params(page, select_params)
 
-    if defaults.page_layout != factory.page_layout:
-        layout_params = defaults.get_page_layout_params()
-        for page in pages:
-            stages.page_layout_filter.settings.set_params(page, layout_params)
-
-    if defaults.output != factory.output:
-        output_params = defaults.get_output_params()
-        for page in pages:
-            stages.output_filter.settings.set_params(page, output_params)
+    stages.new_page_params = defaults.new_page_params()
+    for stage, params in stages.new_page_params.items():
+        settings: Any = stages.filter_at(stage).settings
+        for image_id in image_list:
+            for sub_page in SubPage:
+                settings.set_params(
+                    PageId(image_id=image_id, sub_page=sub_page), params
+                )

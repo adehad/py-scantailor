@@ -63,13 +63,14 @@ nitpick_ignore_regex = [
     # These modules have no page in the reference.
     (
         r"py:.*",
-        r"scantailor\.core\.(pipeline|project_migrations|propagation|stage_params)(\..*)?",
+        r"scantailor\.core\.(pipeline|project_migrations|propagation|stage_list|stage_params)(\..*)?",
     ),
     (r"py:.*", r"scantailor\.filters\.(deskew\.filter|output\.raster)(\..*)?"),
 ]
 nitpick_ignore = [
-    # Classes without a page that annotations name through a TYPE_CHECKING import, which
+    # Classes that annotations name through a TYPE_CHECKING import, which
     # leaves autodoc the bare name.
+    ("py:class", "BaseModel"),
     ("py:class", "PageGeometry"),
     ("py:class", "PipelineOptions"),
     ("py:class", "FixOrientationFilter"),

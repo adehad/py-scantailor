@@ -3513,22 +3513,40 @@ You should remove them from the project.</source>
         <translation>Эта версия, {version}, не может прочитать части, перечисленные ниже. Остальное откроется как обычно.</translation>
     </message>
     <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="83"/>
+        <source>&lt;b&gt;Stages marked as kept stay in the file.&lt;/b&gt; This version does not run them, and saves their settings unchanged.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>&lt;b&gt;Этапы с пометкой «сохранён» остаются в файле.&lt;/b&gt; Эта версия их не выполняет и сохраняет их настройки без изменений.</translation>
+    </message>
+    <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="70"/>
         <source>&lt;b&gt;Opening is safe.&lt;/b&gt; The file stays as it is. Auto-save is disabled until your first manual save.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>&lt;b&gt;Открывать безопасно.&lt;/b&gt; Файл останется без изменений. Автосохранение отключено до первого сохранения вручную.</translation>
     </message>
     <message>
-        <location filename="../app/ui/dialogs/unknown_parts.py" line="96"/>
-        <source>&lt;b&gt;Saving removes these parts for good.&lt;/b&gt; To keep them, use the version that wrote the file or copy the file first.</source>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="1"/>
+        <source>Saving removes the other parts for good.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
-        <translation>&lt;b&gt;При сохранении эти части будут удалены навсегда.&lt;/b&gt; Чтобы сохранить их, используйте версию, в которой записан файл, или сначала скопируйте файл.</translation>
+        <translation>При сохранении остальные части будут удалены навсегда.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="1"/>
+        <source>Saving removes these parts for good.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>При сохранении эти части будут удалены навсегда.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="96"/>
+        <source>To keep them, use the version that wrote the file or copy the file first.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Чтобы сохранить их, используйте версию, в которой записан файл, или сначала скопируйте файл.</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="100"/>
-        <source>&lt;b&gt;Saving removes these parts for good.&lt;/b&gt; To keep them, use {writer} or copy the file first.</source>
+        <source>To keep them, use {writer} or copy the file first.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
-        <translation>&lt;b&gt;При сохранении эти части будут удалены навсегда.&lt;/b&gt; Чтобы сохранить их, используйте {writer} или сначала скопируйте файл.</translation>
+        <translation>Чтобы сохранить их, используйте {writer} или сначала скопируйте файл.</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="108"/>
@@ -3654,6 +3672,12 @@ You should remove them from the project.</source>
         <source>Pages</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Страницы</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="162"/>
+        <source>Unknown stage, kept</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Неизвестный этап, сохранён</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="149"/>

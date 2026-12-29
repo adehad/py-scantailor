@@ -1,4 +1,4 @@
-"""Upgrades of project JSON written by other versions.
+"""Upgrades of project JSON written by other versions, and what 1.0.0 needs of it.
 
 A project file holds the number of its format; a file without a number has
 format 0. Each entry of :data:`_UPGRADES` takes the data one format further. To change
@@ -9,6 +9,44 @@ from collections.abc import Callable
 from typing import Any, Final
 
 ProjectData = dict[str, Any]
+
+SPLIT_PAGES: Final = "st-split-pages"
+"""Id of the stage without which every scan is one page."""
+
+STAGE_PARAMS_KEYS: Final[dict[str, str]] = {
+    "st-fix-orientation": "fix_orientation",
+    SPLIT_PAGES: "page_split",
+    "st-deskew": "deskew",
+    "st-select-content": "select_content",
+    "st-margins": "page_layout",
+    "st-output": "output",
+}
+"""The key each stage of 1.0.0 has in ``stage_params``, by its id in a stage list.
+
+The stages are in the order 1.0.0 runs them. Any other stage has its id as its key.
+"""
+
+_NEEDS_A_LATER_VERSION: Final = "needs ScanTailor 1.1 or later"
+
+
+def default_stage_list() -> list[ProjectData]:
+    """Return the stage list 1.0.0 runs, as a project file holds it."""
+    return [{"id": stage, "version": 1} for stage in STAGE_PARAMS_KEYS]
+
+
+def version_for_1_0_0(stages: list[dict[str, Any]]) -> int | str:
+    """Return the ``version`` to write into a project file.
+
+    1.0.0 always runs its own stages, so it must not open a project with other
+    ones. It refuses a file whose ``version`` is not a whole number.
+
+    Args:
+        stages (list[dict[str, Any]]): The stage list as the file holds it.
+
+    Returns:
+        int | str: A number 1.0.0 opens, or a text its error message shows.
+    """
+    return 1 if stages == default_stage_list() else _NEEDS_A_LATER_VERSION
 
 
 def migrate_project_data(data: ProjectData) -> None:
@@ -59,6 +97,13 @@ def _mark_light_on_dark_as_chosen(data: ProjectData) -> None:
             params.setdefault("black_on_white_set_manually", True)
 
 
-_UPGRADES: Final[tuple[Callable[[ProjectData], None], ...]] = (_to_format_1,)
+def _to_format_2(data: ProjectData) -> None:
+    data.setdefault("stages", default_stage_list())
+
+
+_UPGRADES: Final[tuple[Callable[[ProjectData], None], ...]] = (
+    _to_format_1,
+    _to_format_2,
+)
 
 PROJECT_FORMAT: Final = len(_UPGRADES)

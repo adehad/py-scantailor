@@ -4441,22 +4441,40 @@ You should remove them from the project.</source>
         <translation>이 버전({version})은 아래 부분을 읽을 수 없습니다. 나머지는 평소처럼 열립니다.</translation>
     </message>
     <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="83"/>
+        <source>&lt;b&gt;Stages marked as kept stay in the file.&lt;/b&gt; This version does not run them, and saves their settings unchanged.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>&lt;b&gt;유지됨으로 표시된 단계는 파일에 남습니다.&lt;/b&gt; 이 버전은 해당 단계를 실행하지 않으며 설정을 그대로 저장합니다.</translation>
+    </message>
+    <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="70"/>
         <source>&lt;b&gt;Opening is safe.&lt;/b&gt; The file stays as it is. Auto-save is disabled until your first manual save.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>&lt;b&gt;열어도 안전합니다.&lt;/b&gt; 파일은 그대로 유지됩니다. 자동 저장은 처음 직접 저장할 때까지 꺼져 있습니다.</translation>
     </message>
     <message>
-        <location filename="../app/ui/dialogs/unknown_parts.py" line="96"/>
-        <source>&lt;b&gt;Saving removes these parts for good.&lt;/b&gt; To keep them, use the version that wrote the file or copy the file first.</source>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="1"/>
+        <source>Saving removes the other parts for good.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
-        <translation>&lt;b&gt;저장하면 이 부분이 영구적으로 삭제됩니다.&lt;/b&gt; 유지하려면 파일을 저장한 버전을 사용하거나 먼저 파일을 복사하십시오.</translation>
+        <translation>저장하면 나머지 부분이 영구적으로 삭제됩니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="1"/>
+        <source>Saving removes these parts for good.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>저장하면 이 부분이 영구적으로 삭제됩니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="96"/>
+        <source>To keep them, use the version that wrote the file or copy the file first.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>유지하려면 파일을 저장한 버전을 사용하거나 먼저 파일을 복사하십시오.</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="100"/>
-        <source>&lt;b&gt;Saving removes these parts for good.&lt;/b&gt; To keep them, use {writer} or copy the file first.</source>
+        <source>To keep them, use {writer} or copy the file first.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
-        <translation>&lt;b&gt;저장하면 이 부분이 영구적으로 삭제됩니다.&lt;/b&gt; 유지하려면 다음 버전을 사용하거나 먼저 파일을 복사하십시오: {writer}</translation>
+        <translation>유지하려면 다음 버전을 사용하거나 먼저 파일을 복사하십시오: {writer}</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="108"/>
@@ -4625,6 +4643,12 @@ You should remove them from the project.</source>
         <source>Pages</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>페이지</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="162"/>
+        <source>Unknown stage, kept</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>알 수 없는 단계, 유지됨</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="149"/>

@@ -3531,22 +3531,40 @@ Sie sollten sie aus dem Projekt entfernen.</translation>
         <translation>Diese Version, {version}, kann die folgenden Teile nicht lesen. Der Rest wird wie gewohnt geöffnet.</translation>
     </message>
     <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="83"/>
+        <source>&lt;b&gt;Stages marked as kept stay in the file.&lt;/b&gt; This version does not run them, and saves their settings unchanged.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>&lt;b&gt;Als erhalten markierte Schritte bleiben in der Datei.&lt;/b&gt; Diese Version führt sie nicht aus und speichert ihre Einstellungen unverändert.</translation>
+    </message>
+    <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="70"/>
         <source>&lt;b&gt;Opening is safe.&lt;/b&gt; The file stays as it is. Auto-save is disabled until your first manual save.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>&lt;b&gt;Das Öffnen ist sicher.&lt;/b&gt; Die Datei bleibt, wie sie ist. Das automatische Speichern ist bis zum ersten manuellen Speichern deaktiviert.</translation>
     </message>
     <message>
-        <location filename="../app/ui/dialogs/unknown_parts.py" line="96"/>
-        <source>&lt;b&gt;Saving removes these parts for good.&lt;/b&gt; To keep them, use the version that wrote the file or copy the file first.</source>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="1"/>
+        <source>Saving removes the other parts for good.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
-        <translation>&lt;b&gt;Beim Speichern gehen diese Teile endgültig verloren.&lt;/b&gt; Um sie zu behalten, verwenden Sie die Version, die die Datei geschrieben hat, oder kopieren Sie die Datei zuerst.</translation>
+        <translation>Beim Speichern gehen die übrigen Teile endgültig verloren.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="1"/>
+        <source>Saving removes these parts for good.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Beim Speichern gehen diese Teile endgültig verloren.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="96"/>
+        <source>To keep them, use the version that wrote the file or copy the file first.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Um sie zu behalten, verwenden Sie die Version, die die Datei geschrieben hat, oder kopieren Sie die Datei zuerst.</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="100"/>
-        <source>&lt;b&gt;Saving removes these parts for good.&lt;/b&gt; To keep them, use {writer} or copy the file first.</source>
+        <source>To keep them, use {writer} or copy the file first.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
-        <translation>&lt;b&gt;Beim Speichern gehen diese Teile endgültig verloren.&lt;/b&gt; Um sie zu behalten, verwenden Sie {writer} oder kopieren Sie die Datei zuerst.</translation>
+        <translation>Um sie zu behalten, verwenden Sie {writer} oder kopieren Sie die Datei zuerst.</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="108"/>
@@ -3676,6 +3694,12 @@ Sie sollten sie aus dem Projekt entfernen.</translation>
         <source>Pages</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Seiten</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/unknown_parts.py" line="162"/>
+        <source>Unknown stage, kept</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Unbekannter Schritt, bleibt erhalten</translation>
     </message>
     <message>
         <location filename="../app/ui/dialogs/unknown_parts.py" line="149"/>
