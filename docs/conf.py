@@ -61,7 +61,10 @@ nitpick_ignore_regex = [
     # resolves numpy's, so one that fails is reported.
     (r"py:.*", r"(?!numpy\.)(.*\.)?_\w+(\..*)?"),
     # These modules have no page in the reference.
-    (r"py:.*", r"scantailor\.core\.(project_migrations|stage_params)(\..*)?"),
+    (
+        r"py:.*",
+        r"scantailor\.core\.(pipeline|project_migrations|propagation|stage_params)(\..*)?",
+    ),
     (r"py:.*", r"scantailor\.filters\.(deskew\.filter|output\.raster)(\..*)?"),
 ]
 nitpick_ignore = [
@@ -156,6 +159,3 @@ napoleon_google_docstring = True
 napoleon_numpy_docstring = False  # Explicitly prefer Google style docstring
 napoleon_use_param = True  # for type hint support
 napoleon_use_rtype = False  # False so the return type is inline with the description.
-# Attributes listed in a class docstring become fields, not a second object entry
-# that duplicates the one autodoc writes for each dataclass field.
-napoleon_use_ivar = True

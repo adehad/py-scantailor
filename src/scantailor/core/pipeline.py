@@ -117,107 +117,128 @@ from scantailor.imageproc.packed_mask import PackedMask
 
 from .stage_sequence import FilterStage, StageSequence
 
-# The finest resolution any detection step reads: Deskew's view is capped at
-# it, Page Split reduces to it and below, Select Content to 150 dpi. A source
-# shrunk to it still holds every detail detection looks at.
 DETECTION_DPI = 300.0
-# Source pixels along a pixel of the small sheet from which the source is halved
-# before it is resampled. Two or more of the halved ones still go into a pixel.
+"""The finest resolution any detection step reads.
+
+Deskew's view is capped at it, Page Split reduces to it and below, Select Content to 150
+dpi. A source shrunk to it still holds every detail detection looks at.
+"""
+
 _HALVED_FROM = 4.0
+"""Source pixels along a pixel of the small sheet at which halving starts.
+
+From there the source is halved before it is resampled, and at least 2 of the halved
+pixels still go into one of the sheet's.
+"""
 
 
 class PipelineCancelled(Exception):
-    """Raised between stages when ``PipelineOptions.should_cancel`` says to stop."""
+    """Raised between stages when :attr:`PipelineOptions.should_cancel` says to stop."""
 
 
 @dataclass(frozen=True)
 class OutputExtras:
-    """What the Output view's tabs show besides the output page.
-
-    Attributes:
-        page: The page at output resolution as it is before dewarping and
-            binarisation, in the pixels the output image has.
-        despeckle_source: The page just before despeckling, not set where there
-            is text ink; None when the output is not binarised.
-        despeckle_dpi: Resolution of ``despeckle_source``, the smaller axis.
-        picture_mask: True where the output keeps the original; only for mixed
-            output whose pixels are those of ``page`` (not dewarped).
-        dewarp_metrics: What automatic dewarping found on the page; None unless
-            the page is dewarped automatically.
-    """
+    """What the Output view's tabs show besides the output page."""
 
     page: NDArray[np.uint8]
+    """The page at output resolution, in the pixels the output image has.
+
+    It is as it was before dewarping and binarisation.
+    """
     despeckle_source: PackedMask | None
+    """The page just before despeckling, not set where there is text ink.
+
+    None when the output is not binarised.
+    """
     despeckle_dpi: int
+    """Resolution of :attr:`despeckle_source`, the smaller axis."""
     picture_mask: PackedMask | None = None
+    """True where the output keeps the original.
+
+    Only for mixed output whose pixels are those of :attr:`page` (not dewarped).
+    """
     dewarp_metrics: DewarpMetrics | None = None
+    """What automatic dewarping found on the page.
+
+    None unless the page is dewarped automatically.
+    """
 
 
 @dataclass(frozen=True)
 class MeasuredPolarity:
-    """A page's polarity and what it was measured on.
-
-    Attributes:
-        black_on_white: True for dark content on a light background.
-        measured_on: Everything the measurement reads, by value. A run with
-            equal inputs would measure the same.
-    """
+    """A page's polarity and what it was measured on."""
 
     black_on_white: bool
+    """True for dark content on a light background."""
     measured_on: Hashable
+    """Everything the measurement reads, by value.
+
+    A run with equal inputs would measure the same.
+    """
 
 
 @dataclass
 class PipelineResult:
-    """Result of processing an image through the pipeline.
-
-    Attributes:
-        image: The processed output image.
-        page_id: The page ID that was processed.
-        stages_completed: List of stages that were executed.
-        metadata: Additional metadata from processing.
-        dpi: Resolution of ``image`` once the output stage has run; None before.
-        split: Foreground and background layers when the output splits them.
-        transformation: Source pixels to output pixels as composed from the
-            geometry stages; None only when no stage ran.
-        distortion_model: Page edges that automatic or marginal dewarping
-            found, in the coordinates ``Params.distortion_model`` uses; None
-            when the output stage did not build one.
-        output_extras: What the Output view's tabs show; only when the options
-            ask for it and the output stage ran.
-        dewarp_metrics: What automatic dewarping found on the page, whether or
-            not it built a model; None unless the output stage dewarped the
-            page automatically.
-        auto_picture_zones: The auto picture zones the output stage settled
-            for the page, already stored in its parameters; None when they
-            stayed as they were.
-        polarity: The polarity a stage measured, for ``PipelineOptions.polarity``
-            of a later run; None when no stage did or the options have no
-            ``source_key``.
-        kept_areas: The output shows the source only inside all of these areas,
-            in source pixels.
-    """
+    """Result of processing an image through the pipeline."""
 
     image: NDArray[np.uint8]
+    """The processed output image."""
     page_id: PageId
+    """The page ID that was processed."""
     stages_completed: list[FilterStage] = field(default_factory=list)
+    """List of stages that were executed."""
     metadata: dict = field(default_factory=dict)
+    """Additional metadata from processing."""
     dpi: Dpi | None = None
+    """Resolution of :attr:`image` once the output stage has run. None before."""
     split: SplitImages | None = None
+    """Foreground and background layers when the output splits them."""
     transformation: ImageTransformation | None = None
+    """Source pixels to output pixels as composed from the geometry stages.
+
+    None only when no stage ran.
+    """
     distortion_model: DistortionModelSpec | None = None
+    """Page edges that automatic or marginal dewarping found.
+
+    They are in the coordinates :attr:`Params.distortion_model
+    <scantailor.filters.output.params.Params.distortion_model>` uses. None when the
+    output stage did not build one.
+    """
     output_extras: OutputExtras | None = None
+    """What the Output view's tabs show.
+
+    Only when :attr:`PipelineOptions.keep_output_extras` asks for it and the output
+    stage ran.
+    """
     dewarp_metrics: DewarpMetrics | None = None
+    """What automatic dewarping found on the page, whether or not it built a model.
+
+    None unless the output stage dewarped the page automatically.
+    """
     auto_picture_zones: AutoPictureZones | None = None
+    """The auto picture zones the output stage settled for the page.
+
+    They are already stored in its parameters. None when they stayed as they were.
+    """
     polarity: MeasuredPolarity | None = None
+    """The polarity a stage measured.
+
+    It is for :attr:`PipelineOptions.polarity` of a later run. None when no stage did or
+    the options have no :attr:`~PipelineOptions.source_key`.
+    """
     kept_areas: tuple[SourceArea, ...] = ()
+    """Areas of the source, in source pixels, that bound what the output shows.
+
+    The output shows the source only inside all of them.
+    """
 
 
 @dataclass
 class OutputMemo:
     """The steps of the last Output render, for the page on screen.
 
-    Overlapping renders can share one, because each replaces ``last`` as a whole
+    Overlapping renders can share one, because each replaces :attr:`last` as a whole
     and none changes a record that is there.
     """
 
@@ -226,73 +247,95 @@ class OutputMemo:
 
 @dataclass(kw_only=True)
 class PipelineOptions:
-    """Options for pipeline execution.
-
-    Attributes:
-        stages: The stages that run, first to last. A list that
-            :func:`~scantailor.core.stages.plan` refuses raises
-            :class:`ValueError`. A stage left out stores nothing and its stored
-            values are not applied.
-        start_stage: First stage to report (default: FIX_ORIENTATION).
-        end_stage: Last stage to execute (default: OUTPUT). When ``stages``
-            leaves either out, its place is that of the next listed
-            stage the built-in order puts after it, so a left-out end stage
-            stops the run before that stage. That is no error, because the
-            defaults name stages a list may drop.
-        dpi: Resolution of the image as decoded, before Fix Orientation; a
-            number means the same on both axes. The views after Fix
-            Orientation are resampled to square pixels at the smaller axis's.
-        dewarper: Dewarper to use for every page instead of the one the output
-            parameters describe.
-        detect_only: If True, only run detection without applying transforms.
-        keep_output_extras: Also return the pictures the Output view's tabs
-            show, in ``PipelineResult.output_extras``.
-        should_cancel: Asked before each stage; when it returns True the run
-            stops with ``PipelineCancelled``. Called on the thread that runs
-            the pipeline.
-        render_image: False when a run that ends before Output is only wanted
-            for its parameters and transformation; ``PipelineResult.image`` is
-            then the source instead of a resampled view, or the source's gray
-            when the source was handed over.
-        black_on_white_detection: Whether Deskew and Select Content invert a
-            page of light content on a dark background before detecting on it,
-            and whether Output takes that polarity.
-        debug_images: Receives the intermediate images of ``end_stage`` only,
-            as upstream's debug mode records just the stage on screen. A
-            detecting stage whose parameters are already stored detects once
-            more without storing the result, so that its images are recorded.
-        orient: Turns the image clockwise by Fix Orientation's rotation in
-            place of ``rotate_orthogonal``, so that a caller can hand out a
-            turned copy it keeps. It must return what ``rotate_orthogonal``
-            would, read-only.
-        output_memo: Where Output takes over steps from and leaves its own,
-            which then stay in memory; None does neither.
-        source_key: Names the pixels of the image by value. ``output_memo`` is
-            ignored without it, and with ``dewarper`` or ``debug_images``.
-        polarity: What an earlier run measured, which Output takes in place of
-            measuring when this run would measure on the same inputs, among them
-            ``source_key``.
-    """
+    """Options for pipeline execution."""
 
     stages: tuple[Stage, ...] = field(default_factory=lambda: DEFAULT_STAGES)
+    """The stages that run, first to last.
+
+    A list that :func:`~scantailor.core.stages.plan` refuses raises :class:`ValueError`.
+    A stage left out stores nothing and its stored values are not applied.
+    """
     start_stage: FilterStage = FilterStage.FIX_ORIENTATION
+    """First stage to report."""
     end_stage: FilterStage = FilterStage.OUTPUT
+    """Last stage to execute.
+
+    When :attr:`stages` leaves this or :attr:`start_stage` out, its place is that of the
+    next listed stage the built-in order puts after it, so a left-out end stage stops
+    the run before that stage. That is no error, because the defaults name stages a list
+    may drop.
+    """
     dpi: Dpi | float = 300.0
+    """Resolution of the image as decoded, before Fix Orientation.
+
+    A number means the same on both axes. The views after Fix Orientation are resampled
+    to square pixels at the smaller axis's.
+    """
     dewarper: CylindricalSurfaceDewarper | None = None
+    """Dewarper to use for every page.
+
+    It takes the place of the one the output parameters describe.
+    """
     detect_only: bool = False
+    """If True, only run detection without applying transforms."""
     keep_output_extras: bool = False
+    """Also return the pictures the Output view's tabs show.
+
+    They are in :attr:`PipelineResult.output_extras`.
+    """
     should_cancel: Callable[[], bool] | None = None
+    """Asked before each stage, on the thread that runs the pipeline.
+
+    When it returns True the run stops with :class:`PipelineCancelled`.
+    """
     render_image: bool = True
+    """Whether the run has to give a picture.
+
+    False when a run that ends before Output is only wanted for its parameters and
+    transformation. :attr:`PipelineResult.image` is then the source instead of a
+    resampled view, or the source's gray when the source was handed over.
+    """
     black_on_white_detection: BlackOnWhiteDetection = field(
         default_factory=BlackOnWhiteDetection
     )
+    """Which stages take the polarity measured on the page.
+
+    It says whether Deskew and Select Content invert a page of light content on a dark
+    background before detecting on it, and whether Output takes that polarity.
+    """
     debug_images: DebugImages | None = None
+    """Receives the intermediate images of :attr:`end_stage` only.
+
+    Upstream's debug mode also records just the stage on screen. A detecting stage whose
+    parameters are already stored detects once more without storing the result, so that
+    its images are recorded.
+    """
     orient: (
         Callable[[NDArray[np.uint8], OrthogonalDegrees], NDArray[np.uint8]] | None
     ) = None
+    """Turns the image clockwise by Fix Orientation's rotation.
+
+    It takes the place of :func:`~scantailor.imageproc.geometry.rotate_orthogonal`, so
+    that a caller can hand out a turned copy it keeps. It must return what that function
+    would, read-only.
+    """
     output_memo: OutputMemo | None = None
+    """Where Output takes over steps from and leaves its own.
+
+    The steps then stay in memory. None does neither.
+    """
     source_key: Hashable = None
+    """Names the pixels of the image by value.
+
+    Without it, and with :attr:`dewarper` or :attr:`debug_images`, :attr:`output_memo`
+    is ignored.
+    """
     polarity: MeasuredPolarity | None = None
+    """What an earlier run measured.
+
+    Output takes it in place of measuring when this run would measure on the same
+    inputs, among them :attr:`source_key`.
+    """
 
     def debug_images_for(self, stage: FilterStage) -> DebugImages | None:
         """Return where ``stage`` records its intermediate images, or None."""
@@ -328,8 +371,8 @@ class _PageState:
     asks for more detail than they hold: the transformation, and every
     coordinate the stages store, still refer to the full-size image.
 
-    A state that was handed its source lets go of it in ``drop_source``; from
-    then on reading ``source`` raises.
+    A state that was handed its source lets go of it in :meth:`drop_source`; from
+    then on reading :attr:`source` raises.
 
     The source can also be a function giving the pixels, which is called when a
     step first reads them. A page whose parameters are all stored never does.
@@ -355,7 +398,7 @@ class _PageState:
                 ``source`` was shrunk from, turned as ``source`` is; None when
                 ``source`` is that image.
             owns_source (bool): No one else refers to ``source``, so
-                ``drop_source`` frees it.
+                :meth:`drop_source` frees it.
         """
         self._set_source(source)
         turned = rotation_degrees % 180 != 0
@@ -378,19 +421,19 @@ class _PageState:
             (width, height), transformation_dpi(dpi, rotation_degrees)
         )
         self._xform: ImageTransformation | None = None
-        # What each stage that ran returned, by stage id, in the order they ran.
         self.outputs: dict[str, tuple[StageOutput, ...]] = {}
+        """What each stage that ran returned, by stage id, in the order they ran."""
 
     @property
     def xform(self) -> ImageTransformation:
-        """The transformation ``stored`` composes, built when first read."""
+        """The transformation :attr:`stored` composes, built when first read."""
         if self._xform is None:
             self._xform = self.stored.compose()
         return self._xform
 
     @property
     def full_size(self) -> tuple[int, int]:
-        """Width and height of the full-size image, turned as ``source`` is."""
+        """Width and height of the full-size image, turned as :attr:`source` is."""
         return self.stored.oriented_size
 
     def _set_source(
@@ -415,7 +458,7 @@ class _PageState:
         """The oriented source pixels.
 
         Raises:
-            RuntimeError: If ``drop_source`` let go of them.
+            RuntimeError: If :meth:`drop_source` let go of them.
         """
         self._make_source()
         if self._source is None:
@@ -436,7 +479,7 @@ class _PageState:
         as it is.
 
         Args:
-            keep_gray (bool): Keep ``source_gray``, for a step that still reads it.
+            keep_gray (bool): Keep :attr:`source_gray`, for a step that still reads it.
         """
         if not self._owns_source:
             return
@@ -449,14 +492,14 @@ class _PageState:
 
     @property
     def source_scale(self) -> tuple[float, float]:
-        """Width and height of ``source`` over those of the full-size image."""
+        """Width and height of :attr:`source` over those of the full-size image."""
         self._make_source()
         width, height = self._source_size
         return width / self.full_size[0], height / self.full_size[1]
 
     @property
     def source_dpi(self) -> Dpi:
-        """Resolution of the full-size image ``source`` shows; its axes may differ."""
+        """Resolution of the full-size image of :attr:`source`; its axes may differ."""
         return self.stored.dpi
 
     @property
@@ -508,7 +551,7 @@ class _PageState:
 
     @property
     def source_gray(self) -> NDArray[np.uint8]:
-        """``source`` in gray, converted on first use and kept for the source."""
+        """:attr:`source` in gray, converted on first use and kept for the source."""
         if self._source_gray is None:
             self._source_gray = bgr_to_gray(self.source)
         return self._source_gray
@@ -517,7 +560,7 @@ class _PageState:
         """Return the source resampled through the current transformation.
 
         Raises:
-            ValueError: If ``source`` is a shrunk copy, which lacks the detail.
+            ValueError: If :attr:`source` is a shrunk copy, which lacks the detail.
         """
         self._require_full_size()
         if self._view is None:
@@ -525,9 +568,9 @@ class _PageState:
         return self._view
 
     def gray_view(self, area: SheetArea | None = None) -> NDArray[np.uint8]:
-        """Return ``source_gray`` resampled as ``view`` resamples the source.
+        """Return :attr:`source_gray` resampled as :meth:`view` resamples the source.
 
-        This is ``view()`` itself when all of it is wanted and the source is
+        This is :meth:`view` itself when all of it is wanted and the source is
         gray.
 
         Args:
@@ -535,7 +578,7 @@ class _PageState:
                 all of it.
 
         Raises:
-            ValueError: If ``source`` is a shrunk copy, which lacks the detail,
+            ValueError: If :attr:`source` is a shrunk copy, which lacks the detail,
                 or the state holds a gray view of another part.
         """
         if self._gray_view is None:
@@ -556,7 +599,7 @@ class _PageState:
 
     @property
     def gray_cut(self) -> SheetCut | None:
-        """The sheet ``gray_view`` was cut from; None when it is whole."""
+        """The sheet :meth:`gray_view` was cut from; None when it is whole."""
         return self._gray_cut
 
     @property
@@ -586,7 +629,7 @@ class _PageState:
         """Return a view and forget both, so that the state keeps neither alive.
 
         Args:
-            color (bool): Return ``view()``, otherwise ``gray_view()``.
+            color (bool): Return :meth:`view`, otherwise :meth:`gray_view`.
         """
         view = self.view() if color else self.gray_view(self._gray_area)
         self._view = self._gray_view = self._gray_cut = None
@@ -603,7 +646,9 @@ class _PageState:
         return MeasuredPolarity(self._black_on_white, self.polarity_inputs(source_key))
 
     def polarity_inputs(self, source_key: Hashable) -> Hashable:
-        """Return by value what ``is_black_on_white`` reads.
+        """Return by value everything the measurement of the polarity reads.
+
+        See :func:`~scantailor.core.black_on_white_estimator.is_black_on_white`.
 
         Args:
             source_key (Hashable): Names the pixels of the decoded image.
@@ -634,7 +679,7 @@ class _PageState:
         self._outside_masks.clear()
 
     def size_at(self, dpi: float | None) -> tuple[int, int]:
-        """Return the (width, height) of ``view`` resampled to ``dpi``.
+        """Return the (width, height) of :meth:`view` resampled to ``dpi``.
 
         Sizes round as the finders round theirs, so that a view of this size
         reaches a finder already at the resolution it works at. The view's
@@ -685,10 +730,10 @@ class _PageState:
         dbg: DebugImages | None = None,
         dpi: float | None = None,
     ) -> NDArray[np.uint8]:
-        """Return the gray of ``view``, inverted when it shows light content on dark.
+        """Return the gray of :meth:`view`, inverted for light content on dark.
 
         The gray source is resampled as if inverted first, so the area with no
-        source pixel stays white, as it is in ``view``; the renderer inverts as
+        source pixel stays white, as it is in :meth:`view`; the renderer inverts as
         it filters, so no full-size inverted gray is built. The result is
         read-only and kept until the transformation changes.
 
@@ -696,7 +741,7 @@ class _PageState:
             detection (BlackOnWhiteDetection): Whether to measure the polarity.
             dbg (DebugImages | None): Receives the polarity estimator's images.
             dpi (float | None): Resolution to resample to, never above the
-                view's; None for the view's. See ``size_at``.
+                view's; None for the view's. See :meth:`size_at`.
 
         Returns:
             NDArray[np.uint8]: (H, W) gray of ``size_at(dpi)``.
@@ -721,7 +766,7 @@ class _PageState:
         Read-only and kept until the transformation changes.
 
         Args:
-            dpi (float | None): Resolution of the view; see ``size_at``.
+            dpi (float | None): Resolution of the view; see :meth:`size_at`.
 
         Returns:
             NDArray[np.bool_]: (H, W) mask of ``size_at(dpi)``, True where a
@@ -749,7 +794,7 @@ class _PageState:
         return mask
 
     def view_size(self) -> tuple[int, int]:
-        """Return the (width, height) of ``view`` without resampling."""
+        """Return the (width, height) of :meth:`view` without resampling."""
         if self._view is not None:
             height, width = self._view.shape[:2]
             return width, height
@@ -757,10 +802,10 @@ class _PageState:
         return max(1, round(rect.width)), max(1, round(rect.height))
 
     def store(self, geometry: PageGeometry) -> None:
-        """Take the page's numbers, from which ``xform`` is composed again.
+        """Take the page's numbers, from which :attr:`xform` is composed again.
 
         Args:
-            geometry (PageGeometry): ``stored`` with a stage's numbers replaced.
+            geometry (PageGeometry): :attr:`stored` with a stage's numbers replaced.
         """
         if not geometry.keeps_same_area_as(self.stored):
             self._forget_polarity()
@@ -815,7 +860,7 @@ class _Rendered(OutputPage):
 
 
 def hand_over(image: NDArray[np.uint8]) -> Callable[[], NDArray[np.uint8]]:
-    """Wrap an image so that ``process_page`` can free it during the render.
+    """Wrap an image so that :func:`process_page` can free it during the render.
 
     An array lives while anything refers to it, and a caller that passes one
     still refers to it. The function returned here gives the image up when
@@ -848,7 +893,7 @@ def process_page(
 
     Args:
         image: Input image to process, which stays the caller's and is only
-            read; or the function ``hand_over`` made of it, in which case
+            read; or the function :func:`hand_over` made of it, in which case
             Output frees the image as soon as it has resampled it, and a run
             that renders nothing as soon as it has the image's gray.
         page_id: The page ID for parameter lookup.
@@ -899,7 +944,7 @@ def render_from_reduced_source(
 ) -> tuple[NDArray[np.uint8], tuple[int, int]] | None:
     """Render a stage before Output from a downscaled copy of the source.
 
-    The geometry is built as ``process_page`` builds it for the full-size
+    The geometry is built as :func:`process_page` builds it for the full-size
     source, from stored parameters only: no stage detects, so the caller must
     know that every stage up to ``options.end_stage`` already holds what a full
     run would settle on. Only the final resampling reads pixels, from ``source``.
@@ -958,9 +1003,10 @@ def _resample_reduced(
 ) -> tuple[NDArray[np.uint8], tuple[int, int]] | None:
     """Resample a shrunk source through a full-size transformation, shrunk too.
 
-    Like ``render_transformed``, areas with no source pixel or outside the
-    pre-crop area are white. The view is shrunk as the source is, so that the
-    resampling neither blurs nor drops detail the source still has.
+    Like :func:`~scantailor.core.transformation.render_transformed`, areas with no
+    source pixel or outside the pre-crop area are white. The view is shrunk as the
+    source is, so that the resampling neither blurs nor drops detail the source still
+    has.
 
     Returns:
         The view and its full-size width and height, or None when the view
@@ -1048,7 +1094,7 @@ def _run_stages(
 
     Args:
         image: Input image, or the function that hands it over; see
-            ``process_page``. With ``full_size`` the function is called when a
+            :func:`process_page`. With ``full_size`` the function is called when a
             stage first reads pixels, and otherwise at once.
         page_id: The page ID.
         sequence: The stage sequence.
@@ -1402,7 +1448,7 @@ def deskew(run: PageRun, scan: ScanViews, turn: Turn | None) -> Skew:
 
 
 def _outside_source_key(state: _PageState) -> tuple:
-    """Identify the mask ``outside_source_mask`` makes for this state."""
+    """Identify the mask :meth:`_PageState.outside_source_mask` makes for this state."""
     xform = state.xform
     rect = xform.resulting_rect
     return (
@@ -1613,9 +1659,10 @@ def output(
 
     The view is resampled at the output resolution through the page's
     transformation, in gray when the output takes no colour from the page, and
-    then only in the area ``black_and_white_area`` gives. The page for the view's
-    tabs is whole and has the scan's colours. Content, page outline and zones are
-    mapped into the whole view's pixels. Auto picture zones the render settles
+    then only in the area
+    :func:`~scantailor.filters.output.generator.black_and_white_area` gives. The page
+    for the view's tabs is whole and has the scan's colours. Content, page outline and
+    zones are mapped into the whole view's pixels. Auto picture zones the render settles
     are stored in the page's parameters. The content is what Margins laid the
     page out around, or the content box when no Margins handed it on. With
     neither, the whole page is content.
@@ -1865,16 +1912,15 @@ def _mask_on_page(
 
 @dataclass
 class _FoundModel:
-    """The distortion model detection gave the page, in view pixels.
-
-    Attributes:
-        model: The model, once one worked.
-        metrics: What automatic detection found, whether or not it gave a
-            model; None for the other modes.
-    """
+    """The distortion model detection gave the page, in view pixels."""
 
     model: DistortionModel | None = None
+    """The model, once one worked."""
     metrics: DewarpMetrics | None = None
+    """What automatic detection found, whether or not it gave a model.
+
+    None for the other modes.
+    """
 
     def dewarper_for(
         self,
@@ -2128,7 +2174,7 @@ def detect_geometry(
     """Run one page's stages above Output, storing what detection settles.
 
     Nothing is rendered, so ``image`` may be the decoded image shrunk to
-    ``DETECTION_DPI``: every stage then settles as it does on the full-size
+    :data:`DETECTION_DPI`: every stage then settles as it does on the full-size
     image, within the difference the shrinking makes to the pixels.
 
     A page is settled when no stage reads its pixels: each has parameters that
@@ -2139,7 +2185,7 @@ def detect_geometry(
     Args:
         image (NDArray[np.uint8] | Callable[[], NDArray[np.uint8]]): The
             decoded image, before Fix Orientation, or a function giving it, such
-            as ``hand_over`` makes. The function is called at most once, and
+            as :func:`hand_over` makes. The function is called at most once, and
             what it returns is freed once the page's gray is made.
         page_id (PageId): The page.
         sequence (StageSequence): Stages that store the page's parameters.
@@ -2150,7 +2196,7 @@ def detect_geometry(
             None takes it from ``image``, which is then read at once.
 
     Returns:
-        MeasuredPolarity | None: As in ``PipelineResult.polarity``.
+        MeasuredPolarity | None: As in :attr:`PipelineResult.polarity`.
 
     Raises:
         ValueError: If :func:`~scantailor.core.stages.plan` refuses
