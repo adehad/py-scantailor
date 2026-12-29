@@ -10,7 +10,9 @@ The dewarping process involves:
    warped (curved) and dewarped (flat) coordinates
 """
 
-# Automatic dewarping refuses a model whose top and bottom curves lie closer
-# together than this share of the content height, in percent. Chosen by
-# measuring a 197-page book; see docs/stages/output.rst.
 DEFAULT_MIN_SPAN_PERCENT = 40
+"""Least distance between the top and bottom curves for a model to be used.
+
+It is a share of the content height, in percent. Automatic dewarping refuses a model
+whose curves lie closer together. Measured on a book of 197 pages.
+"""

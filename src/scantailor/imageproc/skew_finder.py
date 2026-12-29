@@ -3,9 +3,9 @@
 A shear that lines the text up makes row counts jump between text lines and
 gaps, which shows as a large sum of squared differences between nearby rows.
 Both searches score a coarse scan over the angles, refine the best one by
-bisection, and compare rows further apart in enlarged scans. ``find_page_skew``
+bisection, and compare rows further apart in enlarged scans. :func:`find_page_skew`
 is for whole pages, which may hold columns or only a few lines.
-``find_skew_binary`` scores whole rows only.
+:func:`find_skew_binary` scores whole rows only.
 """
 
 import math
@@ -23,45 +23,70 @@ from scantailor.imageproc.reduce_threshold import reduce_threshold
 _DEG2RAD = math.pi / 180.0
 _COARSE_STEP = 1.0
 _PAGE_SCAN_STEP = 0.5
-# A whole-row score this low comes from specks, not from lines of text.
 _LOW_SCORE = 1000.0
-# Halving a smaller page, such as A4 at 150 dpi, blurs the steps between columns.
+"""Whole-row score up to which the best angle comes from specks, not from text lines."""
+
 _HALVED_FROM = 1400
+"""Least shorter side of a page that is halved, in pixels.
+
+Halving a smaller page, such as A4 at 150 dpi, blurs the steps between columns.
+"""
+
 _QUARTERS = 4
-# A small shear moves a short word as one block, so its angle hardly shows.
 _TIE_WITH_LEVEL = 0.9
-# Text scores high near one angle only, a drawing wherever it has long strokes.
+"""Share of the best score at which the level page ties with it.
+
+A small shear moves a short word as one block, so its angle hardly shows.
+"""
+
 _OTHER_ANGLE = 2.5
+"""Least distance in degrees from the best angle to another one it is compared with.
+
+Text scores high near one angle only, a drawing wherever it has long strokes.
+"""
+
 _TEXT_OVER_OTHER_ANGLES = 1.6
-# Deskew looks at 300 dpi at most, so this covers originals down to 38 dpi.
 _TALLEST_PIXEL = 8
-# How much more alike the edge counts of rows one pixel height apart are than those
-# of neighbours, as a share of all edges. Turned text that was not enlarged stays
-# below 0.4.
+"""Greatest height of an enlarged pixel that is looked for.
+
+Deskew looks at 300 dpi at most, so this covers originals down to 38 dpi.
+"""
+
 _MORE_ALIKE = 0.5
-# Edges repeat along a row, so a sample of the columns is enough and costs less.
+"""How much more alike edge counts are in rows one pixel height apart than in
+neighbours.
+
+It is a share of all edges. Turned text that was not enlarged stays below 0.4.
+"""
+
 _EDGE_COLUMN_STEP = 8
-# Columns turned at a time, few enough to keep the turned copy in the cache.
+"""Step between the columns whose edges are counted.
+
+Edges repeat along a row, so a sample of the columns is enough and costs less.
+"""
+
 _TURNED_COLUMNS = 64
+"""Columns turned at a time, few enough to keep the turned copy in the cache."""
 
 
 @dataclass(frozen=True)
 class SkewResult:
-    """Result of skew detection.
-
-    Attributes:
-        angle: Detected skew angle in degrees. Positive values indicate
-            clockwise skew (text slants to the right), negative values
-            indicate counter-clockwise skew (text slants to the left).
-        confidence: Confidence score for the detection. Higher values
-            indicate more reliable detection. A value >= 2.0 is considered
-            good confidence.
-        method: Which detector measured the angle, for the log.
-    """
+    """Result of skew detection."""
 
     angle: float
+    """Detected skew angle in degrees.
+
+    Positive values indicate clockwise skew (text slants to the right), negative values
+    indicate counter-clockwise skew (text slants to the left).
+    """
     confidence: float
+    """Confidence score for the detection.
+
+    Higher values indicate more reliable detection. A value >= 2.0 is considered good
+    confidence.
+    """
     method: str = "content"
+    """Which detector measured the angle, for the log."""
 
     GOOD_CONFIDENCE: ClassVar[float] = 2.0
 
@@ -88,7 +113,7 @@ def find_page_skew(
     Args:
         image (numpy.ndarray of numpy.bool): (H, W) page, True for black.
         max_angle (float): Largest skew searched for, both ways, in degrees. The
-            confidence needs more than ``_OTHER_ANGLE``.
+            confidence needs more than :data:`_OTHER_ANGLE`.
         min_angle (float): Smaller angles are reported as no skew.
         accuracy (float): Allowed error of the angle in degrees.
 
@@ -270,7 +295,7 @@ class _ShearScorer:
 
     Args:
         image (numpy.ndarray of numpy.bool): (H, W) page, True for black.
-        rows_apart (int): The height of the page's pixels, see ``pixel_height``.
+        rows_apart (int): The height of the page's pixels, see :func:`pixel_height`.
     """
 
     def __init__(self, image: NDArray[np.bool_], rows_apart: int) -> None:
@@ -301,7 +326,7 @@ class _DivisionScorer:
 
     Args:
         image (numpy.ndarray of numpy.bool): (H, W) page, True for black.
-        rows_apart (int): The height of the page's pixels, see ``pixel_height``.
+        rows_apart (int): The height of the page's pixels, see :func:`pixel_height`.
     """
 
     def __init__(self, image: NDArray[np.bool_], rows_apart: int) -> None:
@@ -391,7 +416,7 @@ def _sheared_row_sums(
 
     Args:
         running (numpy.ndarray of numpy.signedinteger): (W + 1, H) sums from
-            ``_running_columns``. The sum over a strip must fit their type.
+            :func:`_running_columns`. The sum over a strip must fit their type.
         shear (float): Downward shift in pixels per column.
         strips (int): Number of strips of equal width.
 

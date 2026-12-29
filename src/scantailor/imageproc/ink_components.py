@@ -12,13 +12,19 @@ from numpy.typing import NDArray
 
 from scantailor.imageproc.row_bands import row_bands
 
-# Joining runs takes about 60 to 80 bytes and up to 1400 instructions a run, a
-# label image about 7 bytes and 36 to 50 instructions a pixel. At this limit runs
-# still take clearly less memory, though up to twice the instructions.
 _LEAST_PIXELS_PER_RUN = 16
-# Bytes of packed rows while the runs of a strip are found. Listing the runs of a
-# strip full of them takes about 90 times as much for a moment.
+"""Pixels per run of ink from which on runs are joined instead of labelling an image.
+
+Joining runs takes about 60 to 80 bytes and up to 1400 instructions a run, a label image
+about 7 bytes and 36 to 50 instructions a pixel. At this limit runs still take clearly
+less memory, though up to twice the instructions.
+"""
+
 _STRIP_BYTES = 1 << 18
+"""Bytes of packed rows while the runs of a strip are found.
+
+Listing the runs of a strip full of them takes about 90 times as much for a moment.
+"""
 
 
 def ink_components(binary: NDArray[np.uint8]) -> InkComponents:
@@ -36,13 +42,7 @@ def ink_components(binary: NDArray[np.uint8]) -> InkComponents:
 
 
 class _LabelImage:
-    """Components as one int32 label per pixel.
-
-    Attributes:
-        boxes (NDArray[np.int32]): Left, top, width and height, one row per
-            component.
-        pixels (NDArray[np.float64]): Ink pixels of each component.
-    """
+    """Components as one int32 label per pixel."""
 
     def __init__(self, binary: NDArray[np.uint8]) -> None:
         # The centroids, 16 bytes a component, are not held.
@@ -51,7 +51,9 @@ class _LabelImage:
         )[:3]
         self._labels = np.asarray(labels, dtype=np.int32)
         self.boxes = np.asarray(stats[1:, : cv2.CC_STAT_AREA], dtype=np.int32)
+        """An int32 array of left, top, width and height, one row per component."""
         self.pixels = stats[1:, cv2.CC_STAT_AREA].astype(np.float64)
+        """A float64 array of the ink pixels of each component."""
 
     def spread[T: np.generic](
         self, values: NDArray[T], rows: slice, cols: slice
@@ -82,7 +84,7 @@ class _LabelImage:
 
 
 class _Runs:
-    """``_LabelImage`` as runs of ink, each with the number of its component.
+    """:class:`_LabelImage` as runs of ink, each with the number of its component.
 
     A run is held as its first column and the column after its last, both as
     ``row * stride + column``. The stride is one more than the image width, so the
@@ -133,7 +135,7 @@ class _Runs:
         return np.repeat(values[self._component[runs]], lengths)
 
     def at(self, pixels: NDArray[np.intp]) -> NDArray[np.intp]:
-        """Give the component of each of some ink pixels; see ``_LabelImage.at``."""
+        """Give the component of each of some ink pixels; see :meth:`_LabelImage.at`."""
         row, column = np.divmod(pixels, self._stride - 1)
         place = (row * self._stride + column).astype(self._starts.dtype)
         run = np.searchsorted(self._starts, place, side="right") - 1

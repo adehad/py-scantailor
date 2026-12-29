@@ -6,7 +6,7 @@ directrix to the point at the same position across the page on the bottom one.
 In the dewarped output every generatrix is a vertical line, so text that follows
 the curve comes out straight.
 
-Coordinates are in three systems:
+Coordinates are in these systems:
 
 - ``img``: the warped image, which is the input.
 - ``pln``: a plane in which the four corners of the surface are the unit square.
@@ -17,7 +17,7 @@ Coordinates are in three systems:
 The corner homography maps ``pln`` to ``img``. Its inverse is taken with the C++
 solver's rules for entries that are almost zero.
 
-The C++ class, ``CylindricalSurfaceDewarper`` in
+The C++ class of the same name, in
 ``src/dewarping/CylindricalSurfaceDewarper.cpp``, is transcribed step by step
 where it decides the result: the corner homography and its inverse, the walk over
 both directrices in order of plane x, the height of the straight line and the arc
@@ -48,55 +48,52 @@ from scantailor.math.homography import Homography
 
 @dataclass
 class Generatrix:
-    """A vertical line (generatrix) mapped between coordinate systems.
-
-    Attributes:
-        img_line: The line in image coordinates as (p1, p2).
-        pln2img_1d: 1D homography mapping plane Y to image line parameter.
-    """
+    """A vertical line (generatrix) mapped between coordinate systems."""
 
     img_line: tuple[NDArray[np.floating], NDArray[np.floating]]
-    pln2img_1d: NDArray[np.float64]  # Shape (2, 2) for 1D homography
+    """The line in image coordinates as (p1, p2)."""
+    pln2img_1d: NDArray[np.float64]
+    """1D homography mapping plane Y to image line parameter, shape (2, 2)."""
 
 
 @dataclass(frozen=True)
 class GeneratrixBatch:
-    """Many generatrices mapped to image coordinates.
-
-    Attributes:
-        start: First point of each image line, shape (N, 2).
-        end: Second point of each image line, shape (N, 2).
-        pln2img_1d: 1D homography of each line, shape (N, 2, 2).
-    """
+    """Many generatrices mapped to image coordinates."""
 
     start: NDArray[np.float64]
+    """First point of each image line, shape (N, 2)."""
     end: NDArray[np.float64]
+    """Second point of each image line, shape (N, 2)."""
     pln2img_1d: NDArray[np.float64]
+    """1D homography of each line, shape (N, 2, 2)."""
 
 
 @dataclass(frozen=True)
 class _DirectrixProjections:
-    """Where the directrices and the straight line cross each generatrix.
-
-    Attributes:
-        img_top: Image point of each generatrix at plane y = 0, shape (N, 2).
-        img_bottom: Image point at plane y = 1, shape (N, 2).
-        directrix1: Position of the first directrix along each generatrix, where
-            0 is ``img_top`` and 1 is ``img_bottom``; shape (N,).
-        directrix2: Same for the second directrix.
-        straight: Same for the straight line.
-        straight_y: Plane y of the straight line, or 0.5 when it lies too close
-            to an edge to pin the mapping.
-        straight_near_edge: True when the midpoint stands in for the straight line.
-    """
+    """Where the directrices and the straight line cross each generatrix."""
 
     img_top: NDArray[np.float64]
+    """Image point of each generatrix at plane y = 0, shape (N, 2)."""
     img_bottom: NDArray[np.float64]
+    """Image point at plane y = 1, shape (N, 2)."""
     directrix1: NDArray[np.float64]
+    """Position of the first directrix along each generatrix, where 0 is :attr:`img_top`
+    and 1 is :attr:`img_bottom`; shape (N,).
+    """
     directrix2: NDArray[np.float64]
+    """Position of the second directrix along each generatrix, in the form of
+    :attr:`directrix1`.
+    """
     straight: NDArray[np.float64]
+    """Position of the straight line along each generatrix, in the form of
+    :attr:`directrix1`.
+    """
     straight_y: float
+    """Plane y of the straight line, or 0.5 when it lies too close to an edge to pin the
+    mapping.
+    """
     straight_near_edge: bool
+    """True when the midpoint stands in for the straight line."""
 
     def correspondences(self) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         """Three matched (plane y, position along the generatrix) pairs per line.
@@ -191,12 +188,10 @@ class CylindricalSurfaceDewarper:
     This class models a page as a section of a cylinder, defined by two
     curves (directrices) at the top and bottom edges. It provides mappings
     between warped image coordinates and dewarped normalized coordinates.
-
-    Attributes:
-        directrix_arc_length: Arc length of the directrix assuming unit chord.
     """
 
     # Required fields (no defaults)
+
     _pln2img: Homography = field(repr=False)
     _img2pln: Homography = field(repr=False)
     _depth_perception: float
@@ -204,6 +199,7 @@ class CylindricalSurfaceDewarper:
     _img_directrix1_intersector: PolylineIntersector = field(repr=False)
     _img_directrix2_intersector: PolylineIntersector = field(repr=False)
     # Optional fields (have defaults)
+
     _directrix_arc_length: float = field(default=1.0)
     _arc_length_mapper: ArcLengthMapper = field(
         default_factory=ArcLengthMapper, repr=False

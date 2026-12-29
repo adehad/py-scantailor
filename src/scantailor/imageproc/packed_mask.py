@@ -10,15 +10,12 @@ from numpy.typing import NDArray
 
 @dataclass(frozen=True, eq=False)
 class PackedMask:
-    """A mask of a page, packed.
-
-    Attributes:
-        bits: Rows of ``np.packbits``, whose last byte is padded; read-only.
-        width: Pixels in a row, which ``bits`` alone does not tell.
-    """
+    """A mask of a page, packed."""
 
     bits: NDArray[np.uint8]
+    """Rows of ``np.packbits``, whose last byte is padded; read-only."""
     width: int
+    """Pixels in a row, which :attr:`bits` alone does not tell."""
 
     @classmethod
     def of(cls, mask: NDArray[np.bool_] | NDArray[np.uint8]) -> Self:

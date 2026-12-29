@@ -10,22 +10,37 @@ _MIN_LEVEL = 2
 _MAX_LEVEL = 255
 _BLACK = 0x000000
 _WHITE = 0xFFFFFF
-# Bits that red, green and blue are shifted by in a packed colour or cell.
 _RGB_SHIFTS = (16, 8, 0)
-# Temporaries per pixel of a strip that is repainted: its cells, their places
-# among the occupied cells and the packed colours looked up.
+"""Bits that red, green and blue are shifted by in a packed colour or cell."""
+
 _REPAINT_BYTES_PER_PIXEL = 16
-# Pixels packed at a time: 4 MB of uint32. When colours are counted, smaller
-# chunks spend more on merging their colours into those already found, and
-# larger ones hold more colours of a photograph at once, at some 40 bytes each.
+"""Temporaries per pixel of a strip that is repainted.
+
+They are its cells, their places among the occupied cells and the packed colours looked
+up.
+"""
+
 _CHUNK_PIXELS = 1 << 20
-# Share of the pixels each end of the range may drop as sensor noise. Counted
-# cumulatively, not per level: scanned ink is spread thinly over dozens of levels
-# and no single dark level would reach it.
+"""Pixels packed at a time, 4 MB of uint32.
+
+When colours are counted, smaller chunks spend more on merging their colours into those
+already found, and larger ones hold more colours of a photograph at once, at some 40
+bytes each.
+"""
+
 _NOISE_SHARE = 0.0005
-# Saturation-times-value below this (scaled by how strong the colour is) marks a
-# colour as gray.
+"""Share of the pixels each end of the range may drop as sensor noise.
+
+It is counted cumulatively, not per level, since scanned ink is spread thinly over
+dozens of levels and no single dark level would reach it.
+"""
+
 _GRAY_LIMIT = 0.1
+"""Saturation times value below which a colour is gray.
+
+It is scaled by how strong the colour is.
+"""
+
 _GRAY_KNEE = 0.28
 _BLACK_LIGHTNESS = 0.5
 _WHITE_LIGHTNESS = 0.8

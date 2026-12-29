@@ -4,11 +4,11 @@ A model stores the top and the bottom curve. Each curve keeps its polyline and, 
 it was made from an X-spline, the spline too. The dewarper reads the curves to work
 out how every row of the page is bent.
 
-Differences from the C++ ``DistortionModel`` (``src/dewarping/DistortionModel.cpp``):
+Differences from the C++ class (``src/dewarping/DistortionModel.cpp``):
 
 - The C++ class serializes itself to XML with ``QDomDocument``. This model has no
   file format of its own.
-- The C++ ``Curve`` wraps an X-spline with a cached polyline. Here the polyline is
+- The C++ curve class wraps an X-spline with a cached polyline. Here the polyline is
   stored with the spline when there is one.
 - Convexity of the corner quadrilateral is checked with a simple test.
 """
@@ -21,11 +21,14 @@ from numpy.typing import NDArray
 
 from scantailor.math.spline import XSpline
 
-# Smallest cross product, in square pixels, of the two edges meeting at a corner
-# of the curve-end quadrilateral. Below it two corners nearly coincide or an edge
-# almost doubles back, and the homography built from the corners is
-# ill-conditioned. Same threshold as C++ DistortionModel::isValid.
 _MIN_CORNER_TURN = 0.01
+"""Smallest cross product of the edges meeting at a corner of the curve-end
+quadrilateral.
+
+It is in square pixels. Below it two corners nearly coincide or an edge almost doubles
+back, and the homography built from the corners is ill-conditioned. C++
+``DistortionModel::isValid`` has the same threshold.
+"""
 
 
 @dataclass
@@ -34,14 +37,12 @@ class Curve:
 
     Can be constructed from either a polyline (array of points) or an XSpline.
     If constructed from a spline, the polyline is generated automatically.
-
-    Attributes:
-        polyline: Array of points representing the curve, shape (N, 2).
-        spline: Optional XSpline for smooth curve representation.
     """
 
     polyline: NDArray[np.float64]
+    """Array of points representing the curve, shape (N, 2)."""
     spline: XSpline | None = None
+    """Optional XSpline for smooth curve representation."""
 
     def __post_init__(self) -> None:
         """Validate and convert polyline."""
@@ -122,14 +123,12 @@ class DistortionModel:
     of the page. These curves, along with the vertical lines connecting
     their endpoints, form a curved quadrilateral that represents the
     visible page surface.
-
-    Attributes:
-        top_curve: Curve defining the top edge of the page.
-        bottom_curve: Curve defining the bottom edge of the page.
     """
 
     top_curve: Curve | None = field(default=None)
+    """Curve defining the top edge of the page."""
     bottom_curve: Curve | None = field(default=None)
+    """Curve defining the bottom edge of the page."""
 
     def is_valid(self) -> bool:
         """Check if the distortion model is valid.

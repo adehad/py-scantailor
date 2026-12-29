@@ -5,9 +5,12 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-# Added to the diagonal of the normal equations so that rank-deficient fits
-# (for example a mask covering a single column) still have a solution.
 _RIDGE = 1e-5
+"""Added to the diagonal of the normal equations.
+
+Rank-deficient fits (for example a mask covering a single column) then still have a
+solution.
+"""
 
 
 def _axis_basis(
@@ -62,14 +65,12 @@ class PolynomialSurface:
 
     Pixel coordinates are mapped to [0, 1] on each axis, so a surface fitted on
     one raster size can be rendered at any other size.
-
-    Attributes:
-        coeffs: Array of shape (vert_degree + 1, hor_degree + 1);
-            ``coeffs[i, j]`` multiplies ``y**i * x**j``. Values are in units of
-            gray level divided by 255.
     """
 
     coeffs: NDArray[np.float64]
+    """Array of shape (vert_degree + 1, hor_degree + 1); ``coeffs[i, j]`` multiplies
+    ``y**i * x**j``. Values are in units of gray level divided by 255.
+    """
 
     @property
     def vert_degree(self) -> int:

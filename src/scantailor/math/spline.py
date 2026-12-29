@@ -18,18 +18,17 @@ from numpy.typing import NDArray
 
 @dataclass
 class ControlPoint:
-    """A control point with position and tension.
-
-    Attributes:
-        pos: Position as (x, y) array.
-        tension: Tension value in [-1, 1].
-            - tension < 0: interpolating patches (curve passes through point)
-            - tension == 0: sharp angle interpolating patches
-            - tension > 0: approximating patches (curve passes near point)
-    """
+    """A control point with position and tension."""
 
     pos: NDArray[np.float64]
+    """Position as (x, y) array."""
     tension: float = 0.0
+    """Tension value in [-1, 1].
+
+    Below 0 the patches interpolate, and the curve passes through the point. At 0 they
+    interpolate with a sharp angle. Above 0 they approximate, and the curve passes near
+    the point.
+    """
 
     def __post_init__(self) -> None:
         """Validate and convert position and tension values."""
@@ -39,17 +38,14 @@ class ControlPoint:
 
 @dataclass
 class PointAndDerivatives:
-    """Point on spline with first and second derivatives.
-
-    Attributes:
-        point: Position on the spline.
-        first_deriv: First derivative with respect to t.
-        second_deriv: Second derivative with respect to t.
-    """
+    """Point on spline with first and second derivatives."""
 
     point: NDArray[np.float64]
+    """Position on the spline."""
     first_deriv: NDArray[np.float64]
+    """First derivative with respect to t."""
     second_deriv: NDArray[np.float64]
+    """Second derivative with respect to t."""
 
     def signed_curvature(self) -> float:
         """Calculate signed curvature at this point.
@@ -72,15 +68,12 @@ class PointAndDerivatives:
 
 @dataclass
 class LinearCoefficient:
-    """Linear combination coefficient for a control point.
-
-    Attributes:
-        control_point_idx: Index of the control point.
-        coeff: Coefficient value.
-    """
+    """Linear combination coefficient for a control point."""
 
     control_point_idx: int
+    """Index of the control point."""
     coeff: float
+    """Coefficient value."""
 
 
 class _GBlendFunc:
@@ -151,21 +144,28 @@ class _HBlendFunc:
 class _TensionDerivedParams:
     """Parameters derived from tension values for a segment."""
 
-    # Fixed knot values for t in [0, 1] within a segment
     T0: float = -1.0
+    """Value of t where the first control point's blend function is 1."""
     T1: float = 0.0
+    """Value of t where the second control point's blend function is 1."""
     T2: float = 1.0
+    """Value of t where the third control point's blend function is 1."""
     T3: float = 2.0
+    """Value of t where the fourth control point's blend function is 1."""
 
-    # Tension-modified knots
     T0p: float = 0.0
+    """Value of t where the first control point's blend function is 0."""
     T1p: float = 0.0
+    """Value of t where the second control point's blend function is 0."""
     T2m: float = 0.0
+    """Value of t where the third control point's blend function is 0."""
     T3m: float = 0.0
+    """Value of t where the fourth control point's blend function is 0."""
 
-    # q and p parameters for blend functions
     q: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0, 0.0])
+    """The q parameters of the blend functions."""
     p: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0, 0.0])
+    """The p parameters of the blend functions."""
 
     @classmethod
     def from_tensions(cls, tension1: float, tension2: float) -> Self:

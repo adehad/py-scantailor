@@ -34,63 +34,64 @@ from scantailor.dewarping.text_line_tracer import TextLineResult, VerticalBounds
 from scantailor.imageproc import debug_drawing as draw
 from scantailor.math.spline import XSpline
 
-# Candidate pairs: this many outermost curves on each side are paired off.
 _EXTREME_CURVE_COUNT = 3
+"""Outermost curves on each side that are paired off as candidates."""
+
 _RANDOM_PAIR_COUNT = 10
-# Fixed seed: the same page must give the same model on every run.
 _RANDOM_SEED = 0
-# Only shapes how pairs are ranked; any plausible value ranks alike.
+"""Seed of the random pairs, fixed so that a page gives the same model on every run."""
+
 _SCORING_DEPTH_PERCEPTION = 2.0
+"""Depth perception while pairs are scored.
+
+It only shapes how they are ranked, and any plausible value ranks alike.
+"""
 
 _AffineMatrix = NDArray[np.float64]
 
-# Upstream's debug colours, as BGR.
 _CHOSEN_CURVE_GREEN = (0x53, 0xFF, 0x45)
+"""Upstream's debug colour of the chosen curves, as BGR."""
+
 _REVERSE_RUN_RED = (0x05, 0x28, 0xFF)
+"""Upstream's debug colour of runs in reverse, as BGR."""
 
 
 @dataclass(frozen=True)
 class TracedCurve:
-    """A traced curve and what was fitted to it.
-
-    Attributes:
-        trimmed (numpy.ndarray of numpy.float64): The traced points between the bounds,
-            shape ``(n, 2)``, left to right.
-        extended (numpy.ndarray of numpy.float64):
-            The fitted spline sampled from the left
-            bound to the right one, shape ``(m, 2)``.
-        order (float): Position along the down direction; smaller values lie
-            higher on the page.
-        index (int): Position of the curve among those added to the builder.
-        spline (FittedSpline | None): The spline ``extended`` was sampled from.
-    """
+    """A traced curve and what was fitted to it."""
 
     trimmed: NDArray[np.float64]
+    """The traced points between the bounds, shape ``(n, 2)``, left to right."""
     extended: NDArray[np.float64]
+    """The fitted spline sampled from the left bound to the right one,
+    shape ``(m, 2)``.
+    """
     order: float
+    """Position along the down direction; smaller values lie higher on the page."""
     index: int
+    """Position of the curve among those added to the builder."""
     spline: FittedSpline | None = None
+    """The spline :attr:`extended` was sampled from."""
 
 
 @dataclass(frozen=True)
 class BuiltModel:
-    """A model together with where its curves came from.
-
-    Attributes:
-        model (DistortionModel): The model; invalid, with no curves, when none
-            could be built.
-        top_index (int | None): Index, in the order the curves were added, of
-            the curve that became the top one; None without a model.
-        bottom_index (int | None): The same for the bottom curve.
-        span (float): Distance between the centroids of the two chosen curves
-            along the down direction, in the pixels the builder was created
-            in; a later ``transform`` does not change it. Zero without a model.
-    """
+    """A model together with where its curves came from."""
 
     model: DistortionModel
+    """The model; invalid, with no curves, when none could be built."""
     top_index: int | None = None
+    """Index, in the order the curves were added, of the curve that became the top one;
+    None without a model.
+    """
     bottom_index: int | None = None
+    """Index of the curve that became the bottom one, as in :attr:`top_index`."""
     span: float = 0.0
+    """Distance between the centroids of the two chosen curves along the down direction.
+
+    It is in the pixels the builder was created in; a later
+    :meth:`DistortionModelBuilder.transform` does not change it. Zero without a model.
+    """
 
 
 class DistortionModelBuilder:
@@ -187,7 +188,7 @@ class DistortionModelBuilder:
 
         Returns:
             BuiltModel: The model, invalid under the conditions
-                ``try_build_model`` lists, with the chosen curves and their span.
+                :meth:`try_build_model` lists, with the chosen curves and their span.
         """
         if (
             len(self._curves) < 2

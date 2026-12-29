@@ -8,14 +8,15 @@ shorter curve is extended to make the border vertical.
 
 The tracers and the model builder are the C++ ones. A page whose curves give no
 valid model gets none, where the C++ output stage substitutes the model of the
-content rectangle, which leaves the content as it is. ``trivial_distortion_model``
+content rectangle, which leaves the content as it is. :func:`trivial_distortion_model`
 builds that model for callers that need it.
 
 Unlike upstream, a model whose two curves lie close together is refused: the
 builder extends the pair over the whole page, so two neighbouring lines turn a
 wobble of a pixel into an error of dozens of pixels at the far end of the page.
 So is a model that does not make the page's other text lines visibly more level.
-``DewarpMetrics`` records what the tracing found and why a page got no model.
+:class:`~scantailor.dewarping.metrics.DewarpMetrics` records what the tracing found and
+why a page got no model.
 """
 
 import math
@@ -44,28 +45,30 @@ from scantailor.dewarping.top_bottom_edge_tracer import trace_top_bottom_edges
 
 ContentRect = tuple[float, float, float, float]
 
-# The outer border may lean this many degrees before a curve is extended.
 _MAX_BORDER_SKEW_DEG = 2.75
-# How much more level a model must make the other lines on average, in inches: 0.15
-# pixels at 200 dpi. The wobble of the traces alone gives some flat pages 0.1.
+"""Most degrees the outer border may lean before a curve is extended."""
+
 _MIN_LEVEL_GAIN = 0.15 / 200
-# The average counts this many more lines across the page that gain nothing, so
-# that one line cannot carry a model unless it gains three times the minimum.
+"""How much more level a model must make the other lines on average, in inches.
+
+It is 0.15 pixels at 200 dpi. The wobble of the traces alone gives some flat pages 0.1.
+"""
+
 _LINES_WITHOUT_GAIN = 2
+"""Lines across the page that gain nothing, which the average counts on top.
+
+With them one line cannot carry a model unless it gains three times the minimum.
+"""
 
 
 @dataclass(frozen=True)
 class AutoModelResult:
-    """A detected model, or none, and the metrics behind it.
-
-    Attributes:
-        model (DistortionModel | None): The model, None when the page gets none.
-        metrics (DewarpMetrics): What was found and why the model was or was
-            not built.
-    """
+    """A detected model, or none, and the metrics behind it."""
 
     model: DistortionModel | None
+    """The model, None when the page gets none."""
     metrics: DewarpMetrics
+    """What was found and why the model was or was not built."""
 
 
 def trivial_distortion_model(content_rect: ContentRect) -> DistortionModel:
@@ -99,7 +102,7 @@ def build_auto_distortion_model(
 ) -> DistortionModel | None:
     """Detect the page's curvature from its text lines and page edges.
 
-    ``detect_distortion_model`` does the same and also tells what it found.
+    :func:`detect_distortion_model` does the same and also tells what it found.
 
     Args:
         gray (numpy.ndarray of numpy.uint8):
@@ -148,7 +151,7 @@ def detect_distortion_model(
 ) -> AutoModelResult:
     """Detect the page's curvature and report what the tracing found.
 
-    The arguments are those of ``build_auto_distortion_model``, and ``dbg``
+    The arguments are those of :func:`build_auto_distortion_model`, and ``dbg``
     receives the tracers' and the model builder's intermediate images.
 
     Returns:

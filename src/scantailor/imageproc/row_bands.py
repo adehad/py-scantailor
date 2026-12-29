@@ -4,7 +4,7 @@ A kernel that only looks a fixed number of rows up and down (its halo) gives
 the same pixels whether it sees the whole image or a band of rows plus that
 halo on each side. Cutting the image into bands bounds the memory of the
 kernel's float or label temporaries to one band per thread instead of the whole
-page. A kernel without a halo runs on short strips (``map_row_strips``).
+page. A kernel without a halo runs on short strips (:func:`map_row_strips`).
 
 Band edges depend only on the image height, the halo, the kernel's bytes per row
 and the bytes a band may take, never on the thread count, so a kernel run on one
@@ -18,36 +18,42 @@ from dataclasses import dataclass
 
 import cv2
 
-# Target working memory of one band's temporaries; a band may use up to twice
-# this, since the band count is rounded down.
 _BAND_BYTES = 32 << 20
-# Bands are at least this many halos tall, so the rows read twice stay a small
-# share of the work.
+"""Target working memory of one band's temporaries.
+
+A band may use up to twice this, since the band count is rounded down.
+"""
+
 _MIN_HALOS_PER_BAND = 8
-# Most threads that work on the bands of one image.
+"""Least height of a band in halos, so the rows read twice stay a small share of the
+work.
+"""
+
 _MAX_THREADS = 8
-# A strip's temporaries stay in a core's L2 cache while they are about this
-# small. Shorter strips spend more on NumPy's per-call overhead, taller ones
-# wait for memory and weigh on the page's peak.
+"""Most threads that work on the bands of one image."""
+
 _STRIP_BYTES = 2 << 20
+"""Size of a strip's temporaries, at which they stay in a core's L2 cache.
+
+Shorter strips spend more on NumPy's per-call overhead, taller ones wait for memory and
+weigh on the page's peak.
+"""
 
 
 @dataclass(frozen=True)
 class RowBand:
-    """One band of rows and the halo rows its kernel reads around it.
-
-    Attributes:
-        first (int): First row the band writes.
-        stop (int): Row after the last row the band writes.
-        top (int): First row the kernel reads, ``first - halo`` clipped at 0.
-        bottom (int): Row after the last row the kernel reads, ``stop + halo``
-            clipped at the image height.
-    """
+    """One band of rows and the halo rows its kernel reads around it."""
 
     first: int
+    """First row the band writes."""
     stop: int
+    """Row after the last row the band writes."""
     top: int
+    """First row the kernel reads, ``first - halo`` clipped at 0."""
     bottom: int
+    """Row after the last row the kernel reads, ``stop + halo`` clipped at the image
+    height.
+    """
 
     @property
     def rows(self) -> slice:
@@ -80,9 +86,9 @@ def row_bands(
         halo (int): Rows the kernel reads beyond each side of a band; 0 or more.
         bytes_per_row (int): Bytes of temporaries the kernel makes per image row.
         band_bytes (int | None): Target working memory of one band's temporaries;
-            None means ``_BAND_BYTES``.
+            None means :data:`_BAND_BYTES`.
         min_halos (int | None): Least height of a band in halos; None means
-            ``_MIN_HALOS_PER_BAND``. A band reads two halos besides its own
+            :data:`_MIN_HALOS_PER_BAND`. A band reads two halos besides its own
             rows, so fewer halos repeat more of the work and hold less at once.
 
     Returns:
@@ -111,7 +117,7 @@ def map_row_bands[T](
     band_bytes: int | None = None,
     min_halos: int | None = None,
 ) -> list[T]:
-    """Call ``kernel`` on every band of ``row_bands``, on up to eight threads.
+    """Call ``kernel`` on every band of :func:`row_bands`, on up to eight threads.
 
     The thread count follows OpenCV's, so a batch worker limited to one OpenCV
     thread runs the bands one after another and holds one band's temporaries
@@ -124,9 +130,9 @@ def map_row_bands[T](
         kernel (Callable[[RowBand], T]): Handles one band. Bands are disjoint,
             so it may write its own rows of a shared output array.
         band_bytes (int | None): Target working memory of one band's temporaries;
-            None means ``_BAND_BYTES``.
+            None means :data:`_BAND_BYTES`.
         min_halos (int | None): Least height of a band in halos; see
-            ``row_bands``.
+            :func:`row_bands`.
 
     Returns:
         list[T]: The kernel's results in band order.

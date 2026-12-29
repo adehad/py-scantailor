@@ -37,18 +37,16 @@ class ArcLengthMapper:
 
     The arc length is computed assuming adjacent samples are connected by
     straight lines in (x, f(x)) space.
-
-    Attributes:
-        _samples_x: Array of x coordinates for samples.
-        _samples_arclen: Array of cumulative arc lengths at each sample.
     """
 
     _samples_x: NDArray[np.float64] = field(
         default_factory=lambda: np.array([], dtype=np.float64)
     )
+    """Array of x coordinates for samples."""
     _samples_arclen: NDArray[np.float64] = field(
         default_factory=lambda: np.array([], dtype=np.float64)
     )
+    """Array of cumulative arc lengths at each sample."""
     _prev_fx: float = field(default=0.0, repr=False)
 
     def add_sample(self, x: float, fx: float) -> None:
@@ -155,7 +153,7 @@ class ArcLengthMapper:
         return self._interpolate_x_in_segment(x, idx)
 
     def arc_len_to_x_many(self, arc_lens: NDArray[np.float64]) -> NDArray[np.float64]:
-        """Vectorised ``arc_len_to_x``.
+        """Vectorised :meth:`arc_len_to_x`.
 
         Args:
             arc_lens: Arc lengths, any shape.
@@ -167,7 +165,7 @@ class ArcLengthMapper:
         return self._interpolate_many(arc_lens, self._samples_arclen, self._samples_x)
 
     def x_to_arc_len_many(self, xs: NDArray[np.float64]) -> NDArray[np.float64]:
-        """Vectorised ``x_to_arc_len``.
+        """Vectorised :meth:`x_to_arc_len`.
 
         Args:
             xs: X coordinates, any shape.

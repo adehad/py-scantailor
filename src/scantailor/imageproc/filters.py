@@ -26,31 +26,55 @@ from scantailor.imageproc.window_sums import (
 )
 
 _VARIANCE_EPSILON = 1e-6
-# Added before truncating to 8 bits so that a value that is an integer up to
-# floating-point error (99.99999999999999) does not drop to the level below.
 _TRUNCATION_GUARD = 1e-6
-# Luma weights (R, G, B) in 1/32 units.
+"""Added before truncating to 8 bits.
+
+A value that is an integer up to floating-point error (99.99999999999999) then does not
+drop to the level below.
+"""
+
 _LUMA_R = 11
+"""Luma weight of red, in units of one :data:`_LUMA_SCALE`-th."""
+
 _LUMA_G = 16
+"""Luma weight of green, in units of one :data:`_LUMA_SCALE`-th."""
+
 _LUMA_B = 5
+"""Luma weight of blue, in units of one :data:`_LUMA_SCALE`-th."""
+
 _LUMA_SCALE = 32
-# Bytes per pixel of a strip: the split channels.
 _GRAY_BYTES_PER_PIXEL = 4
-# At most twice this is held, which fits in a core's L2 cache.
+"""Bytes per pixel of a strip, for the split channels."""
+
 _GRAY_STRIP_BYTES = 256 << 10
-# Bytes of float64 temporaries per pixel of a band: the pixels, the mean, the
-# variance, the gain, the filtered values and one product, and two masks.
+"""Bytes of a strip; at most twice this is held, which fits in a core's L2 cache."""
+
 _WIENER_BYTES_PER_PIXEL = 50
-# A band of 16 MiB is some 160 rows of a page 2000 pixels wide, which keeps the
-# window's rows that a band reads twice under a tenth of it.
+"""Bytes of temporaries per pixel of a band.
+
+They are the float64 pixels, mean, variance, gain, filtered values and one product, and
+two masks.
+"""
+
 _WIENER_BAND_BYTES = 16 << 20
-# A band is at least eight half windows tall. Where that takes it past this, the
-# window's sums run down the page instead and the bands read no rows twice.
+"""Bytes of a band of the Wiener filter.
+
+A band of 16 MiB is some 160 rows of a page 2000 pixels wide, which keeps the window's
+rows that a band reads twice under a tenth of it.
+"""
+
 _WIENER_TALLEST_BAND_BYTES = 64 << 20
-# The int16 shift and one channel's sum, per pixel of a strip.
+"""Most bytes a band of the Wiener filter may take.
+
+A band is at least eight half windows tall. Where that takes it past this, the window's
+sums run down the page instead and the bands read no rows twice.
+"""
+
 _BRIGHTNESS_BYTES_PER_PIXEL = 4
-# Every calling thread holds one smoothed band.
+"""Bytes per pixel of a strip, for the int16 shift and one channel's sum."""
+
 _SAVGOL_BAND_BYTES = 1 << 20
+"""Bytes of the one smoothed band that every calling thread holds."""
 
 
 def shift_levels(
@@ -249,7 +273,7 @@ def wiener_filter(
 
 
 def _needs_tall_wiener_bands(shape: tuple[int, ...], window: tuple[int, int]) -> bool:
-    """Whether the window forces bands past ``_WIENER_TALLEST_BAND_BYTES``."""
+    """Whether the window forces bands past :data:`_WIENER_TALLEST_BAND_BYTES`."""
     row_bytes = shape[1] * _WIENER_BYTES_PER_PIXEL
     bands = row_bands(
         shape[0], window[1] // 2, row_bytes, band_bytes=_WIENER_BAND_BYTES
@@ -382,7 +406,7 @@ def wiener_color_filter(
         coef (float): Noise strength from 0 to 1 (sigma is 255 * coef). Zero or
             less filters nothing.
         brightness (NDArray[np.uint8] | None): Luma to give the image first, as
-            ``replace_brightness`` does, a band at a time, so that no page at
+            :func:`replace_brightness` does, a band at a time, so that no page at
             that brightness is held; None filters the image as it is.
 
     Returns:
@@ -485,7 +509,7 @@ def replace_brightness(
 def _rows_at_brightness(
     pixels: NDArray[np.uint8], brightness: NDArray[np.uint8]
 ) -> NDArray[np.uint8]:
-    """``replace_brightness`` of a few rows, without a copy for gray rows."""
+    """:func:`replace_brightness` of a few rows, without a copy for gray rows."""
     if pixels.ndim == 2:
         return brightness
     lit = pixels.copy()
@@ -545,8 +569,12 @@ def _savgol_hat_matrix(window: int, degree: int) -> NDArray[np.float64]:
     return np.asarray(design @ np.linalg.pinv(design), dtype=np.float64)
 
 
-# OpenCV counts into float32, which holds whole numbers exactly up to 2**24.
 _HISTOGRAM_CHUNK_PIXELS = 1 << 23
+"""Most pixels counted into a histogram at a time.
+
+OpenCV counts into float32, which holds whole numbers exactly up to 2**24.
+"""
+
 _HISTOGRAM_LEVELS = 256
 
 

@@ -42,86 +42,117 @@ from scantailor.imageproc.binarize import binarize_wolf
 from scantailor.imageproc.filters import bgr_to_gray, stretch_gray_range
 from scantailor.imageproc.row_bands import RowBand, map_row_strips
 
-# Resolution the tracer works at, and the band around it that is left as it is.
 _WORKING_DPI = 200
+"""Resolution the tracer works at."""
+
 _KEEP_DPI_MIN = 180
+"""Least resolution of a page that is left as it is."""
+
 _KEEP_DPI_MAX = 220
+"""Greatest resolution of a page that is left as it is."""
+
 _WOLF_WINDOW = 31
 _WOLF_K = 0.3
-# Standard deviations of the Gaussian blurs, in pixels at the working resolution.
 _FIRST_DERIVATIVE_SIGMA = 6.0
+"""Standard deviation of the Gaussian blur of the first derivative.
+
+It is in pixels at the working resolution.
+"""
+
 _ABS_SECOND_DERIVATIVE_SIGMA = 12.0
-# Responses below this share (15/255) of the strongest one are not ridges.
+"""Standard deviation of the Gaussian blur of the absolute second derivative.
+
+It is in pixels at the working resolution.
+"""
+
 _RIDGE_THRESHOLD_NUMERATOR = 15.0
+"""Numerator of the least share of the strongest response that is a ridge.
+
+The denominator is :data:`_RIDGE_THRESHOLD_DENOMINATOR`.
+"""
+
 _RIDGE_THRESHOLD_DENOMINATOR = 255.0
 _CLOSING_BRICK = 21
 _TRACE_STEP_DISTANCE = 10
-# Traces that meet follow one line of text when they are never further apart than
-# this, an eighth of an inch. The tops and feet of taller letters are two ridges.
 _MAX_SAME_LINE_DISTANCE = 25
-# Columns a trace crosses without a ridge before the line of text has ended: a
-# quarter of an inch.
+"""Greatest distance between traces that meet and follow one line of text.
+
+It is an eighth of an inch. The tops and feet of taller letters are two ridges.
+"""
+
 _MAX_WORD_GAP = 50
-# Columns over which a reward ahead of a trace loses most of its weight.
+"""Columns a trace crosses without a ridge before the line of text has ended.
+
+They are a quarter of an inch.
+"""
+
 _LOOK_AHEAD = 50.0
-# Cost of a cell in a valley as strong as the page's strongest ridge, whose cells
-# earn 2, so no path to a neighbouring line pays off.
+"""Columns over which a reward ahead of a trace loses most of its weight."""
+
 _VALLEY_WEIGHT = 20.0
-# Cost of a step that changes row. On a ridge it stays below any reward. Off it,
-# 17 rows cost more than the 100 a trace can collect at most, 2 a cell with
-# _LOOK_AHEAD, so a heading's trace does not drop to the next line.
+"""Cost of a cell in a valley as strong as the page's strongest ridge.
+
+The cells of that ridge earn 2, so no path to a neighbouring line pays off.
+"""
+
 _SLANT_COST = 0.1
+"""Cost of a step that changes row on a ridge, where it stays below any reward."""
+
 _GAP_SLANT_COST = 6.0
+"""Cost of a step that changes row off a ridge.
+
+17 rows cost more than the 100 a trace can collect at most, 2 a cell with
+:data:`_LOOK_AHEAD`, so a heading's trace does not drop to the next line.
+"""
+
 _SNAKE_ITERATIONS = 100
-# A line shapes no model when its ends are further than this share of its chord
-# from the bounds.
 _MAX_END_GAP_FRACTION = 0.3
-# A turn of at least this many degrees between neighbouring segments is a bend.
+"""Greatest distance of a line's ends from the bounds, as a share of its chord.
+
+A line that ends further away shapes no model.
+"""
+
 _CURVATURE_ANGLE_DEG = 6.0
+"""Least turn in degrees between neighbouring segments that is a bend."""
+
 _FLOAT_EPS = 1.1920929e-07
-# A strip's distances squared in double precision while they are rounded.
 _SQUARING_BYTES_PER_PIXEL = 8
-# Upstream's colour of the mid-line seeds in the debug image, as BGR.
+"""Bytes per pixel of a strip's distances, squared in double precision to be rounded."""
+
 _SEED_PURPLE = (0x6D, 0, 0x2D)
+"""Upstream's colour of the mid-line seeds in the debug image, as BGR."""
 
 
 @dataclass(frozen=True)
 class VerticalBounds:
-    """The left and right content bounds as lines running from top to bottom.
-
-    Attributes:
-        first (tuple[tuple[float, float], tuple[float, float]]): The left bound.
-        second (tuple[tuple[float, float], tuple[float, float]]): The right bound.
-    """
+    """The left and right content bounds as lines running from top to bottom."""
 
     first: Line
+    """The left bound."""
     second: Line
+    """The right bound."""
 
 
 @dataclass
 class TextLineResult:
-    """What the tracer found.
-
-    Attributes:
-        lines (list[numpy.ndarray of numpy.float64]):
-            Traced lines, each of shape ``(n, 2)``,
-            running from the left bound to the right one, in the input image's
-            pixels.
-        short_lines (list[numpy.ndarray of numpy.float64]):
-            Lines that end too far from the bounds to shape a model, such as
-            verse and the last line of a paragraph. They still tell whether a
-            model levels the page, for which their traces need no refining.
-        vertical_bounds (VerticalBounds | None): The content bounds in the input
-            image's pixels.
-        traced_count (int): Lines the ridge tracing found before the filters
-            that drop short, stray and doubly bent ones; ``lines`` holds the
-            survivors.
-    """
+    """What the tracer found."""
 
     lines: list[NDArray[np.float64]] = field(default_factory=list)
+    """Traced lines, each of shape ``(n, 2)``.
+
+    They run from the left bound to the right one, in the input image's pixels.
+    """
     short_lines: list[NDArray[np.float64]] = field(default_factory=list)
+    """Lines that end too far from the bounds to shape a model, such as verse and the
+    last line of a paragraph. They still tell whether a model levels the page, for which
+    their traces need no refining.
+    """
     vertical_bounds: VerticalBounds | None = None
+    """The content bounds in the input image's pixels."""
     traced_count: int = 0
+    """Lines the ridge tracing found before the filters that drop short, stray and
+    doubly bent ones; :attr:`lines` holds the survivors.
+    """
 
 
 def trace_text_lines(
@@ -216,7 +247,7 @@ def traced_pixels_per_pixel(dpi: Dpi | tuple[float, float] | float) -> float:
         dpi (Dpi | tuple[float, float] | float): Resolution of the page.
 
     Returns:
-        float: Pixels of the page as ``trace_text_lines`` resamples it, over
+        float: Pixels of the page as :func:`trace_text_lines` resamples it, over
             the page's own; above 1 for a page coarser than the tracer works at.
     """
     dpi_h, dpi_v = whole_dpi(dpi)
@@ -515,7 +546,7 @@ def _trace_towards_line(
     """Follow the best steps from a seed until the line is crossed or the text ends.
 
     Args:
-        steps (numpy.ndarray of numpy.int8): From ``_best_steps``.
+        steps (numpy.ndarray of numpy.int8): From :func:`_best_steps`.
         ridges (numpy.ndarray of numpy.bool): Cells that lie on a line of text.
         line (Line): The content bound to reach.
         seed (tuple[int, int]): Column and row to start at.
@@ -589,7 +620,7 @@ def _distances(
 
 
 def _thin_out(trace: NDArray[np.int64]) -> NDArray[np.float64]:
-    """Every ``_TRACE_STEP_DISTANCE``-th cell of a trace, and its last one."""
+    """Every :data:`_TRACE_STEP_DISTANCE`-th cell of a trace, and its last one."""
     columns = np.arange(0, len(trace) - 1, _TRACE_STEP_DISTANCE)
     return trace[[*columns.tolist(), len(trace) - 1]].astype(np.float64)
 
@@ -632,7 +663,7 @@ def _ridge_mask(
     """Where the ridge response marks a line of text.
 
     Args:
-        ridge (numpy.ndarray of numpy.float32): Response from ``_ridge_response``.
+        ridge (numpy.ndarray of numpy.float32): Response from :func:`_ridge_response`.
         stretched (numpy.ndarray of numpy.uint8): Gray page, for the debug images.
         dbg (DebugImages | None): Receives the steps.
 

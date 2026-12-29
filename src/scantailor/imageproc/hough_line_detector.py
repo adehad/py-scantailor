@@ -19,19 +19,16 @@ _VOTE_CHUNK_ELEMENTS = 1 << 19
 
 @dataclass(frozen=True)
 class HoughLine:
-    """A line as a unit normal, its distance from the origin and its vote sum.
-
-    Attributes:
-        norm_x (float): X component of the unit normal.
-        norm_y (float): Y component of the unit normal.
-        distance (float): Signed distance of the line from the origin along the normal.
-        quality (int): Sum of the weights of the points that voted for the line.
-    """
+    """A line as a unit normal, its distance from the origin and its vote sum."""
 
     norm_x: float
+    """X component of the unit normal."""
     norm_y: float
+    """Y component of the unit normal."""
     distance: float
+    """Signed distance of the line from the origin along the normal."""
     quality: int
+    """Sum of the weights of the points that voted for the line."""
 
     def point_at_y(self, y: float) -> tuple[float, float]:
         """Return the point of the line at height ``y``."""
@@ -133,7 +130,7 @@ class HoughLineDetector:
         """Draw the vote histogram with its peaks, for debug images.
 
         Args:
-            quality_lower_bound (int): The bound ``find_lines`` would get.
+            quality_lower_bound (int): The bound :meth:`find_lines` would get.
 
         Returns:
             NDArray[np.uint8]: ``(angles, distance bins, 3)`` BGR image: votes

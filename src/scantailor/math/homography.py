@@ -15,14 +15,12 @@ class Homography(BaseModel):
 
     The transformation is stored as a 3x3 matrix that can be applied
     to 2D points via cv2.perspectiveTransform() or cv2.warpPerspective().
-
-    Attributes:
-        matrix: 3x3 homography matrix.
     """
 
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
 
     matrix: NDArray[np.floating]
+    """3x3 homography matrix."""
 
     @field_validator("matrix")
     @classmethod

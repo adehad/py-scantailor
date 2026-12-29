@@ -6,8 +6,11 @@ from numpy.typing import NDArray
 
 _MAX_THRESHOLD = 4
 _WHITE = 255
-# OpenCV rounds the mean of a block of 0 and 255 to 0, 64, 128, 191 or 255.
 _MEAN_PER_PIXEL = 64
+"""Mean of a block of 2 x 2 pixels per white pixel in it.
+
+OpenCV rounds the mean of a block of 0 and 255 to 0, 64, 128, 191 or 255.
+"""
 
 
 def reduce_threshold(image: NDArray[np.bool_], threshold: int) -> NDArray[np.bool_]:

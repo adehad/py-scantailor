@@ -23,25 +23,39 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import NDArray
 
-# Flags of a sample on the spline.
 DEFAULT_SAMPLE = 0
-HEAD_SAMPLE = 1
-TAIL_SAMPLE = 2
-JUNCTION_SAMPLE = 4
+"""Flag of a sample on the spline that is neither an end nor a junction."""
 
-# Knot positions of a segment with its parameter running from 0 to 1.
+HEAD_SAMPLE = 1
+"""Flag of the first sample on the spline."""
+
+TAIL_SAMPLE = 2
+"""Flag of the last sample on the spline."""
+
+JUNCTION_SAMPLE = 4
+"""Flag of a sample where two segments meet."""
+
 _KNOTS = np.array([-1.0, 0.0, 1.0, 2.0])
+"""Knot positions of a segment with its parameter running from 0 to 1."""
+
 _KNOT1 = 0.0
 _KNOT2 = 1.0
 
 _EPS = 2.220446049250313e-16
 _SQRT_EPS = 1.4901161193847656e-08
-# Samples are never closer than this to each other, so the subdivision ends.
 _MIN_SAMPLE_SQDIST = 1e-6
+"""Least squared distance between samples.
+
+They are never closer to each other, so the subdivision ends.
+"""
+
 _MAX_SAMPLES = 200_000
-# The sampling grid gets about one point per this many pixels of the control
-# polygon, then _GRID_EXTRA_DEPTH more halvings, within the depth limits.
 _GRID_SPACING = 50.0
+"""Pixels of the control polygon per point of the sampling grid, about.
+
+The grid is then halved :data:`_GRID_EXTRA_DEPTH` more times, within the depth limits.
+"""
+
 _GRID_EXTRA_DEPTH = 1
 _GRID_MIN_DEPTH = 2
 _GRID_MAX_DEPTH = 12
@@ -113,28 +127,24 @@ class _Segments(NamedTuple):
 
     The four blend functions of a segment belong to the control points before,
     at the start of, at the end of and after the segment.
-
-    Attributes:
-        indexes (numpy.ndarray of numpy.int64): The four control points of each
-            segment, shape ``(segments, 4)``; the first two coincide on the
-            first segment and the last two on the last one.
-        start (numpy.ndarray of numpy.float64): Knot each blend function starts
-            from, shape ``(segments, 4)``.
-        span (numpy.ndarray of numpy.float64): From that knot to the blend
-            function's own knot.
-        q (numpy.ndarray of numpy.float64): q of each blend function.
-        c3 (numpy.ndarray of numpy.float64): Cubic coefficient of the G form.
-        c4 (numpy.ndarray of numpy.float64): Quartic coefficient of the G form.
-        c5 (numpy.ndarray of numpy.float64): Quintic coefficient of the G form.
     """
 
     indexes: IntArray
+    """The four control points of each segment, shape ``(segments, 4)``; the first two
+    coincide on the first segment and the last two on the last one.
+    """
     start: FloatArray
+    """Knot each blend function starts from, shape ``(segments, 4)``."""
     span: FloatArray
+    """Distance from the knot in :attr:`start` to the blend function's own knot."""
     q: FloatArray
+    """The q parameter of each blend function."""
     c3: FloatArray
+    """Cubic coefficient of the G form."""
     c4: FloatArray
+    """Quartic coefficient of the G form."""
     c5: FloatArray
+    """Quintic coefficient of the G form."""
 
 
 @functools.lru_cache(maxsize=64)
@@ -192,18 +202,16 @@ def _sum_columns(values: FloatArray) -> FloatArray:
 
 
 class _Combination(NamedTuple):
-    """Each spline point as a weighted sum of control points.
-
-    Attributes:
-        indexes (numpy.ndarray of numpy.int64): Control point of each of four
-            slots, shape ``(m, 4)``.
-        coefficients (numpy.ndarray of numpy.float64): Weight of each slot. Where
-            two slots name the same control point, the first carries the sum of
-            their weights and the second is zero.
-    """
+    """Each spline point as a weighted sum of control points."""
 
     indexes: IntArray
+    """Control point of each of four slots, shape ``(m, 4)``."""
     coefficients: FloatArray
+    """Weight of each slot.
+
+    Where two slots name the same control point, the first carries the sum of their
+    weights and the second is zero.
+    """
 
 
 def _linear_combinations(tension: FloatArray, t: FloatArray) -> _Combination:
@@ -344,7 +352,7 @@ def _sample(
 def _sample_on(
     grid: _SampleGrid, max_dist_from_spline: float, max_dist_between_samples: float
 ) -> tuple[FloatArray, FloatArray, IntArray]:
-    """Adaptive samples of the spline behind ``grid``; see ``_sample``."""
+    """Adaptive samples of the spline behind ``grid``; see :func:`_sample`."""
     max_sq_to_spline = max_dist_from_spline * max_dist_from_spline
     max_sq_between = max_dist_between_samples * max_dist_between_samples
     dyadic = _sample_dyadic(grid, max_sq_to_spline, max_sq_between)
@@ -402,7 +410,7 @@ def _sample_dyadic(
     contain it were split.
 
     Returns:
-        tuple | None: As ``_sample``, or None when the segment count is not a
+        tuple | None: As :func:`_sample`, or None when the segment count is not a
             power of two or a visited interval is too short to halve on the grid.
     """
     num_segments = grid.num_segments
@@ -816,7 +824,7 @@ def _local_approximants(
     curvature of the polyline.
 
     Args:
-        vertices (numpy.ndarray of numpy.float64): ``_model_vertices`` of the
+        vertices (numpy.ndarray of numpy.float64): :func:`_model_vertices` of the
             polyline, shape ``(v, 5)``.
         points (numpy.ndarray of numpy.float64): Spline samples, shape ``(m, 2)``.
         flags (numpy.ndarray of numpy.int64): Sample flags.
@@ -1020,13 +1028,13 @@ def _pull_onto_polyline(
     cons_a: FloatArray,
     cons_b: FloatArray,
 ) -> FloatArray | None:
-    """Pull a spline onto a polyline over up to ``_MAX_ITERATIONS`` rounds.
+    """Pull a spline onto a polyline over up to :data:`_MAX_ITERATIONS` rounds.
 
     Each round balances the pull of the polyline against an internal force that
     keeps the control points evenly spread, and that force weakens from
-    ``_INITIAL_FORCE_RATIO`` to ``_TARGET_FORCE_RATIO`` of the pull. The fit
+    :data:`_INITIAL_FORCE_RATIO` to :data:`_TARGET_FORCE_RATIO` of the pull. The fit
     stops early when a round improves the total force by less than
-    ``_MIN_IMPROVEMENT_PERCENT``, and steps back when a round folds the spline.
+    :data:`_MIN_IMPROVEMENT_PERCENT`, and steps back when a round folds the spline.
 
     Args:
         pos (numpy.ndarray of numpy.float64): Starting control points, ``(n, 2)``.
@@ -1088,15 +1096,12 @@ def _pull_onto_polyline(
 
 @dataclass(frozen=True)
 class FittedSpline:
-    """An X-spline as the fit leaves it.
-
-    Attributes:
-        positions (numpy.ndarray of numpy.float64): Control points, shape ``(n, 2)``.
-        tensions (numpy.ndarray of numpy.float64): Tension of each control point.
-    """
+    """An X-spline as the fit leaves it."""
 
     positions: FloatArray
+    """Control points, shape ``(n, 2)``."""
     tensions: FloatArray
+    """Tension of each control point."""
 
     def to_polyline(
         self,

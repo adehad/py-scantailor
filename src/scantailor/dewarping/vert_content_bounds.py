@@ -19,26 +19,36 @@ from scantailor.dewarping.line_geometry import Line, Point, line_intersection
 from scantailor.dewarping.qt_random import QtRandomGenerator
 from scantailor.imageproc import debug_drawing as draw
 
-# Segments whose direction differs less than this from a seed's are inliers.
 _COS_THRESHOLD = math.cos(math.radians(4.0))
+"""Cosine of the angle to a seed's direction within which a segment is an inlier."""
+
 _RANSAC_ITERATIONS = 200
 _NUM_BEST_SEEDS = 6
-# A path point is kept when dropping it needs a segment longer than this share of
-# the image diagonal.
 _MAX_SEGMENT_SQLEN_DIVISOR = 3
-# Ink ends along a segment when it does so within this many pixels, a twentieth
-# of an inch at the 200 dpi the text line tracer works at.
+"""Divisor of the image's squared diagonal that gives a segment's greatest squared
+length.
+
+A path point is kept when dropping it needs a longer segment.
+"""
+
 _SUPPORT_DISTANCE = 10.0
-# Segments that ink ends along for less than this share of the content's height
-# say nothing about how the side leans.
+"""Pixels from a segment within which ink ends along it.
+
+They are a twentieth of an inch at the 200 dpi the text line tracer works at.
+"""
+
 _MIN_SUPPORT_FRACTION = 0.1
+"""Least share of the content's height for which ink ends along a segment.
+
+A segment with less says nothing about how the side leans.
+"""
 
 
 @dataclass(frozen=True)
 class _Segment:
-    """A steep step of the envelope path, from ``top`` down to ``bottom``.
+    """A steep step of the envelope path, from :attr:`top` down to :attr:`bottom`.
 
-    ``support`` is the number of rows whose outermost ink lies along it.
+    :attr:`support` is the number of rows whose outermost ink lies along it.
     """
 
     top: tuple[int, int]
