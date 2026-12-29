@@ -96,7 +96,7 @@ def decode_with_pymupdf(pdf: TestPdf) -> list[np.ndarray]:
     """Decode every image with MuPDF.
 
     Args:
-        pdf (TestPdf): PDF from ``build_pdf``.
+        pdf (TestPdf): PDF from :func:`build_pdf`.
 
     Returns:
         list[np.ndarray]: ``bool`` images, ``True`` for black, in page order.
@@ -115,7 +115,7 @@ def decode_with_poppler(pdf: TestPdf, workdir: Path) -> list[np.ndarray]:
     """Decode every image with poppler's ``pdfimages -png``.
 
     Args:
-        pdf (TestPdf): PDF from ``build_pdf``.
+        pdf (TestPdf): PDF from :func:`build_pdf`.
         workdir (Path): Empty scratch directory.
 
     Returns:

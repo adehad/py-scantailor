@@ -1,9 +1,10 @@
 """Loading a page for processing with the project's resolution applied.
 
-A resolution the user fixed lives in the project's ``ImageMetadata`` and takes
-precedence over the one stored in the image file, for every stage. Callers on
-worker threads or in worker processes receive the overrides as a plain mapping
-snapshot rather than the live ``Project``.
+A resolution the user fixed lives in the project's
+:class:`~scantailor.core.project.ImageMetadata` and takes precedence over the one stored
+in the image file, for every stage. Callers on worker threads or in worker processes
+receive the overrides as a plain mapping snapshot rather than the live
+:class:`~scantailor.core.project.Project`.
 """
 
 from collections.abc import Mapping
@@ -23,8 +24,8 @@ from scantailor.core.project import Project
 
 DpiOverrides = Mapping[ImageId, Dpi]
 
-# Resolution assumed for images that carry none.
 FALLBACK_DPI = 300.0
+"""Resolution assumed for images that carry none."""
 
 
 def effective_dpi(dpi: Dpi, default: float = FALLBACK_DPI) -> Dpi:
@@ -42,20 +43,20 @@ def effective_dpi(dpi: Dpi, default: float = FALLBACK_DPI) -> Dpi:
 
 @dataclass(frozen=True)
 class LoadedPage:
-    """Pixels of an image together with the resolution to process them at.
-
-    Attributes:
-        pixels: ``(H, W)`` gray or ``(H, W, 3)`` BGR ``uint8``, possibly shrunk
-            (see ``load_page``).
-        dpi: Effective resolution of the full-size image; null when neither
-            project nor file defines one.
-        full_size: Width and height of the full-size image; None when that
-            is the size of ``pixels``.
-    """
+    """Pixels of an image together with the resolution to process them at."""
 
     pixels: NDArray[np.uint8]
+    """``(H, W)`` gray or ``(H, W, 3)`` BGR ``uint8``, possibly shrunk (see
+    :func:`load_page`).
+    """
     dpi: Dpi
+    """Effective resolution of the full-size image; null when neither project nor file
+    defines one.
+    """
     full_size: tuple[int, int] | None = None
+    """Width and height of the full-size image; None when that is the size of
+    :attr:`pixels`.
+    """
 
     @property
     def size(self) -> tuple[int, int]:
@@ -69,10 +70,10 @@ class LoadedPage:
         """Resolution to process the page at.
 
         Args:
-            default (float): As for ``effective_dpi``.
+            default (float): As for :func:`effective_dpi`.
 
         Returns:
-            Dpi: ``effective_dpi`` of ``dpi``.
+            Dpi: :func:`effective_dpi` of :attr:`dpi`.
         """
         return effective_dpi(self.dpi, default)
 
@@ -108,7 +109,8 @@ def load_page(
         dpi_overrides (DpiOverrides | None): Project resolutions; an entry for
             ``image_id`` wins over the file's own DPI.
         min_dpi (float | None): Shrink the pixels as far as this resolution
-            allows, as ``load_image`` does; None decodes in full.
+            allows, as :func:`~scantailor.core.image_io.load_image` does; None decodes
+            in full.
         default_dpi (float): Resolution assumed for an image that has none,
             when shrinking it.
 
@@ -135,17 +137,17 @@ def shrink_page(
     min_dpi: float | None = None,
     default_dpi: float = FALLBACK_DPI,
 ) -> LoadedPage:
-    """Return the pixels ``load_page`` gives with ``min_dpi``, from a full decode.
+    """Return the pixels :func:`load_page` gives with ``min_dpi``, from a full decode.
 
     Decoding again is needed only for a JPEG that the decoder shrinks itself;
     any other image is shrunk from ``page``, which gives the same pixels.
 
     Args:
-        page (LoadedPage): ``image_id`` decoded in full by ``load_page``.
+        page (LoadedPage): ``image_id`` decoded in full by :func:`load_page`.
         image_id (ImageId): File and page.
-        dpi_overrides (DpiOverrides | None): As given to ``load_page``.
-        min_dpi (float | None): As for ``load_page``.
-        default_dpi (float): As for ``load_page``.
+        dpi_overrides (DpiOverrides | None): As given to :func:`load_page`.
+        min_dpi (float | None): As for :func:`load_page`.
+        default_dpi (float): As for :func:`load_page`.
 
     Returns:
         LoadedPage: ``page`` itself when it is not shrunk.

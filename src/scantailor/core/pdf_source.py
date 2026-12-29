@@ -14,19 +14,19 @@ class PdfSource(BaseModel):
 
     A project can hold several sources. The same image file name recurs in every
     extraction, so a page is matched by its folder as well as its name.
-
-    Attributes:
-        pdf_path (pathlib.Path): The PDF the pages were rendered from.
-        dpi (int): Resolution the pages were rendered at.
-        pages_dir (pathlib.Path | None): Folder holding the rendered images. None for a
-            source stored by an earlier version, which matches by name alone.
-        pages (dict[str, int]): Zero-based PDF page index per image file name.
     """
 
     pdf_path: Path
+    """The PDF the pages were rendered from."""
     dpi: int = Field(gt=0)
+    """Resolution the pages were rendered at."""
     pages_dir: Path | None = None
+    """Folder holding the rendered images.
+
+    None for a source from an older project file, which matches by name alone.
+    """
     pages: dict[str, int] = Field(default_factory=dict)
+    """Zero-based PDF page index per image file name."""
 
     @classmethod
     def _read_sidecar(cls, directory: Path) -> PdfSource | None:

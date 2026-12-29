@@ -7,9 +7,11 @@ import numpy as np
 from jbig2 import encode_file, encode_pdf_stream
 from jbig2.mq_coder import NLPS, NMPS, QE, SWITCH, encode_decisions
 
-# T.88 Annex H.2 test sequence for the arithmetic coder (single context).
 _H2_INPUT = bytes.fromhex("00020051000000C00352872AAAAAAAAA82C02000FCD79EF6BF7FED904F46A3BF")
+"""T.88 Annex H.2 test sequence for the arithmetic coder (single context)."""
+
 _H2_CODED = bytes.fromhex("84C73BFCE1A1430402200000410DBB86F4317FFF88FF37471ADB6ADFFFAC")
+"""What the coder writes for :data:`_H2_INPUT`."""
 
 
 def test_mq_coder_reproduces_the_annex_h2_test_sequence() -> None:

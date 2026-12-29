@@ -13,11 +13,13 @@ from sample_images import scanned_page, text_page
 
 from jbig2 import encode_pdf_stream, mq_coder
 
-# Inside a run of equal decisions the coder codes every decision up to the
-# next renormalisation with one subtraction, so its loop runs about a dozen
-# lines per run on a text page; coding each decision on its own takes twice as
-# many.
 _MAX_ENCODE_LINES_PER_RUN = 16
+"""Most lines the coder's loop may run per run of equal decisions.
+
+Inside a run the coder codes every decision up to the next renormalisation with one
+subtraction, so its loop runs about a dozen lines per run on a text page; coding each
+decision on its own takes twice as many.
+"""
 
 
 def _g4_strip(image: np.ndarray) -> bytes:

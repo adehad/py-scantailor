@@ -31,9 +31,13 @@ from scantailor.core.text_layer import TextLayer
 from scantailor.imageproc.posterizer import to_indexed
 
 PDF_POINTS_PER_INCH = 72.0
-# PDF palette images index at 1, 2, 4 or 8 bits. Beyond 4 bits a scanned page is
-# continuous tone, where JPEG is the smaller choice.
 MAX_PALETTE_COLOURS = 16
+"""Most colours a page is stored with as a palette image.
+
+PDF palette images index at 1, 2, 4 or 8 bits. Beyond 4 bits a scanned page is
+continuous tone, where JPEG is the smaller choice.
+"""
+
 BilevelCodec = Literal["jbig2", "g4"]
 PageSource = NDArray[Any] | str | Path
 PageInput = tuple[PageSource, "float | tuple[float, float]"]
@@ -64,12 +68,12 @@ def export_pdf(
         out_path (str | pathlib.Path): Destination PDF.
         bilevel_codec (str): ``"jbig2"`` or ``"g4"`` for bilevel pages.
         colour_quality (int): JPEG quality, 1 to 100, for grey and colour pages
-            with more than ``MAX_PALETTE_COLOURS`` colours.
+            with more than :data:`MAX_PALETTE_COLOURS` colours.
         text_layers (Sequence[scantailor.core.text_layer.TextLayer | None] | None):
             One entry per page, or
             ``None`` for no text.
         executor (concurrent.futures.ProcessPoolExecutor | None):
-            A pool from ``spawn_pool`` whose
+            A pool from :func:`~scantailor.core.worker_pool.spawn_pool` whose
             workers load and encode the page images; this process assembles the
             PDF in page order. Pages are encoded in this process when None.
         max_workers (int | None): Size of ``executor``.
@@ -229,33 +233,30 @@ class _EncodeJob:
 
 @dataclass(frozen=True)
 class EncodedPage:
-    """A page image as stream data plus the dictionary entries that describe it.
-
-    Attributes:
-        data (bytes): Image stream data in ``codec_filter``'s encoding.
-        codec_filter (str): ``JBIG2Decode``, ``CCITTFaxDecode``, ``DCTDecode`` or
-            ``FlateDecode``.
-        width (int): Image width in pixels.
-        height (int): Image height in pixels.
-        colour_space (str): ``DeviceGray`` or ``DeviceRGB``; the base space of the
-            palette when ``palette`` is set.
-        bits_per_component (int): 1 for bilevel images, 1, 2 or 4 for palette
-            images, otherwise 8.
-        page_width (float): Page width in points.
-        page_height (float): Page height in points.
-        palette (bytes | None): Colours of a palette image, one byte per entry in
-            ``DeviceGray`` and three in ``DeviceRGB``; None for other images.
-    """
+    """A page image as stream data plus the dictionary entries that describe it."""
 
     data: bytes
+    """Image stream data in :attr:`codec_filter`'s encoding."""
     codec_filter: str
+    """``JBIG2Decode``, ``CCITTFaxDecode``, ``DCTDecode`` or ``FlateDecode``."""
     width: int
+    """Image width in pixels."""
     height: int
+    """Image height in pixels."""
     colour_space: str
+    """``DeviceGray`` or ``DeviceRGB``; the base space of the palette when
+    :attr:`palette` is set.
+    """
     bits_per_component: int
+    """1 for bilevel images, 1, 2 or 4 for palette images, otherwise 8."""
     page_width: float
+    """Page width in points."""
     page_height: float
+    """Page height in points."""
     palette: bytes | None = None
+    """Colours of a palette image, one byte per entry in ``DeviceGray`` and three in
+    ``DeviceRGB``; None for other images.
+    """
 
 
 def _encode_page(job: _EncodeJob) -> EncodedPage:
@@ -315,7 +316,7 @@ def _palette_bits(colour_count: int) -> int:
     """Pick the smallest PDF index depth that holds the palette.
 
     Args:
-        colour_count (int): Number of palette entries, 1 to ``MAX_PALETTE_COLOURS``.
+        colour_count (int): Number of palette entries, 1 to :data:`MAX_PALETTE_COLOURS`.
 
     Returns:
         int: 1, 2 or 4 bits per pixel.

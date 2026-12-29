@@ -8,7 +8,6 @@ with one subtraction; this is what keeps a mostly white page fast.
 
 import numpy as np
 
-# T.88 Table E.1: Qe, NMPS, NLPS, SWITCH for each probability state.
 _TABLE_E1 = np.array(
     [
         (0x5601, 1, 1, 1),
@@ -61,18 +60,26 @@ _TABLE_E1 = np.array(
     ],
     dtype=np.int64,
 )
+"""Qe, NMPS, NLPS and SWITCH for each probability state, from T.88 Table E.1."""
+
 QE = _TABLE_E1[:, 0].copy()
 NMPS = _TABLE_E1[:, 1].astype(np.uint8)
 NLPS = _TABLE_E1[:, 2].astype(np.uint8)
 SWITCH = _TABLE_E1[:, 3].astype(np.uint8)
 
-# The coder keeps one number per context, 2 * I(CX) + MPS(CX), so one list
-# lookup gives both. These tables are indexed by that number.
 _QE_BY_STATE = [int(QE[i]) for i in range(len(QE)) for _mps in (0, 1)]
+"""Qe of each probability state, by the number the coder keeps per context.
+
+That number is 2 * I(CX) + MPS(CX), so one list lookup gives both.
+"""
+
 _NEXT_STATE_AFTER_MPS = [2 * int(NMPS[i]) + mps for i in range(len(QE)) for mps in (0, 1)]
+"""The context's number after the more probable symbol, by its number before."""
+
 _NEXT_STATE_AFTER_LPS = [
     2 * int(NLPS[i]) + (mps ^ int(SWITCH[i])) for i in range(len(QE)) for mps in (0, 1)
 ]
+"""The context's number after the less probable symbol, by its number before."""
 
 
 def _byte_out(out: bytearray, b: int, c: int) -> tuple[int, int, int]:
@@ -116,7 +123,7 @@ def _runs(contexts: np.ndarray, bits: np.ndarray) -> tuple[list[int], list[int],
 class MQEncoder:
     """MQ encoder over a fixed set of contexts that all start in state 0 with MPS 0.
 
-    Decisions can be fed in several calls to ``encode``; the result only
+    Decisions can be fed in several calls to :meth:`encode`; the result only
     depends on the whole sequence, not on how it was split.
     """
 

@@ -23,6 +23,7 @@ extensions = [
     "sphinx_copybutton",
     # Local
     "app_icons",
+    "attribute_types",
     "screenshot",
 ]
 
@@ -43,9 +44,9 @@ autodoc_default_options = {
     "exclude-members": "model_config",
 }
 autodoc_inherit_docstrings = False
-# Signatures stay bare: each argument type is written in its Google-style docstring
-# entry, and annotations that name type aliases have no object to link to.
-autodoc_typehints = "none"
+# Annotations appear beside attributes and properties. The attribute_types extension
+# keeps them out of functions, whose docstring entries name each type.
+autodoc_typehints = "description"
 
 
 # Read the Docs runs sphinx-build without -n, so the strict reference check is
@@ -56,19 +57,23 @@ nitpick_ignore_regex = [
     # PySide isn't compatible with intersphinx without some fiddling
     # https://bugreports.qt.io/browse/PYSIDE-2215?gerritIssueType=IssueOnly
     (r"py:.*", r"PySide6\..*"),
+    # Private names have no entry in the reference. The attribute_types extension
+    # resolves numpy's, so one that fails is reported.
+    (r"py:.*", r"(?!numpy\.)(.*\.)?_\w+(\..*)?"),
+    # These modules have no page in the reference.
+    (r"py:.*", r"scantailor\.core\.(project_migrations|stage_params)(\..*)?"),
 ]
 nitpick_ignore = [
-    # numpy's inventory lists its scalar types as attributes, which a :class:
-    # reference cannot resolve.
-    ("py:class", "numpy.uint8"),
-    ("py:class", "numpy.uint32"),
-    ("py:class", "numpy.int64"),
-    ("py:class", "numpy.float32"),
-    ("py:class", "numpy.float64"),
-    # numpy 2.5 defines NDArray as a type alias in a private module its inventory omits.
-    ("py:class", "numpy._typing._array_like.NDArray"),
-    # The page geometry module has no page in the reference.
+    # Classes without a page that annotations name through a TYPE_CHECKING import, which
+    # leaves autodoc the bare name.
     ("py:class", "PageGeometry"),
+    ("py:class", "PipelineOptions"),
+    ("py:class", "FixOrientationFilter"),
+    ("py:class", "PageSplitFilter"),
+    ("py:class", "DeskewFilter"),
+    ("py:class", "SelectContentFilter"),
+    ("py:class", "PageLayoutFilter"),
+    ("py:class", "OutputFilter"),
 ]
 
 # Add any paths that contain templates here, relative to this directory.

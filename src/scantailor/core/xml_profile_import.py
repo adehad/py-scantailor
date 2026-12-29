@@ -46,8 +46,9 @@ from scantailor.filters.select_content.detection import (
 
 PROFILE_SUFFIXES = (".stp", ".xml")
 
-# The deskew angle a profile may hold, as the Default Parameters dialog limits it.
 _MAX_DESKEW_DEG = 45.0
+"""The deskew angle a profile may hold, as the Default Parameters dialog limits it."""
+
 _PAGE_DETECTION_MODES = {
     "manual": PageDetectionMode.MANUAL,
     "disabled": PageDetectionMode.DISABLED,

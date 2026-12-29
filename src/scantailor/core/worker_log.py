@@ -25,24 +25,25 @@ from loguru import logger
 if TYPE_CHECKING:
     from loguru import Logger, Message
 
-# The log format reads these keys, so a record logged without them would raise
-# KeyError in the formatter.
 EXTRA_DEFAULTS: Final = {"page": "-", "stage": "-"}
+"""Values of the keys the log format reads from every record.
+
+A record logged without them would raise :class:`KeyError` in the formatter.
+"""
 
 
 @dataclass(frozen=True)
 class WorkerLogging:
-    """What a pool worker needs to log into the session that started it.
-
-    Attributes:
-        logger (Logger): A logger whose one sink queues each record back to the
-            session's process, which logs it there. It pickles into the worker.
-        folder (Path | None): Where the worker writes its crash file; None
-            when the session writes no log file.
-    """
+    """What a pool worker needs to log into the session that started it."""
 
     logger: Logger
+    """A logger whose one sink queues each record back to the session's process, which
+    logs it there. It pickles into the worker.
+    """
     folder: Path | None
+    """Where the worker writes its crash file; None when the session
+    writes no log file.
+    """
 
 
 _worker_logging: WorkerLogging | None = None
@@ -110,7 +111,7 @@ def start_worker_logging(worker: WorkerLogging | None) -> None:
     writes warnings and errors to stderr.
 
     Args:
-        worker (WorkerLogging | None): From ``worker_logging`` in the parent.
+        worker (WorkerLogging | None): From :func:`worker_logging` in the parent.
     """
     logger.remove()
     logger.configure(extra=dict(EXTRA_DEFAULTS))

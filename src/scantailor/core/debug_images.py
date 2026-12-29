@@ -6,9 +6,9 @@ without debug mode makes nothing and pays one comparison per recording point.
 
 Each image goes to a PNG file in a private temporary directory as soon as it is
 added, so a render that records dozens of full-page images holds at most one of
-them in memory. The files belong to the collector: ``close`` deletes the
-directory, and so does the collector's garbage collection or interpreter exit
-when nobody closed it.
+them in memory. The files belong to the collector: :meth:`~DebugImages.close` deletes
+the directory, and so does the collector's garbage collection or interpreter exit when
+nobody closed it.
 """
 
 from __future__ import annotations
@@ -27,23 +27,24 @@ import numpy as np
 from loguru import logger
 from numpy.typing import NDArray
 
-# PNG compression trades file size for time; level 1 writes a 4000 x 6000 page
-# several times faster than the default 3, and the files only live for a render.
 _PNG_COMPRESSION = 1
+"""PNG compression level, which trades file size for time.
+
+Level 1 writes a 4000 x 6000 page several times faster than the default 3, and the files
+only live for a render.
+"""
+
 _DIRECTORY_PREFIX = "scantailor-dbg-"
 
 
 @dataclass(frozen=True)
 class DebugImage:
-    """One recorded image.
-
-    Attributes:
-        label (str): Upstream's name for the step, shown as the tab title.
-        path (pathlib.Path): PNG file holding the image, gray or BGR.
-    """
+    """One recorded image."""
 
     label: str
+    """Upstream's name for the step, shown as the tab title."""
     path: Path
+    """PNG file holding the image, gray or BGR."""
 
 
 def as_displayable(image: NDArray) -> NDArray[np.uint8]:
@@ -92,7 +93,7 @@ class DebugImages:
         it too, because debug output must never fail a render.
 
         Args:
-            image (numpy.ndarray): Gray, BGR or bool mask; see ``as_displayable``.
+            image (numpy.ndarray): Gray, BGR or bool mask; see :func:`as_displayable`.
             label (str): Upstream's name for the step, such as ``"bw150"``.
         """
         pixels = as_displayable(np.asarray(image))

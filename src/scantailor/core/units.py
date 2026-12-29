@@ -12,13 +12,13 @@ _MM_PER_PHYSICAL_UNIT = {
     Units.CENTIMETERS: 10.0,
     Units.INCHES: _MM_PER_INCH,
 }
-# Short names for labels; the same codes C++ writes to its settings.
 _SUFFIX = {
     Units.PIXELS: "px",
     Units.MILLIMETERS: "mm",
     Units.CENTIMETERS: "cm",
     Units.INCHES: "in",
 }
+"""Short names for labels; the same codes C++ writes to its settings."""
 
 
 def units_suffix(units: Units) -> str:

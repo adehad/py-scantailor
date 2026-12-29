@@ -36,14 +36,14 @@ def run_project(
     Args:
         project_path (pathlib.Path): The project JSON file.
         max_workers (int): Worker processes.
-        keep_scans (bool | None): As for ``run_batch``.
+        keep_scans (bool | None): As for :func:`~scantailor.core.batch.run_batch`.
         force (bool): Save even if that removes parts this version does not know.
 
     Returns:
         BatchReport: Counts of written, failed and cancelled pages.
 
     Raises:
-        CliError: As ``load_project``.
+        CliError: As :func:`~scantailor.cli.project_file.load_project`.
     """
     loaded = read_project(project_path)
     project = loaded.project

@@ -90,15 +90,12 @@ def decode_project_bytes(raw: bytes) -> str:
 
 @dataclass
 class XmlProjectContext:
-    """Lookup tables from the numeric ids a C++ project file uses.
-
-    Attributes:
-        image_ids (dict[int, ImageId]): Image id of each ``<image>`` element.
-        page_ids (dict[int, PageId]): Page id of each ``<page>`` element.
-    """
+    """Lookup tables from the numeric ids a C++ project file uses."""
 
     image_ids: dict[int, ImageId] = field(default_factory=dict)
+    """Image id of each ``<image>`` element."""
     page_ids: dict[int, PageId] = field(default_factory=dict)
+    """Page id of each ``<page>`` element."""
 
 
 def child(element: ET.Element | None, name: str) -> ET.Element | None:

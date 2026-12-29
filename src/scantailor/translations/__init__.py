@@ -137,7 +137,7 @@ def load_translation(
         app (QtWidgets.QApplication): Application to install the translators on.
         locale (QtCore.QLocale | None): Locale to load; None uses the system locale.
         directory (pathlib.Path): Folder holding the scantailor_*.qm catalogues
-            or the .ts sources to compile them from; see ``compiled_directory``.
+            or the .ts sources to compile them from; see :func:`compiled_directory`.
 
     Returns:
         list[QtCore.QTranslator]: Translators that were loaded and installed, Qt base

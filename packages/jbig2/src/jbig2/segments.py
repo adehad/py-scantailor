@@ -12,8 +12,8 @@ import numpy as np
 
 from jbig2.generic_region import TEMPLATE0_AT_PIXELS, as_bilevel, encode_generic
 
-# T.88 D.4.1 file header ID string.
 FILE_ID = bytes((0x97, 0x4A, 0x42, 0x32, 0x0D, 0x0A, 0x1A, 0x0A))
+"""T.88 D.4.1 file header ID string."""
 
 _METRES_PER_INCH = 0.0254
 _UNKNOWN_DATA_LENGTH = 0xFFFFFFFF

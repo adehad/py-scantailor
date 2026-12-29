@@ -95,7 +95,7 @@ def set_option(
 
     Raises:
         CliError: With ExitCode.OPTION for an unknown name or rejected value,
-            or as ``load_project``.
+            or as :func:`~scantailor.cli.project_file.load_project`.
     """
     known = collect_stage_defaults(StageSequence())
     if name not in known:
@@ -210,7 +210,7 @@ def _parse_value(raw_value: str) -> Any:
 
 
 def _as_typed(choice: str | bool) -> str:
-    """Spell a value the way ``_parse_value`` reads it back."""
+    """Spell a value the way :func:`_parse_value` reads it back."""
     return choice if isinstance(choice, str) else json.dumps(choice)
 
 

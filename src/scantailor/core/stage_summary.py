@@ -1,9 +1,10 @@
 """One line per page and stage saying what the stage settled on, for the log.
 
 Each line is built from the metadata dict the pipeline already returns for the
-stage, so the log shows the same values a caller of ``process_page`` sees. A
-line says whether the values were detected or set by hand and, where detection
-has more than one way to decide, which one did.
+stage, so the log shows the same values a caller of
+:func:`~scantailor.core.pipeline.process_page` sees. A line says whether the values were
+detected or set by hand and, where detection has more than one way to decide, which one
+did.
 """
 
 from collections.abc import Callable, Mapping
@@ -24,8 +25,8 @@ def summarize_stage(
     Args:
         stage (FilterStage): The stage that just ran.
         metadata (Mapping[str, Any]): The stage's entry in
-            ``PipelineResult.metadata``; keys a stage leaves out, such as the
-            Output values of a detect-only run, are skipped.
+            :attr:`~scantailor.core.pipeline.PipelineResult.metadata`; keys a stage
+            leaves out, such as the Output values of a detect-only run, are skipped.
         dewarp_metrics (DewarpMetrics | None): What automatic dewarping found;
             only read for the Output stage.
 

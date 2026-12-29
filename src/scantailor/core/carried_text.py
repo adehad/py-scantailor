@@ -76,7 +76,8 @@ def remember_text_geometry(
     Args:
         project (Project): The project to store it in, with the output records of
             the batch already set.
-        render_info (Mapping[PageId, RenderInfo]): ``BatchResult.render_info``.
+        render_info (Mapping[PageId, RenderInfo]):
+            :attr:`~scantailor.core.batch.BatchResult.render_info`.
     """
     records = project.output_record_map()
     for page, info in render_info.items():
@@ -132,7 +133,7 @@ def text_layers_of(
         jobs (Sequence[TextLayerJob | None]): One per output page, None for a page
             without text.
         executor (concurrent.futures.ProcessPoolExecutor | None): As in
-            ``text_layer.build_text_layers``.
+            :func:`~scantailor.core.text_layer.build_text_layers`.
 
     Returns:
         list[TextLayer | None]: One per page, None where a page has no layer.

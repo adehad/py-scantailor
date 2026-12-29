@@ -16,8 +16,8 @@ from pydantic import BaseModel, ValidationError
 
 from scantailor.core.models import Dpi, ImageId, PageId
 
-# They say what the data around them belongs to, which no default can replace.
 _IDENTITIES = (ImageId, PageId)
+"""Types that say what the data around them belongs to, which no default can replace."""
 
 
 class Loss(Enum):
@@ -30,30 +30,24 @@ class Loss(Enum):
 
 @dataclass(frozen=True)
 class LostPart:
-    """A stored part that reading left out.
-
-    Attributes:
-        path: Names that lead to it, outermost first, without list positions.
-        value: What was stored.
-        loss: Why it was left out.
-    """
+    """A stored part that reading left out."""
 
     path: tuple[str, ...]
+    """Names that lead to it, outermost first, without list positions."""
     value: Any
+    """What was stored."""
     loss: Loss
+    """Why it was left out."""
 
 
 @dataclass(frozen=True)
 class KnownValues[Model: BaseModel]:
-    """Stored data as this version can use it.
-
-    Attributes:
-        model: The data read into its model.
-        lost: What had to be left out.
-    """
+    """Stored data as this version can use it."""
 
     model: Model
+    """The data read into its model."""
     lost: tuple[LostPart, ...] = ()
+    """What had to be left out."""
 
 
 def read_known_values[Model: BaseModel](
@@ -93,8 +87,8 @@ def read_known_values[Model: BaseModel](
                 data = _without(data, position)
 
 
-# Dictionary keys and list indexes that lead to a stored part, outermost first.
 _Position = tuple[int | str, ...]
+"""Dictionary keys and list indexes that lead to a stored part, outermost first."""
 
 
 def _without(holder: Any, position: _Position) -> Any:
@@ -167,7 +161,7 @@ def _rejected_part(
         model (type[BaseModel]): The model that rejected the data.
         data (dict[str, Any]): The data.
         location (_Position): Where pydantic found the error.
-        required (Collection[str]): As for ``read_known_values``.
+        required (Collection[str]): As for :func:`read_known_values`.
 
     Returns:
         tuple[_Position, LostPart] | None: The part and where it is, or None when

@@ -19,11 +19,14 @@ from scantailor.imageproc.filters import bgr_to_gray
 
 REFINING_DPI = 150
 _NORMAL_DESPECKLE_LEVEL = 2.0
-# Strokes thinner than this, dark or light, mark where the content is.
 _STROKE_BRICK = (13, 13)
-# Joins the strokes of a text block into one area, then widens it a little.
+"""Strokes thinner than this, dark or light, mark where the content is."""
+
 _BLOCK_CLOSE_BRICK = (200, 200)
+"""Joins the strokes of a text block into one area."""
+
 _BLOCK_DILATE_BRICK = (30, 30)
+"""Widens the area of a text block a little."""
 
 
 def is_black_on_white(
@@ -37,7 +40,7 @@ def is_black_on_white(
     A page whose pixels are mostly light inside its pre-crop area is black on
     white. A mostly dark one may still be, when a dark surround around the
     paper is what tips the balance, so it is looked at again where its content
-    is (see ``is_black_on_white_refining``).
+    is (see :func:`is_black_on_white_refining`).
 
     Only the pre-crop area and the resolution of ``xform`` count, so every stage
     gets the answer Deskew gets, whatever rotation or crop it has added since.

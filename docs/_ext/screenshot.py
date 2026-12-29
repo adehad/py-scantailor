@@ -29,9 +29,12 @@ _SCRIPT = _REPO_ROOT / "tools" / "docs_screenshots.py"
 _SCREENSHOTS = "_generated/screenshots"
 _PLACEHOLDER = "/_static/images/screenshot-missing.svg"
 _GENERATION_TIMEOUT_S = 900
-# Read the Docs stops the whole build at 15 minutes. Giving up on the
-# screenshots sooner leaves time to finish the manual with placeholders.
 _READTHEDOCS_TIMEOUT_S = 600
+"""Seconds the screenshots may take on Read the Docs.
+
+It stops the whole build at 15 minutes. Giving up on the screenshots sooner leaves time
+to finish the manual with placeholders.
+"""
 
 
 def _expected_shots(out_dir: Path) -> list[Path]:

@@ -29,7 +29,6 @@ STAGE_KEYS: dict[FilterStage, str] = {
     FilterStage.OUTPUT: "output",
 }
 
-# The values each stage-wide default with a fixed set of them accepts.
 STAGE_DEFAULT_CHOICES: dict[str, tuple[str | bool, ...]] = {
     "page_split_layout_type": tuple(layout.value for layout in LayoutType),
     "output_color_mode": tuple(mode.value for mode in ColorMode),
@@ -38,12 +37,14 @@ STAGE_DEFAULT_CHOICES: dict[str, tuple[str | bool, ...]] = {
     "deskew_content_based": (True, False),
     "page_layout_middle_rect_shown": (True, False),
 }
+"""The values each stage-wide default with a fixed set of them accepts."""
 
 
 class StageDefaults(BaseModel):
     """Stage-wide values of a project; None leaves a stage's own default.
 
-    ``collect_stage_defaults`` writes them and ``apply_stage_defaults`` reads them.
+    :func:`collect_stage_defaults` writes them and :func:`apply_stage_defaults` reads
+    them.
     """
 
     page_split_layout_type: LayoutType | None = None
@@ -141,7 +142,7 @@ def collect_effective_stage_params(
 ) -> dict[str, list[dict[str, Any]]]:
     """Gather the parameters every page and stage would use, defaults included.
 
-    Unlike ``collect_stage_params``, pages without explicit parameters are
+    Unlike :func:`collect_stage_params`, pages without explicit parameters are
     included with the values ``Settings.get_params`` falls back to, so a worker
     renders them the way the calling process would.
 

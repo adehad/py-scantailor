@@ -13,11 +13,13 @@ _COMPRESSION_G4: Final = 4
 _BLACK_IS_ZERO: Final = 1
 _CONTIGUOUS_PLANES: Final = 1
 _RESOLUTION_UNIT_INCH: Final = 2
-# Up to version 12 Pillow's libtiff encoder takes the compression as an argument
-# as well as a tag.
 _COMPRESSION_ARGUMENT: Final = (
     ("group4",) if int(PIL.__version__.partition(".")[0]) < 13 else ()
 )
+"""Arguments that select the compression in Pillow's libtiff encoder.
+
+Up to Pillow 12 the encoder takes the compression as an argument as well as a tag.
+"""
 
 
 def save_g4_tiff(

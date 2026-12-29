@@ -1,7 +1,7 @@
 """Zone system for defining image regions with special properties.
 
 Zones are user-defined regions (polygons or splines) that receive special
-treatment during output processing. There are two main zone types:
+treatment during output processing. The main zone types are:
 
 - PictureZones: Regions to preserve as images (photos, diagrams)
 - FillZones: Regions to fill with a solid color
@@ -20,35 +20,32 @@ from pydantic import BaseModel
 
 
 class ZoneCategory(StrEnum):
-    """How the zone was created.
-
-    MANUAL: User-defined zone.
-    AUTO: Automatically detected zone.
-    """
+    """How the zone was created."""
 
     MANUAL = "manual"
+    """User-defined zone."""
     AUTO = "auto"
+    """Automatically detected zone."""
 
 
 class PictureLayer(StrEnum):
     """Layer assignment for picture zones.
 
     Controls how the zone interacts with binarization in mixed mode.
-
-    NOOP: No special handling (default).
-    ERASER1: First eraser layer - removes from picture mask.
-    PAINTER2: Painter layer - adds to picture mask.
-    ERASER3: Second eraser layer.
-    FOREGROUND: Force zone to foreground (binarized).
-    BACKGROUND: Force zone to background (preserved as-is).
     """
 
     NOOP = "noop"
+    """No special handling (default)."""
     ERASER1 = "eraser1"
+    """First eraser layer - removes from picture mask."""
     PAINTER2 = "painter2"
+    """Painter layer - adds to picture mask."""
     ERASER3 = "eraser3"
+    """Second eraser layer."""
     FOREGROUND = "foreground"
+    """Force zone to foreground (binarized)."""
     BACKGROUND = "background"
+    """Force zone to background (preserved as-is)."""
 
 
 @dataclass
@@ -58,14 +55,12 @@ class ZoneSpline:
     The spline is defined by control points. For simple polygon zones,
     these are the vertex positions. For smooth zones, the spline
     interpolates through these points.
-
-    Attributes:
-        points: Control points as (N, 2) array.
-        is_smooth: If True, interpolate smoothly between points.
     """
 
     points: NDArray[np.float64] = field(default_factory=lambda: np.empty((0, 2)))
+    """Control points as (N, 2) array."""
     is_smooth: bool = False
+    """If True, interpolate smoothly between points."""
 
     def __post_init__(self) -> None:
         """Validate and normalize the points array."""
@@ -157,40 +152,31 @@ def _periodic_cubic_spline(
 
 
 class PictureZoneProperties(BaseModel):
-    """Properties specific to picture zones.
-
-    Attributes:
-        layer: The layer assignment for mixed-mode output.
-        category: Whether manually or auto-created.
-    """
+    """Properties specific to picture zones."""
 
     layer: PictureLayer = PictureLayer.NOOP
+    """The layer assignment for mixed-mode output."""
     category: ZoneCategory = ZoneCategory.MANUAL
+    """Whether manually or auto-created."""
 
 
 class FillZoneProperties(BaseModel):
-    """Properties specific to fill zones.
-
-    Attributes:
-        color: Fill color as (R, G, B) tuple, 0-255.
-        category: Whether manually or auto-created.
-    """
+    """Properties specific to fill zones."""
 
     color: tuple[int, int, int] = (255, 255, 255)
+    """Fill color as (R, G, B) tuple, 0-255."""
     category: ZoneCategory = ZoneCategory.MANUAL
+    """Whether manually or auto-created."""
 
 
 @dataclass
 class Zone:
-    """A zone with boundary and properties.
-
-    Attributes:
-        spline: The boundary spline.
-        properties: Zone-specific properties.
-    """
+    """A zone with boundary and properties."""
 
     spline: ZoneSpline
+    """The boundary spline."""
     properties: PictureZoneProperties | FillZoneProperties
+    """Zone-specific properties."""
 
     def is_valid(self) -> bool:
         """Return True if the zone has a valid boundary."""

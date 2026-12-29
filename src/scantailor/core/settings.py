@@ -47,36 +47,38 @@ class TiffCompression(int, Enum):
     LZW = 5
     JPEG = 7
     DEFLATE = 8
-    CCITT_FAX4 = 4  # Group 4 fax compression (good for B&W)
+    CCITT_FAX4 = 4
+    """Group 4 fax compression, which suits black-and-white images."""
 
 
-# What the Settings dialog offers: a black-and-white image cannot use JPEG and a
-# grey or colour image cannot use CCITT G4.
 BW_COMPRESSIONS = (
     TiffCompression.NONE,
     TiffCompression.LZW,
     TiffCompression.DEFLATE,
     TiffCompression.CCITT_FAX4,
 )
+"""What the Settings dialog offers for black-and-white images, which cannot use JPEG."""
+
 COLOR_COMPRESSIONS = (
     TiffCompression.NONE,
     TiffCompression.LZW,
     TiffCompression.DEFLATE,
     TiffCompression.JPEG,
 )
+"""What the Settings dialog offers for grey and colour images.
+
+They cannot use CCITT G4.
+"""
 
 
 @dataclass(frozen=True)
 class TiffCompressions:
-    """TIFF compression per kind of image, as plain data for worker processes.
-
-    Args:
-        bw (TiffCompression): Used for bilevel images.
-        color (TiffCompression): Used for grey and colour images.
-    """
+    """TIFF compression per kind of image, as plain data for worker processes."""
 
     bw: TiffCompression = TiffCompression.CCITT_FAX4
+    """Used for bilevel images."""
     color: TiffCompression = TiffCompression.LZW
+    """Used for grey and colour images."""
 
     def __post_init__(self) -> None:
         """Reject a method that cannot compress the kind of image it is meant for."""
@@ -90,18 +92,16 @@ class TiffCompressions:
 
 @dataclass(frozen=True)
 class BlackOnWhiteDetection:
-    """Where a page's polarity is measured, as plain data for worker processes.
-
-    Args:
-        enabled (bool): Deskew and Select Content measure whether a page has
-            light content on a dark background, and invert such a page before
-            detecting on it.
-        at_output (bool): Output takes the measured polarity too, for pages whose
-            polarity was not set by hand. Only counts when ``enabled``.
-    """
+    """Where a page's polarity is measured, as plain data for worker processes."""
 
     enabled: bool = True
+    """Deskew and Select Content measure whether a page has light content on a dark
+    background, and invert such a page before detecting on it.
+    """
     at_output: bool = True
+    """Output takes the measured polarity too, for pages whose polarity was not set by
+    hand. Only counts when :attr:`enabled`.
+    """
 
     @property
     def output(self) -> bool:
@@ -145,37 +145,48 @@ class ApplicationSettings(BaseModel):
 
     # Display settings; the colour scheme lives in QSettings under the key the
     # theme reads, so a change applies at once and at the next start.
+
     opengl_enabled: bool = Field(default=False)
-    # Empty follows the operating system's locale, as upstream's default does.
     language: str = Field(default="")
+    """Code of the interface language.
+
+    Empty follows the operating system's locale, as upstream's default does.
+    """
     units: Units = Field(default=Units.MILLIMETERS)
 
     # Project settings
+
     auto_save_project: bool = Field(default=False)
     show_canceling_selection_question: bool = Field(default=True)
 
     # Output view
+
     default_zone_creation_mode: ZoneCreationMode = Field(
         default=ZoneCreationMode.POLYGONAL
     )
 
     # Millimetre grids over the page in the Margins and Output views
+
     margins_grid_shown: bool = Field(default=False)
     output_grid_shown: bool = Field(default=False)
 
     # Output settings
+
     tiff_bw_compression: TiffCompression = Field(default=TiffCompression.CCITT_FAX4)
     tiff_color_compression: TiffCompression = Field(default=TiffCompression.LZW)
 
     # Detection settings
+
     black_on_white_detection: bool = Field(default=True)
     black_on_white_detection_output: bool = Field(default=True)
 
     # Batch settings
+
     keep_batch_workers: bool = Field(default=True)
     keep_decoded_scans: bool = Field(default=True)
 
     # Deviation highlighting
+
     highlight_deviation: bool = Field(default=True)
     deskew_deviation: DeviationSettings = Field(
         default_factory=lambda: DeviationSettings(coefficient=1.5, threshold=1.0)
@@ -188,6 +199,7 @@ class ApplicationSettings(BaseModel):
     )
 
     # Thumbnail settings
+
     thumbnail_quality_width: int = Field(default=200, ge=1)
     thumbnail_quality_height: int = Field(default=200, ge=1)
     max_thumbnail_width: float = Field(default=250.0, ge=1.0)
@@ -195,6 +207,7 @@ class ApplicationSettings(BaseModel):
     single_column_thumbnail_display: bool = Field(default=False)
 
     # Profile settings
+
     current_profile: str = Field(default="Default")
 
     @field_validator("default_zone_creation_mode", mode="before")
@@ -225,6 +238,7 @@ class ApplicationSettings(BaseModel):
         return value
 
     # Class-level singleton storage
+
     _instance: ClassVar[Self | None] = None
     _config_path: ClassVar[Path | None] = None
 
@@ -233,7 +247,7 @@ class ApplicationSettings(BaseModel):
         """Get the path to the settings file.
 
         Returns:
-            Path to the settings JSON file: the one set with ``set_config_path``,
+            Path to the settings JSON file: the one set with :meth:`set_config_path`,
                 else ``settings.json`` in the portable folder when the program is
                 portable, else the platform's per-user location.
         """

@@ -25,11 +25,19 @@ from scantailor.core.worker_log import (
     worker_logging,
 )
 
-# ProcessPoolExecutor refuses more workers than WaitForMultipleObjects can wait on.
 _MAX_WINDOWS_WORKERS = 61
-# On 8 cores with 16 threads, more than 8 workers took no less time and up to 70 %
-# more memory. On 4 cores, 8 workers were faster than 4.
+"""Most workers a pool can have on Windows.
+
+:class:`~concurrent.futures.ProcessPoolExecutor` refuses more than
+``WaitForMultipleObjects`` can wait on.
+"""
+
 _FULL_USE_PROCESSORS = 8
+"""Processors up to which every one gets a worker.
+
+On 8 cores with 16 threads, more than 8 workers took no less time and up to 70 % more
+memory. On 4 cores, 8 workers were faster than 4.
+"""
 
 
 def pool_size(max_workers: int | None) -> int:
@@ -45,28 +53,39 @@ def automatic_workers() -> int:
 
     Returns:
         int: Half the logical processors this process may use, but all of them
-            up to ``_FULL_USE_PROCESSORS``, within platform limits.
+            up to :data:`_FULL_USE_PROCESSORS`, within platform limits.
     """
     logical = os.process_cpu_count() or 1
     return pool_size(max(min(logical, _FULL_USE_PROCESSORS), logical // 2))
 
 
-# Resident memory of a spawned worker besides its page. With the pipeline
-# imported a worker holds 74 MiB on Windows and 94 MiB on Linux; after it has
-# rendered a 2400 x 1800 page it holds 108 MiB and 146 MiB, part of which the
-# allocator keeps for the next page. The rest is room for OpenCV's own buffers.
 WORKER_BASE_BYTES = 150 << 20
-# Share of physical memory the batch may fill, leaving the rest to the system
-# and the user's other programs.
+"""Resident memory of a spawned worker besides its page.
+
+With the pipeline imported a worker holds 74 MiB on Windows and 94 MiB on Linux; after
+it has rendered a 2400 x 1800 page it holds 108 MiB and 146 MiB, part of which the
+allocator keeps for the next page. The rest is room for OpenCV's own buffers.
+"""
+
 _RAM_SHARE = 0.75
-# Share of physical memory the batch leaves free where other programs already
-# fill more than the rest.
+"""Share of physical memory the batch may fill.
+
+The rest is left to the system and the user's other programs.
+"""
+
 _FREE_RAM_SHARE = 0.1
-# Room that every worker must have for its page before ``start_workers`` starts
-# any: about what a black and white A4 page at 600 dpi takes.
+"""Share of physical memory the batch leaves free where other programs already fill more
+than the rest.
+"""
+
 _EARLY_PAGE_BYTES = 1 << 30
-# Share of physical memory that has to be free for workers to stay without work.
+"""Room every worker must have for its page before :func:`start_workers` starts any.
+
+It is about what a black and white A4 page at 600 dpi takes.
+"""
+
 _IDLE_FREE_RAM_SHARE = 0.25
+"""Share of physical memory that has to be free for workers to stay without work."""
 
 
 def _workers_rss_bytes() -> list[int]:
@@ -83,8 +102,8 @@ def _workers_rss_bytes() -> list[int]:
 def memory_worker_limit(workers: int, page_bytes: int) -> int:
     """Pages that fit in memory at once, at most ``workers``.
 
-    The batch may fill ``_RAM_SHARE`` of the machine's memory less what this
-    process holds, or the memory that is free now less ``_FREE_RAM_SHARE``,
+    The batch may fill :data:`_RAM_SHARE` of the machine's memory less what this
+    process holds, or the memory that is free now less :data:`_FREE_RAM_SHARE`,
     whichever is smaller. A page may use what the worker it runs in already
     holds, up to the page's price; more than that is no room for another page.
     The workers with the most memory are taken to be the ones running
@@ -94,7 +113,7 @@ def memory_worker_limit(workers: int, page_bytes: int) -> int:
     Args:
         workers (int): Pool size.
         page_bytes (int): Peak memory of the costliest page, beyond a worker's
-            base; see ``batch.largest_page_bytes``.
+            base; see :func:`~scantailor.core.batch.largest_page_bytes`.
 
     Returns:
         int: Pages to run at once, between 1 and ``workers``.
@@ -182,7 +201,7 @@ def start_workers(pool: ProcessPoolExecutor, count: int) -> None:
     batch then starts only the workers it has room for, once it knows the pages.
 
     Args:
-        pool (concurrent.futures.ProcessPoolExecutor): A pool from ``spawn_pool``
+        pool (concurrent.futures.ProcessPoolExecutor): A pool from :func:`spawn_pool`
             that has had no job.
         count (int): Workers to start, at most the pool's size.
     """

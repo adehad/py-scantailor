@@ -12,8 +12,8 @@ from scantailor.core.dewarp_spec import DewarpSpec
 from scantailor.core.models import Dpi, OrthogonalDegrees
 from scantailor.core.transformation import ImageTransformation
 
-# A polygon in source image pixels.
 SourceArea = tuple[tuple[float, float], ...]
+"""A polygon in source image pixels."""
 
 
 class TextGeometry(BaseModel):
@@ -24,34 +24,34 @@ class TextGeometry(BaseModel):
     the current session.
 
     Source pixels here are those of the image as Fix Orientation turned it.
-
-    Attributes:
-        matrix: The 3x3 source-pixel to output-pixel matrix of the page's
-            transformation, row-major.
-        rect_x: Left edge of the transformation's resulting rect.
-        rect_y: Top edge of that rect.
-        rect_width: Width of that rect, which is the output width.
-        rect_height: Height of that rect, which is the output height.
-        output_dpi: Horizontal and vertical resolution of the output image.
-        dewarped: True when the output was dewarped.
-        dewarp: How it was dewarped; a dewarped page has text only when given.
-        kept_areas: The output shows the source only inside all of these; empty
-            when that is not known.
-        rotation: Clockwise turn Fix Orientation gave the image, in degrees.
     """
 
     model_config = ConfigDict(frozen=True)
 
     matrix: tuple[float, ...]
+    """The 3x3 source-pixel to output-pixel matrix of the page's transformation,
+    row-major.
+    """
     rect_x: float
+    """Left edge of the transformation's resulting rect."""
     rect_y: float
+    """Top edge of the transformation's resulting rect."""
     rect_width: float
+    """Width of the transformation's resulting rect, which is the output width."""
     rect_height: float
+    """Height of the transformation's resulting rect, which is the output height."""
     output_dpi: tuple[float, float]
+    """Horizontal and vertical resolution of the output image."""
     dewarped: bool = False
+    """True when the output was dewarped."""
     dewarp: DewarpSpec | None = None
+    """How the output was dewarped; a dewarped page has text only when given."""
     kept_areas: tuple[SourceArea, ...] = ()
+    """The output shows the source only inside all of these; empty when that is not
+    known.
+    """
     rotation: OrthogonalDegrees = 0
+    """Clockwise turn Fix Orientation gave the image, in degrees."""
 
     @classmethod
     def of(
@@ -100,39 +100,35 @@ class TextGeometry(BaseModel):
 
 @dataclass(frozen=True)
 class TextLayerJob:
-    """Plain-data description of one output page's text layer, safe to pickle.
-
-    Attributes:
-        pdf_path (str): The source PDF.
-        page_index (int): Zero-based page in that PDF.
-        matrix (tuple[float, ...]): The 3x3 source-pixel to output-pixel matrix
-            of the page's transformation, row-major.
-        rect_x (float): Left edge of the transformation's resulting rect.
-        rect_y (float): Top edge of the transformation's resulting rect.
-        rect_width (float): Width of that rect, which is the output width.
-        rect_height (float): Height of that rect, which is the output height.
-        source_dpi (tuple[float, float]): Horizontal and vertical resolution the
-            source page was imported at, before any turn.
-        output_dpi (tuple[float, float]): Horizontal and vertical resolution of
-            the output image.
-        dewarped (bool): True when the output was dewarped.
-        dewarp (DewarpSpec | None): How it was dewarped; without it a dewarped
-            page gets no text layer.
-        kept_areas (tuple[tuple[tuple[float, float], ...], ...]): As in
-            ``TextGeometry``.
-        rotation (int): As in ``TextGeometry``.
-    """
+    """Plain-data description of one output page's text layer, safe to pickle."""
 
     pdf_path: str
+    """The source PDF."""
     page_index: int
+    """Zero-based page in the source PDF."""
     matrix: tuple[float, ...]
+    """The 3x3 source-pixel to output-pixel matrix of the page's transformation,
+    row-major.
+    """
     rect_x: float
+    """Left edge of the transformation's resulting rect."""
     rect_y: float
+    """Top edge of the transformation's resulting rect."""
     rect_width: float
+    """Width of the transformation's resulting rect, which is the output width."""
     rect_height: float
+    """Height of the transformation's resulting rect, which is the output height."""
     source_dpi: tuple[float, float]
+    """Horizontal and vertical resolution the source page was imported at, before any
+    turn.
+    """
     output_dpi: tuple[float, float]
+    """Horizontal and vertical resolution of the output image."""
     dewarped: bool = False
+    """True when the output was dewarped."""
     dewarp: DewarpSpec | None = None
+    """How the output was dewarped; without it a dewarped page gets no text layer."""
     kept_areas: tuple[SourceArea, ...] = ()
+    """As in :class:`TextGeometry`."""
     rotation: OrthogonalDegrees = 0
+    """As in :class:`TextGeometry`."""

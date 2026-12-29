@@ -42,10 +42,18 @@ _TEXT_WIDTH: Final = 610
 _FOOT_CLEARANCE: Final = 100
 _SEED: Final = 20260613
 _SKEW_DEGREES: Final = 3.0
-# Inside the 5 degree limit of the oblique correction, so it can be undone in full.
 _OBLIQUE_DEGREES: Final = 4.0
-# A gentler curl looks like a tilt to Deskew, which leaves dewarping little to do.
+"""Shear of the oblique sample page.
+
+It is inside the 5 degree limit of the oblique correction, so it can be undone in full.
+"""
+
 _CURL_DIP: Final = 120.0
+"""How far the curl moves the page's lines, in pixels.
+
+A gentler curl looks like a tilt to Deskew, which leaves dewarping little to do.
+"""
+
 _CURL_DECAY: Final = 0.25
 _SPECK_COUNT: Final = 420
 _OFFCUT_MAIN_WIDTH: Final = 720
@@ -104,63 +112,52 @@ _HEADINGS: Final = (
 
 @dataclass(frozen=True)
 class TextLine:
-    """One line of text as it was set on a page.
-
-    Attributes:
-        text (str): The characters of the line, ASCII only.
-        x (int): Left edge of the first character, in pixels from the image's left.
-        baseline (int): Baseline of the line, in pixels from the image's top.
-        scale (float): OpenCV font scale of the line.
-        thickness (int): OpenCV stroke thickness of the line.
-    """
+    """One line of text as it was set on a page."""
 
     text: str
+    """The characters of the line, ASCII only."""
     x: int
+    """Left edge of the first character, in pixels from the image's left."""
     baseline: int
+    """Baseline of the line, in pixels from the image's top."""
     scale: float
+    """OpenCV font scale of the line."""
     thickness: int
+    """OpenCV stroke thickness of the line."""
 
 
 @dataclass(frozen=True)
 class SamplePage:
-    """A rendered sample page and the text it carries.
-
-    Attributes:
-        name (str): File name stem; the prefix number gives the page order.
-        image (NDArray[np.uint8]): (H, W, 3) RGB scan of the page.
-        text_lines (tuple[TextLine, ...]): Text of the page in image pixels, used
-            for the invisible text layer of the sample PDF.
-    """
+    """A rendered sample page and the text it carries."""
 
     name: str
+    """File name stem; the prefix number gives the page order."""
     image: NDArray[np.uint8]
+    """(H, W, 3) RGB scan of the page."""
     text_lines: tuple[TextLine, ...]
+    """Text of the page in image pixels, used for the invisible text layer of the sample
+    PDF.
+    """
 
 
 @dataclass(frozen=True)
 class SampleBook:
-    """Files written by ``write_sample_book``.
-
-    Attributes:
-        pages (tuple[Path, ...]): The page images, in project order.
-        pdf (Path): A PDF with a text layer built from ``PDF_PAGE_NAMES``.
-    """
+    """Files written by :func:`write_sample_book`."""
 
     pages: tuple[Path, ...]
+    """The page images, in project order."""
     pdf: Path
+    """A PDF with a text layer built from :data:`PDF_PAGE_NAMES`."""
 
 
 @dataclass(frozen=True)
 class _Sheet:
-    """A sheet of paper drawn flat, before it is placed on the scanner bed.
-
-    Attributes:
-        pixels (NDArray[np.uint8]): (H, W, 3) RGB paper with its text and pictures.
-        lines (tuple[TextLine, ...]): Text positions in sheet pixels.
-    """
+    """A sheet of paper drawn flat, before it is placed on the scanner bed."""
 
     pixels: NDArray[np.uint8]
+    """(H, W, 3) RGB paper with its text and pictures."""
     lines: tuple[TextLine, ...]
+    """Text positions in sheet pixels."""
 
 
 _PAGE_SIZES: Final[dict[str, tuple[int, int]]] = {
@@ -183,7 +180,7 @@ def expected_size(name: str) -> tuple[int, int]:
     """Return the width and height in pixels of a sample page.
 
     Args:
-        name (str): One of ``SAMPLE_PAGE_NAMES``.
+        name (str): One of :data:`SAMPLE_PAGE_NAMES`.
 
     Returns:
         tuple[int, int]: Width and height of the rendered page image.
@@ -195,7 +192,7 @@ def _rng_for(name: str, stage: int = 0) -> np.random.Generator:
     """Return a generator seeded from the page's place in the book.
 
     Args:
-        name (str): One of ``SAMPLE_PAGE_NAMES``.
+        name (str): One of :data:`SAMPLE_PAGE_NAMES`.
         stage (int): Separates the draws for text, specks and grain.
 
     Returns:
@@ -677,7 +674,7 @@ def _render_scan(name: str) -> tuple[NDArray[np.uint8], tuple[TextLine, ...]]:
     """Render one page of the book before grain is added.
 
     Args:
-        name (str): One of ``SAMPLE_PAGE_NAMES``.
+        name (str): One of :data:`SAMPLE_PAGE_NAMES`.
 
     Returns:
         tuple[NDArray[np.uint8], tuple[TextLine, ...]]: The scan and its text.
@@ -726,7 +723,7 @@ def render_sample_page(name: str) -> SamplePage:
     """Render one page of the sample book.
 
     Args:
-        name (str): One of ``SAMPLE_PAGE_NAMES``.
+        name (str): One of :data:`SAMPLE_PAGE_NAMES`.
 
     Returns:
         SamplePage: The page image, RGB uint8 of ``expected_size(name)``.
@@ -846,7 +843,7 @@ def render_folio_only_page(folio: int) -> tuple[NDArray[np.uint8], TextLine]:
 def render_shadowed_edge_page(side: str) -> NDArray[np.uint8]:
     """Render ``01_single_page`` with a dark shadow along one side edge.
 
-    The shadow is ``SHADOW_WIDTH`` pixels wide from the image edge, covering the
+    The shadow is :data:`SHADOW_WIDTH` pixels wide from the image edge, covering the
     scanner bed and the outer part of the paper margin but none of the text, as
     where a book's binding lifts the page off the glass.
 

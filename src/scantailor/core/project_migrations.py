@@ -1,7 +1,7 @@
 """Upgrades of project JSON written by other versions.
 
 A project file holds the number of its format; a file without a number has
-format 0. Each entry of ``_UPGRADES`` takes the data one format further. To change
+format 0. Each entry of :data:`_UPGRADES` takes the data one format further. To change
 the format, add a function at the end.
 """
 
@@ -12,7 +12,7 @@ ProjectData = dict[str, Any]
 
 
 def migrate_project_data(data: ProjectData) -> None:
-    """Bring the JSON of a project to ``PROJECT_FORMAT``, in place.
+    """Bring the JSON of a project to :data:`PROJECT_FORMAT`, in place.
 
     A newer format is left as it is, and so are malformed parts, which validation
     reports.

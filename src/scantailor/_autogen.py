@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 class AutoGenConfig(BaseModel):
     # files: list[list[str]]  # See comment in is_outdated()
+
     qt_rcc: str = "pyside6-rcc"
     qt_rcc_options: str = ""
     qt_uic: str = "pyside6-uic"

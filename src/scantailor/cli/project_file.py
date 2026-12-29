@@ -27,7 +27,7 @@ def load_project(
 
     Args:
         project_path (pathlib.Path): The project JSON file.
-        refuse_unknown (bool): As for ``warn_of_unknown_parts``.
+        refuse_unknown (bool): As for :func:`warn_of_unknown_parts`.
 
     Returns:
         tuple[Project, StageSequence]: The project and its stages, with the
@@ -35,7 +35,7 @@ def load_project(
 
     Raises:
         CliError: With ExitCode.PROJECT when the file is missing, unreadable or
-            holds broken values without a default, or as ``warn_of_unknown_parts``.
+            holds broken values without a default, or as :func:`warn_of_unknown_parts`.
     """
     loaded = read_project(project_path)
     warn_of_unknown_parts(loaded, project_path, refuse_unknown=refuse_unknown)
@@ -70,7 +70,7 @@ def warn_of_unknown_parts(
     """Log what a project holds that saving it with this version would lose.
 
     Args:
-        loaded (LoadedProject): The project from ``read_project``.
+        loaded (LoadedProject): The project from :func:`read_project`.
         project_path (pathlib.Path): Its file, named in the messages.
         refuse_unknown (bool): Whether to stop the command then, because it
             would save the project.
@@ -103,7 +103,7 @@ def restore_project_stages(project: Project, project_path: Path) -> StageSequenc
     """Build the stages of a project with its saved parameters applied.
 
     Args:
-        project (Project): The project from ``read_project``.
+        project (Project): The project from :func:`read_project`.
         project_path (pathlib.Path): Its file, named in the error message.
 
     Returns:

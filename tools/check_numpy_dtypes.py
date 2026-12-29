@@ -51,32 +51,34 @@ WIDE = frozenset(
         "intp",
     }
 )
-# Calls whose result has the dtype of their array arguments, so a wide argument
-# makes a wide result.
 _DTYPE_PRESERVING = frozenset(
     {"clip", "round", "rint", "floor", "ceil", "abs", "minimum", "maximum"}
 )
+"""Calls whose result has the dtype of their array arguments.
+
+A wide argument makes a wide result.
+"""
+
 _SUPPRESSION = re.compile(r"#\s*npd:\s*ok\b(?P<reason>.*)$")
 
 
 @dataclass(frozen=True)
 class Finding:
-    """One flagged line.
-
-    Attributes:
-        path (Path): The file.
-        line (int): 1-based line number.
-        end_line (int): Last line of the flagged expression. A suppression may
-            sit on any line of the expression or on a comment line just above.
-        code (str): Rule id, such as ``NPD001``.
-        message (str): What the rule found.
-    """
+    """One flagged line."""
 
     path: Path
+    """The file."""
     line: int
+    """1-based line number."""
     end_line: int
+    """Last line of the flagged expression.
+
+    A suppression may sit on any line of the expression or on a comment line just above.
+    """
     code: str
+    """Rule id, such as ``NPD001``."""
     message: str
+    """What the rule found."""
 
     def __str__(self) -> str:
         """Format as ``path:line: CODE message``, as compilers print."""

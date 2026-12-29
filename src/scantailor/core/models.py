@@ -15,15 +15,12 @@ OrthogonalDegrees = Literal[0, 90, 180, 270]
 
 
 class Dpi(BaseModel, frozen=True):
-    """Dots per inch (horizontal and vertical resolution).
-
-    Args:
-        horizontal (int): Horizontal DPI value.
-        vertical (int): Vertical DPI value.
-    """
+    """Dots per inch (horizontal and vertical resolution)."""
 
     horizontal: int = Field(default=0, ge=0)
+    """Horizontal DPI value."""
     vertical: int = Field(default=0, ge=0)
+    """Vertical DPI value."""
 
     def is_null(self) -> bool:
         """Return True if either DPI value is effectively zero."""
@@ -36,15 +33,12 @@ class Dpi(BaseModel, frozen=True):
 
 
 class ImageId(BaseModel, frozen=True):
-    """Identifies a specific image, potentially within a multi-page file.
-
-    Args:
-        file_path (pathlib.Path): Path to the image file.
-        page (int): Page number (1-indexed) for multi-page files, 0 for single-page.
-    """
+    """Identifies a specific image, potentially within a multi-page file."""
 
     file_path: Path
+    """Path to the image file."""
     page: int = Field(default=0, ge=0)
+    """Page number (1-indexed) for multi-page files, 0 for single-page."""
 
     def is_null(self) -> bool:
         """Return True if this is a null/empty image ID."""
@@ -87,14 +81,12 @@ class PageId(BaseModel, frozen=True):
 
     An image can contain one or two logical pages (e.g., a scan of an open book
     contains a left page and a right page).
-
-    Args:
-        image_id (ImageId): The source image.
-        sub_page (SubPage): Which logical page within the image.
     """
 
     image_id: ImageId
+    """The source image."""
     sub_page: SubPage = SubPage.SINGLE_PAGE
+    """Which logical page within the image."""
 
     def is_null(self) -> bool:
         """Return True if this is a null/empty page ID."""
@@ -134,19 +126,16 @@ def page_name(page: PageId) -> str:
 
 
 class Margins(BaseModel):
-    """Margins around a page (in millimeters or other consistent units).
-
-    Args:
-        top (float): Top margin.
-        bottom (float): Bottom margin.
-        left (float): Left margin.
-        right (float): Right margin.
-    """
+    """Margins around a page (in millimeters or other consistent units)."""
 
     top: float = 0.0
+    """Top margin."""
     bottom: float = 0.0
+    """Bottom margin."""
     left: float = 0.0
+    """Left margin."""
     right: float = 0.0
+    """Right margin."""
 
     @classmethod
     def uniform(cls, value: float) -> Self:
@@ -155,13 +144,10 @@ class Margins(BaseModel):
 
 
 class OrthogonalRotation(BaseModel):
-    """Represents a rotation by a multiple of 90 degrees.
-
-    Args:
-        degrees (int): Rotation in degrees (must be 0, 90, 180, or 270).
-    """
+    """Represents a rotation by a multiple of 90 degrees."""
 
     degrees: OrthogonalDegrees = 0
+    """Rotation in degrees (must be 0, 90, 180, or 270)."""
 
     def rotate_clockwise(self) -> Self:
         """Return a new rotation rotated 90 degrees clockwise."""
