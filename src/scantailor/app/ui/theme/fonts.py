@@ -16,11 +16,19 @@ assert resources_rc, "The import ensures the Inter files are registered with Qt.
 
 FAMILIES = ["Inter", "Noto Sans KR"]
 SEMIBOLD = 600
-# Inter sets visibly smaller than Segoe UI or San Francisco at the same nominal
-# size, so the body text is a step above the platform size. The small size is
-# body / BODY_RATIO, which puts it back at the platform size.
 BODY_RATIO = 13 / 12
+"""Size of the body text, in platform sizes.
+
+Inter sets visibly smaller than Segoe UI or San Francisco at the same nominal size, so
+the body text is a step above the platform size.
+"""
+
 SMALL_RATIO = 1 / BODY_RATIO
+"""Size of the small text, in body sizes.
+
+It puts the small text back at the platform size.
+"""
+
 PANEL_HEADING_RATIO = 1.25
 DISPLAY_RATIO = 1.4
 
@@ -29,9 +37,13 @@ _INTER_FILES = (
     ":/fonts/inter/Inter-Medium.ttf",
     ":/fonts/inter/Inter-SemiBold.ttf",
 )
-# Hangul needs several MB per weight, too large to embed in the resource module,
-# so these two files ship next to it as plain package data.
 _KOREAN_FOLDER = pathlib.Path(__file__).resolve().parents[3] / "resources" / "fonts"
+"""Folder of the Korean fonts.
+
+Hangul needs several MB per weight, too large to embed in the resource module, so these
+files ship next to it as plain package data.
+"""
+
 _KOREAN_FILES = (
     "noto-sans-kr/NotoSansKR-Regular.otf",
     "noto-sans-kr/NotoSansKR-Bold.otf",

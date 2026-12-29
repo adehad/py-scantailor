@@ -15,27 +15,26 @@ from scantailor.core.models import Dpi
 __all__ = ["ReducedSource", "ThumbnailMemo", "reduced_copy"]
 
 _MIB = 1 << 20
-# A 600 dpi A4 page shrunk for 160 px thumbnails takes about 0.5 MiB.
 _SOURCE_BUDGET = 192 * _MIB
+"""Bytes of shrunk sources that are kept.
+
+A 600 dpi A4 page shrunk for 160 px thumbnails takes about 0.5 MiB.
+"""
+
 _IMAGE_BUDGET = 64 * _MIB
 _SETTLED_CAPACITY = 100_000
 
 
 @dataclass(frozen=True)
 class ReducedSource:
-    """A decoded source shrunk evenly, with what is needed to render from it.
-
-    Attributes:
-        pixels (NDArray[np.uint8]): Read-only ``(H, W)`` gray or ``(H, W, 3)``
-            BGR pixels, before Fix Orientation.
-        full_size (tuple[int, int]): Width and height of the full-size decode.
-        dpi (Dpi): Resolution of the full-size decode, as the pipeline is
-            given it.
-    """
+    """A decoded source shrunk evenly, with what is needed to render from it."""
 
     pixels: NDArray[np.uint8]
+    """Read-only ``(H, W)`` gray or ``(H, W, 3)`` BGR pixels, before Fix Orientation."""
     full_size: tuple[int, int]
+    """Width and height of the full-size decode."""
     dpi: Dpi
+    """Resolution of the full-size decode, as the pipeline is given it."""
 
 
 class _SizedLru[Value]:
@@ -161,7 +160,7 @@ class ThumbnailMemo:
         """Record that a render left these parameters as it found them.
 
         Args:
-            digest (Hashable): As for ``is_settled``.
+            digest (Hashable): As for :meth:`is_settled`.
         """
         with self._lock:
             self._settled[digest] = None

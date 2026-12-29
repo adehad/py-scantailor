@@ -7,13 +7,11 @@ class PdfProgressDialog(QtWidgets.QDialog):
     """Shows how far a PDF job is and lets the user cancel it.
 
     The dialog does not stop the work itself; it asks for it through
-    ``cancel_requested``. Closing it counts as a cancel request.
-
-    Signals:
-        cancel_requested: The user asked to stop the job.
+    :attr:`cancel_requested`. Closing it counts as a cancel request.
     """
 
     cancel_requested = QtCore.Signal()
+    """The user asked to stop the job."""
 
     def __init__(self, title: str, parent: QtWidgets.QWidget | None = None) -> None:
         """Build the dialog.

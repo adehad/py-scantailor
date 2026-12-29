@@ -11,17 +11,18 @@ class BatchProgressDialog(QtWidgets.QDialog):
     """Shows how far a batch is and how each page ended.
 
     The dialog does not stop the work itself; it asks for it through
-    ``stop_requested``. Closing it while the batch runs counts as a stop request.
+    :attr:`stop_requested`. Closing it while the batch runs counts as a stop request.
     Its system load control stores a page count the user chose in the settings,
     where the next batch finds it.
-
-    Signals:
-        stop_requested: The user asked to stop the batch.
-        load_changed: The user chose how many pages run at once. Args: count (int).
     """
 
     stop_requested = QtCore.Signal()
+    """The user asked to stop the batch."""
     load_changed = QtCore.Signal(int)
+    """The user chose how many pages run at once.
+
+    Carries ``count`` (int).
+    """
 
     def __init__(
         self,

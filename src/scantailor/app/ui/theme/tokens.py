@@ -30,140 +30,134 @@ class ViewColors:
     Border and fill pairs share a hue; fills are translucent so the page shows
     through. The page image is usually pale paper, so every colour must hold
     against both white and the viewport.
-
-    Attributes:
-        split_line (str): Page split line.
-        split_line_active (str): Split line and handles while hovered or dragged.
-        split_handle (str): Split line handle fill.
-        split_page_left (str): Tint of the left (or only) page.
-        split_page_right (str): Tint of the right page.
-        split_offcut (str): Tint of the discarded part of a cut page.
-        handle_ring (str): Outline that separates a handle from the page.
-        content_border (str): Content box outline.
-        content_fill (str): Content box tint.
-        page_border (str): Page box outline.
-        page_fill (str): Page box tint.
-        box_handle (str): Corner handles of the content and page boxes.
-        margin_inner_border (str): Margins inner (content) rectangle outline.
-        margin_inner_fill (str): Margins inner rectangle tint.
-        margin_middle_border (str): Margins page rectangle outline.
-        margin_middle_fill (str): Margins page rectangle tint.
-        margin_outer_border (str): Margins outer (aligned) rectangle outline.
-        margin_outer_fill (str): Margins outer rectangle tint.
-        guide (str): Alignment guide.
-        guide_active (str): Alignment guide under the cursor.
-        page_grid (str): Millimetre grid over the page in Margins and Output.
-        zone_picture_border (str): Picture zone outline.
-        zone_picture_fill (str): Picture zone tint.
-        zone_fill_border (str): Fill zone outline.
-        zone_fill_fill (str): Fill zone tint when it has no colour of its own.
-        zone_selected (str): Outline of the selected zone.
-        zone_vertex (str): Zone vertex marker.
-        dewarp_grid (str): Dewarping grid.
-        dewarp_handle (str): Dewarping control points.
-        deskew_grid (str): Deskew grid lines.
-        deskew_axis (str): Deskew grid axes through the rotation centre.
-        indicator_scrim (str): Disc behind the orientation indicator.
-        indicator_glyph (str): Orientation indicator arrow.
-        indicator_label (str): Orientation indicator angle text.
-        deviant_mark (str): Asterisk on the thumbnail of a page that stands out
-            from the others.
     """
 
     split_line: str
+    """Page split line."""
     split_line_active: str
+    """Split line and handles while hovered or dragged."""
     split_handle: str
+    """Split line handle fill."""
     split_page_left: str
+    """Tint of the left (or only) page."""
     split_page_right: str
+    """Tint of the right page."""
     split_offcut: str
+    """Tint of the discarded part of a cut page."""
     handle_ring: str
+    """Outline that separates a handle from the page."""
     content_border: str
+    """Content box outline."""
     content_fill: str
+    """Content box tint."""
     page_border: str
+    """Page box outline."""
     page_fill: str
+    """Page box tint."""
     box_handle: str
+    """Corner handles of the content and page boxes."""
     margin_inner_border: str
+    """Margins inner (content) rectangle outline."""
     margin_inner_fill: str
+    """Margins inner rectangle tint."""
     margin_middle_border: str
+    """Margins page rectangle outline."""
     margin_middle_fill: str
+    """Margins page rectangle tint."""
     margin_outer_border: str
+    """Margins outer (aligned) rectangle outline."""
     margin_outer_fill: str
+    """Margins outer rectangle tint."""
     guide: str
+    """Alignment guide."""
     guide_active: str
+    """Alignment guide under the cursor."""
     page_grid: str
+    """Millimetre grid over the page in Margins and Output."""
     zone_picture_border: str
+    """Picture zone outline."""
     zone_picture_fill: str
+    """Picture zone tint."""
     zone_fill_border: str
+    """Fill zone outline."""
     zone_fill_fill: str
+    """Fill zone tint when it has no colour of its own."""
     zone_selected: str
+    """Outline of the selected zone."""
     zone_vertex: str
+    """Zone vertex marker."""
     dewarp_grid: str
+    """Dewarping grid."""
     dewarp_handle: str
+    """Dewarping control points."""
     deskew_grid: str
+    """Deskew grid lines."""
     deskew_axis: str
+    """Deskew grid axes through the rotation centre."""
     indicator_scrim: str
+    """Disc behind the orientation indicator."""
     indicator_glyph: str
+    """Orientation indicator arrow."""
     indicator_label: str
+    """Orientation indicator angle text."""
     deviant_mark: str
+    """Asterisk on the thumbnail of a page that stands out from the others."""
 
 
 @dataclasses.dataclass(frozen=True)
 class Tokens:
-    """Colours as CSS strings usable in both QSS and QColor.
-
-    Attributes:
-        dark (bool): Whether the theme has a dark window.
-        bg_top (str): Top colour of the window gradient.
-        bg_bottom (str): Bottom colour of the window gradient.
-        panel (str): Translucent fill for docks and group boxes.
-        panel_border (str): 1px inner border of frosted panels.
-        panel_highlight (str): Top edge of a panel, lit like glass.
-        link (str): Link colour on the neutral viewport.
-        field (str): Fill for inputs and buttons.
-        field_hover (str): Fill of inputs and buttons under the cursor.
-        field_border (str): Border of inputs and buttons.
-        indicator_border (str): Border of unchecked check boxes and radio buttons.
-        text (str): Primary text.
-        text_dim (str): Secondary text.
-        text_disabled (str): Text of disabled controls, dimmer than text_dim.
-        field_disabled (str): Fill of disabled inputs and buttons.
-        accent (str): Selection and primary button colour.
-        accent_hover (str): Accent under the cursor.
-        accent_tint (str): Translucent accent for list selection.
-        accent_text (str): Text drawn on the accent colour.
-        positive (str): Semantic green for additive glyph accents.
-        danger (str): Semantic red for destructive glyphs.
-        viewport (str): Neutral colour behind page images.
-        scroll_handle (str): Scroll bar handle.
-        base (str): Opaque fill of item views and text entry, the palette Base role.
-        view (ViewColors): Overlay colours of the image views.
-    """
+    """Colours as CSS strings usable in both QSS and QColor."""
 
     dark: bool
+    """Whether the theme has a dark window."""
     bg_top: str
+    """Top colour of the window gradient."""
     bg_bottom: str
+    """Bottom colour of the window gradient."""
     panel: str
+    """Translucent fill for docks and group boxes."""
     panel_border: str
+    """1px inner border of frosted panels."""
     panel_highlight: str
+    """Top edge of a panel, lit like glass."""
     link: str
+    """Link colour on the neutral viewport."""
     field: str
+    """Fill for inputs and buttons."""
     field_hover: str
+    """Fill of inputs and buttons under the cursor."""
     field_border: str
+    """Border of inputs and buttons."""
     indicator_border: str
+    """Border of unchecked check boxes and radio buttons."""
     text: str
+    """Primary text."""
     text_dim: str
+    """Secondary text."""
     text_disabled: str
+    """Text of disabled controls, dimmer than :attr:`text_dim`."""
     field_disabled: str
+    """Fill of disabled inputs and buttons."""
     accent: str
+    """Selection and primary button colour."""
     accent_hover: str
+    """Accent under the cursor."""
     accent_tint: str
+    """Translucent accent for list selection."""
     accent_text: str
+    """Text drawn on the accent colour."""
     positive: str
+    """Semantic green for additive glyph accents."""
     danger: str
+    """Semantic red for destructive glyphs."""
     viewport: str
+    """Neutral colour behind page images."""
     scroll_handle: str
+    """Scroll bar handle."""
     base: str
+    """Opaque fill of item views and text entry, the palette Base role."""
     view: ViewColors
+    """Overlay colours of the image views."""
 
 
 LIGHT = Tokens(

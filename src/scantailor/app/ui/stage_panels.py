@@ -98,8 +98,8 @@ _VIEW_CLASSES: dict[FilterStage, type[ImageViewBase]] = {
     FilterStage.OUTPUT: OutputImageView,
 }
 
-# Layer a newly drawn picture zone gets; it adds the zone to the picture mask.
 _NEW_PICTURE_LAYER = PictureLayer.PAINTER2
+"""Layer a newly drawn picture zone gets, which adds the zone to the picture mask."""
 
 _PICTURE_ZONES_NEED_MIXED = cast(
     str,
@@ -119,18 +119,16 @@ _NO_DESPECKLING = cast(
 
 @dataclass
 class _ViewState:
-    """How much of a page a view shows and where, independent of its pixel size.
-
-    Attributes:
-        zoom: Widget pixels per virtual pixel.
-        page_width: Width of the displayed area in virtual pixels.
-        scroll: Horizontal and vertical scroll position as fractions of the
-            scroll range, None for an axis that cannot scroll.
-    """
+    """How much of a page a view shows and where, independent of its pixel size."""
 
     zoom: float
+    """Widget pixels per virtual pixel."""
     page_width: float
+    """Width of the displayed area in virtual pixels."""
     scroll: tuple[float | None, float | None]
+    """Horizontal and vertical scroll position as fractions of the scroll range, None
+    for an axis that cannot scroll.
+    """
 
     @classmethod
     def of(cls, view: ImageViewBase) -> _ViewState:
@@ -288,42 +286,58 @@ class StagePanels(QtCore.QObject):
     The options widgets write their edits to the stage's settings themselves;
     edits made in the image view are written here. Either way this class
     reports that an edit happened.
-
-    Signals:
-        settings_changed: The user edited the current page.
-        stage_default_edited: The user changed a stage-wide value, which alone
-            does not alter the shown page.
-        other_page_edited: An edit held back until the user moved on was
-            stored for a page that is no longer shown. Args: page (PageId).
-        page_size_changed: The view shows another page or size. Args: size
-            (QSizeF | None) in pixels at the given resolution, None when no page
-            is shown; dpi (float).
-        cursor_moved: The cursor moved over the view. Args: position (QPointF | None)
-            in pixels from the page's top left corner, None when it left the view.
-        unremove_page_requested: The user asked in the Page Split view for a
-            removed half back. Args: page (PageId) of the removed half.
-        source_failed: The current page's source image could not be decoded.
-            Args: image_id (ImageId) of that image.
-        source_decoded: The current page's source image was decoded. Args:
-            image_id (ImageId), width (int) and height (int) of the decoded
-            pixels, before Fix Orientation.
-        zone_creation_mode_changed: The Output view starts or stops drawing
-            zones, or draws them another way. Args: mode (ZoneCreationMode |
-            None), None when the shown tab draws no zones.
-        tab_pictures_missing: An Output tab other than the output page was
-            opened, and no render has made the pictures it shows.
     """
 
     settings_changed = QtCore.Signal()
+    """The user edited the current page."""
     stage_default_edited = QtCore.Signal()
+    """The user changed a stage-wide value, which alone does not alter the
+    shown page.
+    """
     other_page_edited = QtCore.Signal(object)
+    """An edit held back until the user moved on was stored for a page that is no longer
+    shown.
+
+    Carries ``page`` (:class:`~scantailor.core.models.PageId`).
+    """
     page_size_changed = QtCore.Signal(object, float)
+    """The view shows another page or size.
+
+    Carries ``size`` (``QSizeF`` or None) in pixels at the given resolution, None when
+    no page is shown, and ``dpi`` (float).
+    """
     cursor_moved = QtCore.Signal(object)
+    """The cursor moved over the view.
+
+    Carries ``position`` (``QPointF`` or None) in pixels from the page's top left
+    corner, None when it left the view.
+    """
     unremove_page_requested = QtCore.Signal(object)
+    """The user asked in the Page Split view for a removed half back.
+
+    Carries ``page`` (:class:`~scantailor.core.models.PageId`) of the removed half.
+    """
     source_failed = QtCore.Signal(object)
+    """The current page's source image could not be decoded.
+
+    Carries ``image_id`` (:class:`~scantailor.core.models.ImageId`) of that image.
+    """
     source_decoded = QtCore.Signal(object, int, int)
+    """The current page's source image was decoded.
+
+    Carries ``image_id`` (:class:`~scantailor.core.models.ImageId`), ``width`` (int) and
+    ``height`` (int) of the decoded pixels, before Fix Orientation.
+    """
     zone_creation_mode_changed = QtCore.Signal(object)
+    """The Output view starts or stops drawing zones, or draws them another way.
+
+    Carries ``mode`` (:class:`~scantailor.core.settings.ZoneCreationMode` or None), None
+    when the shown tab draws no zones.
+    """
     tab_pictures_missing = QtCore.Signal()
+    """An Output tab other than the output page was opened, and no render has made the
+    pictures it shows.
+    """
 
     def __init__(
         self,

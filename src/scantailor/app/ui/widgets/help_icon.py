@@ -1,6 +1,6 @@
 """A help button beside every control that has a tooltip.
 
-``install_help_icons`` watches a panel and everything inside it. When a widget's
+:func:`install_help_icons` watches a panel and everything inside it. When a widget's
 tooltip becomes non-empty, a small info button is placed right after the widget in
 its layout, level with the widget's top edge like a badge on its corner. The
 button carries the same text: it shows on hover like any tooltip, and on a click
@@ -21,8 +21,12 @@ from scantailor.app.ui.icons import icon
 HELP_ICON_PROPERTY = "helpIcon"
 HELP_GROUP_PROPERTY = "helpGroup"
 _GLYPH = "info"
-# The glyph reads as a badge on the control rather than as a control itself.
 _GLYPH_TO_LINE = 0.75
+"""Size of the glyph, in heights of a line of text.
+
+It is small enough to read as a badge on the control rather than as a control itself.
+"""
+
 _GAP = 2
 
 

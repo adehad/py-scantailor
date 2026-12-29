@@ -1,6 +1,6 @@
 """Page Layout filter image view.
 
-Shows the deskewed page with three nested rectangles: the content box, the
+Shows the deskewed page with nested rectangles: the content box, the
 content plus hard margins, and that plus the soft margins that bring every
 aligned page to one size. Dragging a side of the middle rectangle sets the hard
 margins. Dragging a side of the content box does the same from the other end:
@@ -71,8 +71,8 @@ _MOVE_MODIFIERS = (
     _VERTICAL_MOVE | _HORIZONTAL_MOVE,
 )
 _GUIDE_MODIFIERS = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
-# Half the side, in mask pixels, of the square searched for content around a click.
 _SNAP_SEARCH_RADIUS = 15
+"""Half the side, in mask pixels, of the square searched for content around a click."""
 
 
 class _Target(Enum):
@@ -84,45 +84,44 @@ class _Target(Enum):
 
 @dataclass
 class _Grab:
-    """A rectangle side, corner or body picked up by the pointer.
-
-    Attributes:
-        target: The rectangle.
-        edges: The sides it moves; NONE moves the content within the page.
-        start_pos: Pointer position at the press, widget coordinates.
-        middle_widget_rect: The hard margins rectangle at the press, widget
-            coordinates.
-        virtual_to_widget: Mapping at the press; the page moves while the
-            content box is dragged.
-        widget_to_virtual: Inverse of ``virtual_to_widget``.
-        focal_point: Widget point the view is centred on at the press.
-        was_fitting: Whether the view fitted the page at the press.
-        offset: Where the pointer grabbed a middle rectangle side relative to
-            it, in virtual coordinates.
-        moved: Whether the rectangle changed since the press.
-    """
+    """A rectangle side, corner or body picked up by the pointer."""
 
     target: _Target
+    """The rectangle."""
     edges: Edge
+    """The sides it moves.
+
+    :attr:`~scantailor.app.ui.image_views.base.Edge.NONE` moves the content within the
+    page.
+    """
     start_pos: QPointF
+    """Pointer position at the press, widget coordinates."""
     middle_widget_rect: QRectF
+    """The hard margins rectangle at the press, widget coordinates."""
     virtual_to_widget: QTransform
+    """Mapping at the press; the page moves while the content box is dragged."""
     widget_to_virtual: QTransform
+    """Inverse of :attr:`virtual_to_widget`."""
     focal_point: QPointF
+    """Widget point the view is centred on at the press."""
     was_fitting: bool
+    """Whether the view fitted the page at the press."""
     offset: QPointF = field(default_factory=QPointF)
+    """Where the pointer grabbed a middle rectangle side relative to it, in virtual
+    coordinates.
+    """
     moved: bool = False
+    """Whether the rectangle changed since the press."""
 
 
 class PageLayoutImageView(ImageViewBase):
-    """Image view of the Page Layout stage with draggable margins.
-
-    Signals:
-        margins_set_locally: The user changed the hard margins. Args: margins
-            (Margins) in millimetres.
-    """
+    """Image view of the Page Layout stage with draggable margins."""
 
     margins_set_locally = Signal(Margins)
+    """The user changed the hard margins.
+
+    Carries ``margins`` (:class:`~scantailor.core.models.Margins`) in millimetres.
+    """
 
     default_status_tip = _MARGINS_TIP
     default_status_tip_context = "page_layout::ImageView"
@@ -301,7 +300,7 @@ class PageLayoutImageView(ImageViewBase):
     def set_rectangles(
         self, inner_rect: QRectF, middle_rect: QRectF, outer_rect: QRectF
     ) -> None:
-        """Show the three rectangles.
+        """Show the rectangles.
 
         Args:
             inner_rect (QRectF): Content box in virtual coordinates.

@@ -53,12 +53,7 @@ repos:
         name: check where docstrings put attributes and names
         language: python
         entry: python tools/check_docstrings.py
-        files: |
-          (?x)^(
-            (packages|tools|docs/_ext)/.*|
-            src/scantailor/(core|cli|dewarping|filters|imageproc|math|translations)/.*|
-            src/scantailor/[^/]*
-          )\.py$
+        files: ^(packages|src|tools|docs/_ext)/.*\.py$
         exclude: |
           (?x)^src/scantailor/(
             core/(batch|output_reuse|page_geometry|pipeline)|

@@ -36,25 +36,29 @@ class OptionsWidget(QWidget):
     and an "Apply to..." button. The spin box shows the rotation
     counter-clockwise positive, the opposite sign of the stored angle, and
     "?" until the page has one.
-
-    Signals:
-        angle_changed: Emitted when the deskew angle changes.
-            Args: page_id (PageId), angle_deg (float) as stored, clockwise
-            positive, is_manual (bool)
-        oblique_changed: Emitted when the oblique angle or its mode changes.
-            Args: page_id (PageId), angle_deg (float), is_manual (bool)
-        auto_oblique_default_changed: Emitted when the "Automatic oblique
-            correction" check box is toggled. Args: enabled (bool)
-        top_edge_default_changed: Emitted when the "Top page edge" check box is
-            toggled.
-        apply_to_requested: Emitted when user clicks "Apply to..."
     """
 
     angle_changed = Signal(PageId, float, bool)
+    """Emitted when the deskew angle changes.
+
+    Carries ``page_id`` (:class:`~scantailor.core.models.PageId`), ``angle_deg`` (float)
+    as stored, clockwise positive, and ``is_manual`` (bool).
+    """
     oblique_changed = Signal(PageId, float, bool)
+    """Emitted when the oblique angle or its mode changes.
+
+    Carries ``page_id`` (:class:`~scantailor.core.models.PageId`), ``angle_deg`` (float)
+    and ``is_manual`` (bool).
+    """
     auto_oblique_default_changed = Signal(bool)
+    """Emitted when the "Automatic oblique correction" check box is toggled.
+
+    Carries ``enabled`` (bool).
+    """
     top_edge_default_changed = Signal()
+    """Emitted when the "Top page edge" check box is toggled."""
     apply_to_requested = Signal()
+    """Emitted when user clicks "Apply to..."."""
 
     def __init__(
         self,

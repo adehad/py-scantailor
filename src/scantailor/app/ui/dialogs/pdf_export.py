@@ -16,19 +16,16 @@ _DEFAULT_JPEG_QUALITY = 85
 
 @dataclass(frozen=True)
 class PdfExportOptions:
-    """What the user chose in ``PdfExportDialog``.
-
-    Attributes:
-        out_path: Destination PDF.
-        bilevel_codec: Codec of black and white pages.
-        jpeg_quality: JPEG quality of grey and colour pages.
-        carry_text: Carry the source PDF's text layer onto the output.
-    """
+    """What the user chose in :class:`PdfExportDialog`."""
 
     out_path: Path
+    """Destination PDF."""
     bilevel_codec: BilevelCodec
+    """Codec of black and white pages."""
     jpeg_quality: int
+    """JPEG quality of grey and colour pages."""
     carry_text: bool
+    """Carry the source PDF's text layer onto the output."""
 
 
 class PdfExportDialog(QtWidgets.QDialog):

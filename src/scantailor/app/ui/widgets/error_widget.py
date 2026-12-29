@@ -9,14 +9,13 @@ _ICON_SIZE = 48
 
 
 class ErrorWidget(QtWidgets.QWidget):
-    """A warning icon and a message, centred in a box.
-
-    Signals:
-        link_activated: The user clicked a link in the message. Args: link (str),
-            the link's href.
-    """
+    """A warning icon and a message, centred in a box."""
 
     link_activated = QtCore.Signal(str)
+    """The user clicked a link in the message.
+
+    Carries ``link`` (str), the link's href.
+    """
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         """Build the panel with no message.

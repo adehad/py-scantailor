@@ -13,18 +13,16 @@ _MAX_DPI = 1200
 
 @dataclass(frozen=True)
 class ExtractOptions:
-    """What to render from a PDF.
-
-    Attributes:
-        first_page (int): First page to render, one-based.
-        last_page (int | None): Last page to render, one-based and inclusive;
-            None for the last page of the PDF.
-        dpi (int): Resolution to render at.
-    """
+    """What to render from a PDF."""
 
     first_page: int
+    """First page to render, one-based."""
     last_page: int | None
+    """Last page to render, one-based and inclusive; None for the last
+    page of the PDF.
+    """
     dpi: int
+    """Resolution to render at."""
 
 
 class ExistingPages(enum.Enum):

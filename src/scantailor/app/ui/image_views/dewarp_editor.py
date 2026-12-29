@@ -3,7 +3,7 @@
 A model is two edges, top and bottom, each a curve through control points that
 run left to right. The editor draws the grid the model implies and turns mouse
 and key events of a host view into edits. It is not a widget: the host forwards
-the events and calls ``paint`` from its overlay.
+the events and calls :meth:`DewarpEditor.paint` from its overlay.
 """
 
 import math
@@ -189,7 +189,7 @@ class DewarpEditor:
     def _fit_control_points(
         cls, polyline: tuple[tuple[float, float], ...]
     ) -> list[QPointF]:
-        """Fit a curve of ``MAX_CONTROL_POINTS`` to an edge and return its points.
+        """Fit a curve of :attr:`MAX_CONTROL_POINTS` to an edge and return its points.
 
         The fit uses approximating tension between sharp ends, as upstream's
         DewarpingView does. Fitting the editor's interpolating curve instead
@@ -198,7 +198,7 @@ class DewarpEditor:
         taken from the fitted curve at its junctions, so they sit on the curve
         and stay spread out.
 
-        An edge of ``MAX_CONTROL_POINTS`` points or fewer keeps them, since the
+        An edge of :attr:`MAX_CONTROL_POINTS` points or fewer keeps them, since the
         curve then passes through every one. So does an edge whose ends
         coincide, which cannot be fitted.
         """

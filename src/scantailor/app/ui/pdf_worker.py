@@ -27,8 +27,11 @@ from scantailor.core.worker_pool import pool_size, spawn_pool
 
 __all__ = ["SOURCE_FILE_NAME", "PdfSource"]
 
-# Spawning workers costs seconds, which a short document never earns back.
 _POOL_MIN_PAGES = 8
+"""Fewest pages of a document that workers are spawned for.
+
+Spawning them costs seconds, which a shorter document never earns back.
+"""
 
 Report = Callable[[int, int, str], None]
 Work = Callable[[Report, threading.Event], object]
@@ -36,15 +39,12 @@ Work = Callable[[Report, threading.Event], object]
 
 @dataclass(frozen=True)
 class ImportedPdf:
-    """Result of ``import_pdf_pages``.
-
-    Attributes:
-        source: Mapping of the rendered images to PDF pages.
-        images: The rendered image files in page order.
-    """
+    """Result of :func:`import_pdf_pages`."""
 
     source: PdfSource
+    """Mapping of the rendered images to PDF pages."""
     images: list[Path]
+    """The rendered image files in page order."""
 
 
 def import_pdf_pages(
@@ -73,7 +73,8 @@ def import_pdf_pages(
         last_page (int | None): Last page to render, one-based and inclusive;
             None renders to the end.
         clear_existing (bool): Replace the rendered pages already in ``out_dir``
-            rather than keeping them; see ``core.pdf_import.import_pdf``.
+            rather than keeping them; see
+            :func:`~scantailor.core.pdf_import.import_pdf`.
 
     Returns:
         ImportedPdf: The images and their mapping, which the project stores.
@@ -124,72 +125,62 @@ def _page_count(pdf_path: Path) -> int:
 
 @dataclass(frozen=True)
 class TextRequest:
-    """What is needed to carry one page's source text over.
-
-    Attributes:
-        page_index: Zero-based page of the source PDF.
-        geometry: How the output page relates to its source page.
-    """
+    """What is needed to carry one page's source text over."""
 
     page_index: int
+    """Zero-based page of the source PDF."""
     geometry: TextGeometry
+    """How the output page relates to its source page."""
 
 
 @dataclass(frozen=True)
 class PagePlan:
-    """One output page of the PDF.
-
-    Attributes:
-        image: The processed output image.
-        dpi: Its resolution, horizontal and vertical.
-        text: Source text to carry over, or None.
-        source: The PDF that rendered the page; required for ``text``.
-    """
+    """One output page of the PDF."""
 
     image: Path
+    """The processed output image."""
     dpi: tuple[float, float]
+    """Its resolution, horizontal and vertical."""
     text: TextRequest | None = None
+    """Source text to carry over, or None."""
     source: PdfSource | None = None
+    """The PDF that rendered the page; required for :attr:`text`."""
 
 
 @dataclass(frozen=True)
 class PdfExportRequest:
-    """Everything the export needs, as plain data captured on the GUI thread.
-
-    Attributes:
-        pages: Output pages in order.
-        out_path: Destination PDF.
-        bilevel_codec: Codec of black and white pages.
-        jpeg_quality: JPEG quality of grey and colour pages.
-        sources: The PDFs the project's pages came from. None of them is ever
-            overwritten. Bookmarks and page labels are carried over only when
-            there is exactly one.
-        carry_text: Whether to carry the source text onto the pages.
-        layout_direction: Reading direction of the project.
-    """
+    """Everything the export needs, as plain data captured on the GUI thread."""
 
     pages: list[PagePlan]
+    """Output pages in order."""
     out_path: Path
+    """Destination PDF."""
     bilevel_codec: BilevelCodec = "jbig2"
+    """Codec of black and white pages."""
     jpeg_quality: int = 85
+    """JPEG quality of grey and colour pages."""
     sources: list[PdfSource] = field(default_factory=list)
+    """The PDFs the project's pages came from.
+
+    None of them is ever overwritten. Bookmarks and page labels are carried over only
+    when there is exactly one.
+    """
     carry_text: bool = True
+    """Whether to carry the source text onto the pages."""
     layout_direction: LayoutDirection = "LTR"
+    """Reading direction of the project."""
 
 
 @dataclass
 class PdfExportResult:
-    """Outcome of ``export_pdf_pages``.
-
-    Attributes:
-        out_path: The written PDF.
-        pages: Number of pages written.
-        text_pages: Number of pages that carry a text layer.
-    """
+    """Outcome of :func:`export_pdf_pages`."""
 
     out_path: Path
+    """The written PDF."""
     pages: int = 0
+    """Number of pages written."""
     text_pages: int = field(default=0)
+    """Number of pages that carry a text layer."""
 
 
 def export_pdf_pages(
@@ -309,19 +300,25 @@ class _Worker(QtCore.QObject):
 
 
 class PdfJob(QtCore.QObject):
-    """Runs one piece of work on its own thread and reports it as signals.
-
-    Signals:
-        progress: Args: done (int), total (int), text (str).
-        finished: The work returned. Args: result (object).
-        cancelled: The work stopped after ``cancel``.
-        failed: The work raised. Args: message (str).
-    """
+    """Runs one piece of work on its own thread and reports it as signals."""
 
     progress = QtCore.Signal(int, int, str)
+    """The work moved on.
+
+    Carries ``done`` (int), ``total`` (int) and ``text`` (str).
+    """
     finished = QtCore.Signal(object)
+    """The work returned.
+
+    Carries ``result`` (object).
+    """
     cancelled = QtCore.Signal()
+    """The work stopped after :meth:`cancel`."""
     failed = QtCore.Signal(str)
+    """The work raised.
+
+    Carries ``message`` (str).
+    """
 
     def __init__(self, parent: QtCore.QObject | None = None) -> None:
         """Create an idle job.

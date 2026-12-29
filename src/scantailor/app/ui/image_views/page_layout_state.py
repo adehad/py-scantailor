@@ -16,39 +16,34 @@ TOP_BOTTOM_LINKED_KEY = "margins/topBottomLinked"
 
 @dataclass(eq=False)
 class Guide:
-    """A horizontal or vertical alignment guide.
-
-    Attributes:
-        position_mm: Distance in millimetres from the centre of the page's
-            outer rectangle, so a guide means the same on pages of every size;
-            y for a horizontal guide and x for a vertical one.
-        is_horizontal: True for a horizontal guide.
-    """
+    """A horizontal or vertical alignment guide."""
 
     position_mm: float
+    """Distance in millimetres from the centre of the page's outer rectangle, so a guide
+    means the same on pages of every size; y for a horizontal guide and x for a vertical
+    one.
+    """
     is_horizontal: bool
+    """True for a horizontal guide."""
 
 
 class PageLayoutState(QObject):
-    """Link, guide and hard-margin-rectangle state of the Page Layout stage.
-
-    Signals:
-        links_changed: A margin link was switched.
-        guides_changed: A guide was added, moved or removed.
-        middle_rect_shown_changed: The hard margins rectangle was shown or hidden.
-    """
+    """Link, guide and hard-margin-rectangle state of the Page Layout stage."""
 
     links_changed = Signal()
+    """A margin link was switched."""
     guides_changed = Signal()
+    """A guide was added, moved or removed."""
     middle_rect_shown_changed = Signal()
+    """The hard margins rectangle was shown or hidden."""
 
     def __init__(self, parent: QObject | None = None) -> None:
         """Start with the links the user last chose, no guides and the margins shown.
 
         The links are linked when the user never chose. Only a user's choice is
-        stored, by ``remember_left_right_link`` and ``remember_top_bottom_link``,
-        so a pair released because a page has unequal margins stays linked in the
-        next session.
+        stored, by :meth:`remember_left_right_link` and
+        :meth:`remember_top_bottom_link`, so a pair released because a page has unequal
+        margins stays linked in the next session.
 
         Args:
             parent (QObject | None): Owner of this object.

@@ -213,14 +213,12 @@ class ProjectFilesDialog(QtWidgets.QDialog):
     - Drop folders, PDFs and images onto the dialog
     - Remove files from the project
     - Configure RTL layout and fix DPI options
-
-    Signals:
-        files_changed: Emitted when the file list changes.
-        pdf_import_started: Emitted before a PDF is extracted.
     """
 
     files_changed = Signal()
+    """Emitted when the file list changes."""
     pdf_import_started = Signal()
+    """Emitted before a PDF is extracted."""
 
     def __init__(
         self,
@@ -333,7 +331,7 @@ class ProjectFilesDialog(QtWidgets.QDialog):
         self._remove_from_project_btn.setIcon(icon("circle-arrow-left"))
 
     def _reserve_list_rows(self) -> None:
-        """Make both lists show ``_MIN_VISIBLE_ROWS`` rows at the default size."""
+        """Make both lists show :data:`_MIN_VISIBLE_ROWS` rows at the default size."""
         for view in (self._off_project_list, self._in_project_list):
             row_height = view.fontMetrics().height() + 2 * view.frameWidth() + 4
             view.setMinimumHeight(
@@ -642,7 +640,7 @@ class ProjectFilesDialog(QtWidgets.QDialog):
         """Get the file names of the files in the project.
 
         Returns:
-            File names in the order of ``get_project_paths``.
+            File names in the order of :meth:`get_project_paths`.
         """
         return [path.name for path in self.get_project_paths()]
 

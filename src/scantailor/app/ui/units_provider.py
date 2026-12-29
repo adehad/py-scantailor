@@ -6,18 +6,18 @@ from scantailor.core.settings import ApplicationSettings, Units
 
 
 class UnitsProvider(QtCore.QObject):
-    """Holds the unit lengths are shown in and announces changes.
-
-    Signals:
-        units_changed: The unit changed. Args: units (Units)
-    """
+    """Holds the unit lengths are shown in and announces changes."""
 
     units_changed = QtCore.Signal(object)
+    """The unit changed.
+
+    Carries the new one (:class:`~scantailor.core.settings.Units`).
+    """
 
     _instance: UnitsProvider | None = None
 
     def __init__(self, units: Units = Units.MILLIMETERS) -> None:
-        """Create a provider; use ``get_instance`` for the shared one.
+        """Create a provider; use :meth:`get_instance` for the shared one.
 
         Args:
             units (Units): The initial unit.

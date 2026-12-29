@@ -14,8 +14,9 @@ from PySide6.QtWidgets import (
 
 from scantailor.core.zones import PictureLayer
 
-# In the order and with the names of the upstream dialog.
 _DIALOG_CONTEXT = "output::PictureZonePropDialog"
+"""Translation context of the upstream dialog."""
+
 LAYER_CHOICES: tuple[tuple[PictureLayer, str, str], ...] = (
     (
         PictureLayer.ERASER3,
@@ -43,6 +44,7 @@ LAYER_CHOICES: tuple[tuple[PictureLayer, str, str], ...] = (
         cast(str, QT_TRANSLATE_NOOP(_DIALOG_CONTEXT, "Add to background")),
     ),
 )
+"""Layers in the order and with the names of the upstream dialog."""
 
 
 def layer_label(layer: PictureLayer) -> str:
@@ -52,8 +54,9 @@ def layer_label(layer: PictureLayer) -> str:
         layer (PictureLayer): The layer.
 
     Returns:
-        str: What choosing the layer does; empty for ``PictureLayer.NOOP``, which
-            the dialog does not offer.
+        str: What choosing the layer does; empty for
+            :attr:`~scantailor.core.zones.PictureLayer.NOOP`, which the dialog does not
+            offer.
     """
     text = next((text for kind, _name, text in LAYER_CHOICES if kind is layer), "")
     return QCoreApplication.translate(_DIALOG_CONTEXT, text)
@@ -64,12 +67,13 @@ class PictureZoneDialog(QDialog):
 
     The choice is reported as it changes, so that the view can show it before the
     dialog is accepted.
-
-    Signals:
-        layer_changed: The user chose another layer (PictureLayer).
     """
 
     layer_changed = Signal(PictureLayer)
+    """The user chose another layer.
+
+    Carries the :class:`~scantailor.core.zones.PictureLayer`.
+    """
 
     def __init__(self, layer: PictureLayer, parent: QWidget | None = None) -> None:
         """Create the dialog.

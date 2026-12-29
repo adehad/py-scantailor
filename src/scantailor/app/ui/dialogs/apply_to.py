@@ -10,7 +10,6 @@ from scantailor.core.models import PageId
 from scantailor.core.propagation import ApplyScope, select_pages
 from scantailor.filters.output.params import ApplyGroup
 
-# Labels are translated with self.tr() in ApplyToDialog, so their context is that class.
 _SCOPE_BUTTONS: tuple[tuple[ApplyScope, str, str], ...] = (
     (
         ApplyScope.THIS_PAGE,
@@ -65,7 +64,12 @@ _SCOPE_BUTTONS: tuple[tuple[ApplyScope, str, str], ...] = (
         ),
     ),
 )
-# The main window translates these titles in its own context.
+"""Radio buttons of the page scopes.
+
+:class:`ApplyToDialog` translates the labels with ``self.tr()``, so their context is
+that class.
+"""
+
 OUTPUT_GROUP_TITLES: dict[ApplyGroup, str] = {
     ApplyGroup.DPI: cast(
         str, QtCore.QT_TRANSLATE_NOOP("MainWindowManager", "Apply Output Resolution")
@@ -94,8 +98,13 @@ OUTPUT_GROUP_TITLES: dict[ApplyGroup, str] = {
         QtCore.QT_TRANSLATE_NOOP("MainWindowManager", "Apply Processing Settings"),
     ),
 }
+"""Dialog title of each output group, which the main window translates in its own
+context.
+"""
+
 DESKEW_TITLE = cast(str, QtCore.QT_TRANSLATE_NOOP("MainWindowManager", "Apply Deskew"))
-# Which parts of the Deskew settings are copied, as option key to label.
+"""Title of the Deskew dialog, which the main window translates in its own context."""
+
 DESKEW_OPTIONS: dict[str, str] = {
     "deskew": cast(
         str, QtCore.QT_TRANSLATE_NOOP("ApplyToDialog", "Deskew angle and mode")
@@ -104,22 +113,28 @@ DESKEW_OPTIONS: dict[str, str] = {
         str, QtCore.QT_TRANSLATE_NOOP("ApplyToDialog", "Oblique angle and mode")
     ),
 }
+"""Parts of the Deskew settings that can be copied, as option key to label."""
+
 MARGINS_TITLE = "Apply Margins"
 MARGINS_OPTIONS_TITLE = "Apply margins"
-# Which sides of the margins are copied, as option key to label, in the order shown.
 MARGIN_SIDE_OPTIONS: dict[str, str] = {
     "left": cast(str, QtCore.QT_TRANSLATE_NOOP("ApplyToDialog", "Left")),
     "right": cast(str, QtCore.QT_TRANSLATE_NOOP("ApplyToDialog", "Right")),
     "top": cast(str, QtCore.QT_TRANSLATE_NOOP("ApplyToDialog", "Top")),
     "bottom": cast(str, QtCore.QT_TRANSLATE_NOOP("ApplyToDialog", "Bottom")),
 }
-# Each side is marked with the edge the margin lies along.
+"""Sides of the margins that can be copied, as option key to label, in the
+order shown.
+"""
+
 MARGIN_SIDE_ICONS: dict[str, str] = {
     "left": "arrow-left-to-line",
     "right": "arrow-right-to-line",
     "top": "arrow-up-to-line",
     "bottom": "arrow-down-to-line",
 }
+"""Icon of each side, which marks the edge the margin lies along."""
+
 _SELECTION_SCOPES = (ApplyScope.SELECTED_PAGES, ApplyScope.EVERY_OTHER_SELECTED)
 
 
@@ -127,7 +142,7 @@ class ApplyToDialog(QtWidgets.QDialog):
     """Asks which pages receive the current page's settings.
 
     The selection scopes need more than one selected page and stay disabled
-    otherwise. After the dialog is accepted, ``pages()`` lists the targets.
+    otherwise. After the dialog is accepted, :meth:`pages` lists the targets.
     """
 
     def __init__(
@@ -261,8 +276,6 @@ class ApplyToDialog(QtWidgets.QDialog):
 class ApplyDeskewDialog(ApplyToDialog):
     """Apply dialog of the Deskew stage."""
 
-    # lupdate only reads literal QT_TRANSLATE_NOOP calls, so the labels this
-    # dialog shows are listed here under its own context.
     translatable_labels: tuple[str, ...] = (
         cast(
             str,
@@ -324,13 +337,15 @@ class ApplyDeskewDialog(ApplyToDialog):
             QtCore.QT_TRANSLATE_NOOP("ApplyDeskewDialog", "Oblique angle and mode"),
         ),
     )
+    """Labels this dialog shows, listed here under its own context.
+
+    lupdate only reads literal ``QT_TRANSLATE_NOOP`` calls.
+    """
 
 
 class ApplyFixOrientationDialog(ApplyToDialog):
     """Apply dialog of the Fix Orientation stage."""
 
-    # lupdate only reads literal QT_TRANSLATE_NOOP calls, so the labels this
-    # dialog shows are listed here under its own context.
     translatable_labels: tuple[str, ...] = (
         cast(
             str,
@@ -387,13 +402,15 @@ class ApplyFixOrientationDialog(ApplyToDialog):
             ),
         ),
     )
+    """Labels this dialog shows, listed here under its own context.
+
+    lupdate only reads literal ``QT_TRANSLATE_NOOP`` calls.
+    """
 
 
 class ApplyPageLayoutDialog(ApplyToDialog):
     """Apply dialog of the Page Layout stage, for margins and alignment."""
 
-    # lupdate only reads literal QT_TRANSLATE_NOOP calls, so the labels this
-    # dialog shows are listed here under its own context.
     translatable_labels: tuple[str, ...] = (
         cast(
             str,
@@ -469,13 +486,15 @@ class ApplyPageLayoutDialog(ApplyToDialog):
             QtCore.QT_TRANSLATE_NOOP("ApplyPageLayoutDialog", "Apply margins"),
         ),
     )
+    """Labels this dialog shows, listed here under its own context.
+
+    lupdate only reads literal ``QT_TRANSLATE_NOOP`` calls.
+    """
 
 
 class ApplySelectContentDialog(ApplyToDialog):
     """Apply dialog of the Select Content stage."""
 
-    # lupdate only reads literal QT_TRANSLATE_NOOP calls, so the labels this
-    # dialog shows are listed here under its own context.
     translatable_labels: tuple[str, ...] = (
         cast(
             str,
@@ -540,13 +559,15 @@ class ApplySelectContentDialog(ApplyToDialog):
             QtCore.QT_TRANSLATE_NOOP("ApplySelectContentDialog", "Apply page box"),
         ),
     )
+    """Labels this dialog shows, listed here under its own context.
+
+    lupdate only reads literal ``QT_TRANSLATE_NOOP`` calls.
+    """
 
 
 class ApplyColorsDialog(ApplyToDialog):
     """Apply dialog of the Output stage for the colour and other option groups."""
 
-    # lupdate only reads literal QT_TRANSLATE_NOOP calls, so the labels this
-    # dialog shows are listed here under its own context.
     translatable_labels: tuple[str, ...] = (
         cast(
             str,
@@ -600,13 +621,15 @@ class ApplyColorsDialog(ApplyToDialog):
             ),
         ),
     )
+    """Labels this dialog shows, listed here under its own context.
+
+    lupdate only reads literal ``QT_TRANSLATE_NOOP`` calls.
+    """
 
 
 class ApplyChangeDpiDialog(ApplyToDialog):
     """Apply dialog of the Output resolution group."""
 
-    # lupdate only reads literal QT_TRANSLATE_NOOP calls, so the labels this
-    # dialog shows are listed here under its own context.
     translatable_labels: tuple[str, ...] = (
         cast(
             str,
@@ -662,13 +685,15 @@ class ApplyChangeDpiDialog(ApplyToDialog):
             ),
         ),
     )
+    """Labels this dialog shows, listed here under its own context.
+
+    lupdate only reads literal ``QT_TRANSLATE_NOOP`` calls.
+    """
 
 
 class ApplyChangeDewarpingDialog(ApplyToDialog):
     """Apply dialog of the Output dewarping group."""
 
-    # lupdate only reads literal QT_TRANSLATE_NOOP calls, so the labels this
-    # dialog shows are listed here under its own context.
     translatable_labels: tuple[str, ...] = (
         cast(
             str,
@@ -725,3 +750,7 @@ class ApplyChangeDewarpingDialog(ApplyToDialog):
             ),
         ),
     )
+    """Labels this dialog shows, listed here under its own context.
+
+    lupdate only reads literal ``QT_TRANSLATE_NOOP`` calls.
+    """

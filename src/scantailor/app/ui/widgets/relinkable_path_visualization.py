@@ -26,11 +26,15 @@ class PathType(IntEnum):
 class PathComponent:
     """A component of a relinkable path."""
 
-    label: str  # Display text
-    prefix_path: str  # Path up to and including this component
-    suffix_path: str  # Rest of the path after this component
+    label: str
+    """Text on the button."""
+    prefix_path: str
+    """Path up to and including this component."""
+    suffix_path: str
+    """Rest of the path after this component."""
     path_type: PathType
-    exists: bool = False  # Whether this component exists on filesystem
+    exists: bool = False
+    """Whether this component exists on the file system."""
 
 
 class ComponentButton(QPushButton):
@@ -69,17 +73,14 @@ class RelinkablePathVisualization(QWidget):
 
     Displays a file path as clickable buttons for each component, showing
     which parts of the path exist (green) and which are missing (red).
-
-    Signals:
-        clicked: Emitted when a path component is clicked.
-
-    Args:
-                prefix_path (str): Path up to and including clicked component
-                suffix_path (str): Rest of path after clicked component
-                path_type (int): PathType.FILE or PathType.DIR
     """
 
     clicked = Signal(str, str, int)
+    """Emitted when a path component is clicked.
+
+    Carries the path up to and including the clicked component, the rest of the path
+    after it, and :attr:`PathType.FILE` or :attr:`PathType.DIR`.
+    """
 
     def __init__(self, parent: QWidget | None = None) -> None:
         """Initialize the path visualization widget.

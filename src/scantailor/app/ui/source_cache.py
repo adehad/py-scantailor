@@ -20,8 +20,8 @@ from scantailor.imageproc.geometry import rotate_orthogonal
 
 __all__ = ["SourceCache"]
 
-# Pages kept decoded: the one on screen and the one shown before it.
 _CAPACITY = 2
+"""Pages kept decoded, which are the one on screen and the one shown before it."""
 
 
 class SourceCache:
@@ -31,10 +31,10 @@ class SourceCache:
     threads that ask while it is being decoded wait for that decode. The pixels
     are shared, so they are read-only.
 
-    Each page is also kept as ``for_detection`` shrinks it, at about a quarter
+    Each page is also kept as :meth:`for_detection` shrinks it, at about a quarter
     of the pixels or less.
 
-    The page last asked for through ``oriented`` is also kept turned by Fix
+    The page last asked for through :meth:`oriented` is also kept turned by Fix
     Orientation's rotation, so that it is turned once per page and rotation
     rather than once per render and view.
 
@@ -61,7 +61,7 @@ class SourceCache:
         Args:
             image_id (ImageId): File and page to decode.
             dpi_overrides (DpiOverrides | None): Project resolutions that win over
-                the file's own, as for ``load_page``.
+                the file's own, as for :func:`~scantailor.core.page_source.load_page`.
             keep (bool): Whether a page that had to be decoded is remembered.
                 Pass False for pages that are only passing through, such as
                 thumbnails, so that they do not push out the page on screen.
@@ -93,10 +93,11 @@ class SourceCache:
 
         Args:
             image_id (ImageId): File and page.
-            decoded (LoadedPage): The page from ``load``, shrunk as
-                ``shrink_page`` does.
-            dpi_overrides (DpiOverrides | None): Project resolutions, as for ``load``.
-            keep (bool): Whether a page shrunk here is remembered, as for ``load``.
+            decoded (LoadedPage): The page from :meth:`load`, shrunk as
+                :func:`~scantailor.core.page_source.shrink_page` does.
+            dpi_overrides (DpiOverrides | None): Project resolutions, as for
+                :meth:`load`.
+            keep (bool): Whether a page shrunk here is remembered, as for :meth:`load`.
 
         Returns:
             LoadedPage: Read-only pixels, ``decoded`` itself when there is
@@ -124,7 +125,8 @@ class SourceCache:
 
         Args:
             image_id (ImageId): File and page.
-            dpi_overrides (DpiOverrides | None): Project resolutions, as for ``load``.
+            dpi_overrides (DpiOverrides | None): Project resolutions, as for
+                :meth:`load`.
 
         Returns:
             LoadedPage | None: The cached source, or None.

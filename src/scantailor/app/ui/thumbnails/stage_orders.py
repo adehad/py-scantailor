@@ -26,7 +26,9 @@ from scantailor.core.models import PageId
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.page_split.layout_type import LayoutType
 
-_AUTO_SPLIT_RANK = 100  # Pages whose type is still undecided come after the others
+_AUTO_SPLIT_RANK = 100
+"""Rank of a page whose type is still undecided, which puts it after the others."""
+
 _SPLIT_RANK = {
     LayoutType.SINGLE_PAGE_UNCUT: 1,
     LayoutType.PAGE_PLUS_OFFCUT: 2,
@@ -73,7 +75,7 @@ def completeness_provider(sequence: StageSequence) -> Callable[[PageId, str], bo
 
     Returns:
         Callable[[PageId, str], bool]: Takes a page and a stage key, the integer
-        value of a ``FilterStage`` as text.
+        value of a :class:`~scantailor.core.stage_sequence.FilterStage` as text.
     """
 
     def check(page: PageId, stage_key: str) -> bool:
@@ -92,7 +94,7 @@ def stage_orders_provider(
 
     Returns:
         Callable[[str], list[PageOrderOption]]: Takes a stage key, the integer
-        value of a ``FilterStage`` as text.
+        value of a :class:`~scantailor.core.stage_sequence.FilterStage` as text.
     """
 
     def options(stage_key: str) -> list[PageOrderOption]:

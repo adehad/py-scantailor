@@ -26,8 +26,8 @@ class RelinkingStatus(IntEnum):
     UPDATE_PENDING = 2
 
 
-# Role constants
 UNCOMMITTED_STATUS_ROLE = Qt.ItemDataRole.UserRole + 2
+"""Item role of a path's status before the changes are committed."""
 
 
 @dataclass

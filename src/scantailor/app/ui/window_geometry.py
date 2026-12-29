@@ -8,9 +8,12 @@ from PySide6 import QtCore, QtGui, QtWidgets
 MAXIMIZED_KEY = "mainWindow/maximized"
 GEOMETRY_KEY = "mainWindow/nonMaximizedGeometry"
 DEFAULT_SIZE = QtCore.QSize(1014, 689)
-# The band at the top of the window that must stay on a screen, so the title
-# bar can still be grabbed to drag the window back.
 _GRAB_BAND_HEIGHT = 30
+"""Height of the band at the top of the window that must stay on a screen.
+
+The title bar can then still be grabbed to drag the window back.
+"""
+
 _MIN_GRAB_WIDTH = 100
 
 
@@ -23,7 +26,7 @@ def is_reachable(geometry: QtCore.QRect, screens: Iterable[QtCore.QRect]) -> boo
 
     Returns:
         bool: True when some screen shows a stretch of the top band at least
-            ``_MIN_GRAB_WIDTH`` pixels wide.
+            :data:`_MIN_GRAB_WIDTH` pixels wide.
     """
     band = QtCore.QRect(
         geometry.topLeft(), QtCore.QSize(geometry.width(), _GRAB_BAND_HEIGHT)

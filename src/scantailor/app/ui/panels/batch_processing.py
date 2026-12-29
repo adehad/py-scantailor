@@ -12,16 +12,18 @@ class BatchProcessingLowerPanel(QtWidgets.QWidget):
     Contains:
     - System load control (how many pages run at once)
     - "Beep when finished" checkbox
-
-    Signals:
-        load_changed: Emitted when system load changes.
-            Args: load_value (int)
-        beep_setting_changed: Emitted when beep checkbox changes.
-            Args: enabled (bool)
     """
 
     load_changed = Signal(int)
+    """Emitted when system load changes.
+
+    Carries ``load_value`` (int).
+    """
     beep_setting_changed = Signal(bool)
+    """Emitted when beep checkbox changes.
+
+    Carries ``enabled`` (bool).
+    """
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         """Initialize the batch processing panel.

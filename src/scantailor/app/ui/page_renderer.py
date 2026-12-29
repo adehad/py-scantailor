@@ -60,30 +60,37 @@ __all__ = [
     "warm_up_qt_image_types",
 ]
 
-# One more than the pool needs for the render the user waits for: a render that
-# was superseded cannot be interrupted and keeps its thread until it returns.
 _MAX_THREADS = 3
+"""Threads of the render pool.
 
-# Longest a thumbnail worker waits for the render the user is waiting for.
+It is one more than the pool needs for the render the user waits for. A render that was
+superseded cannot be interrupted and keeps its thread until it returns.
+"""
+
 THUMBNAIL_YIELD_SECONDS = 30.0
+"""Longest a thumbnail worker waits for the render the user is waiting for."""
 
-# A shrunk source is only used while it holds this multiple of the detail the
-# thumbnail shows; the area averaging down to the box then hides the extra
-# resampling step.
 _OVERSAMPLE = 2
-# A shrunk source is this many times the size the whole image has when fitted in
-# the box, so views of two thirds of the image or more can still be oversampled.
+"""Least multiple of a thumbnail's detail that a shrunk source must hold to be used.
+
+The area averaging down to the box then hides the extra resampling step.
+"""
+
 _REDUCED_SOURCE_FACTOR = 3
+"""Size of a shrunk source, in sizes of the whole image fitted in the box.
 
-# Rows of two pictures compared at a time.
+Views of two thirds of the image or more can then still be oversampled.
+"""
+
 _ROWS_COMPARED = 64
+"""Rows of two pictures compared at a time."""
 
-# The stages that may detect parameters when a render reaches them.
 _DETECTING_STAGES = (
     FilterStage.PAGE_SPLIT,
     FilterStage.DESKEW,
     FilterStage.SELECT_CONTENT,
 )
+"""Stages that may detect parameters when a render reaches them."""
 
 SourceSizeReport = Callable[[ImageId, int, int], None]
 """Receives an image and the width and height its source file decoded to."""
@@ -96,11 +103,17 @@ class _SourceReplacedError(Exception):
     """The source file is no longer the one its shrunk copy was made from."""
 
 
-# Bump when a change to thumbnail rendering makes the thumbnails kept on disk stale.
 THUMBNAIL_FILE_FORMAT = 1
+"""Version of the thumbnails kept on disk.
 
-# Keys name their content, so every window and project can share one memo.
+Bump it when a change to thumbnail rendering makes them stale.
+"""
+
 _SHARED_MEMO = ThumbnailMemo()
+"""Memo that every window and project shares.
+
+It can be shared because its keys name their content.
+"""
 
 
 def release_thumbnail_memory() -> None:
@@ -171,7 +184,7 @@ def render_page_with_model(
     debug_images: DebugImages | None = None,
     output_memo: pipeline.OutputMemo | None = None,
 ) -> tuple[NDArray[np.uint8], DistortionModelSpec | None]:
-    """Render a page like ``render_page`` and return the dewarping model it built.
+    """Render a page like :func:`render_page` and return the dewarping model it built.
 
     Args:
         page_id (PageId): Page to render.
@@ -190,7 +203,7 @@ def render_page_with_model(
             pictures the Output view's tabs show, when the render reaches the
             Output stage; they are not produced without it.
         should_cancel (Callable[[], bool] | None): Asked between stages; True
-            stops the render with ``pipeline.PipelineCancelled``.
+            stops the render with :class:`~scantailor.core.pipeline.PipelineCancelled`.
         on_source (Callable[[LoadedPage], None] | None): Called with the
             decoded source before the pipeline runs; it must not modify it.
         debug_images (DebugImages | None): Receives the intermediate images of
@@ -252,11 +265,12 @@ def _detect_on_shrunk_page(
 ) -> bool:
     """Settle the page's geometry from the page the batch geometry pass reads.
 
-    The batch detects from a decode shrunk to ``pipeline.DETECTION_DPI``, so
-    detecting here from the same pixels, through the same ``detect_geometry``,
-    gives the page on screen the batch's parameters at every resolution. The
-    full-size run that follows finds them stored and only renders. A settled
-    page is not shrunk, since ``detect_geometry`` does not ask for its pixels.
+    The batch detects from a decode shrunk to
+    :data:`~scantailor.core.pipeline.DETECTION_DPI`, so detecting here from the same
+    pixels, through the same :func:`~scantailor.core.pipeline.detect_geometry`, gives
+    the page on screen the batch's parameters at every resolution. The full-size run
+    that follows finds them stored and only renders. A settled page is not shrunk, since
+    :func:`~scantailor.core.pipeline.detect_geometry` does not ask for its pixels.
 
     A page too coarse to shrink is left to the full-size run, which then
     detects from the same pixels the batch reads.
@@ -436,18 +450,14 @@ def render_thumbnail(
 
 @dataclass(frozen=True)
 class WrittenOutput:
-    """The files batches wrote for a project, as a snapshot for worker threads.
-
-    Attributes:
-        directory (Path): The project's output folder.
-        names (Mapping[PageId, str]): Output file name of every page.
-        records (Mapping[PageId, PageOutputRecord]): What the files were
-            rendered from.
-    """
+    """The files batches wrote for a project, as a snapshot for worker threads."""
 
     directory: Path = Path()
+    """The project's output folder."""
     names: Mapping[PageId, str] = field(default_factory=dict)
+    """Output file name of every page."""
     records: Mapping[PageId, PageOutputRecord] = field(default_factory=dict)
+    """What the files were rendered from."""
 
 
 def _read_written_page(
@@ -489,7 +499,7 @@ def thumbnail_from_output_file(
 ) -> QtGui.QImage | None:
     """Shrink the output file of a page that the next batch would keep.
 
-    The result has the pixels ``render_thumbnail`` gives at Output. Safe to call
+    The result has the pixels :func:`render_thumbnail` gives at Output. Safe to call
     from worker threads; settings are only read.
 
     Args:
@@ -721,17 +731,16 @@ def _source_key(
 
 @dataclass(frozen=True)
 class _ParamDigests:
-    """Digests of everything a render up to a stage before Output reads.
-
-    Attributes:
-        detecting (tuple[str, ...]): One digest per stage that can detect, up to
-            the end stage, each covering the source and every stage up to it.
-        everything (str): Covers the source, every stage up to the end stage and
-            the size the pages are matched to.
-    """
+    """Digests of everything a render up to a stage before Output reads."""
 
     detecting: tuple[str, ...]
+    """One digest per stage that can detect, up to the end stage, each covering the
+    source and every stage up to it.
+    """
     everything: str
+    """Covers the source, every stage up to the end stage and the size the pages are
+    matched to.
+    """
 
     @classmethod
     def of(
@@ -790,7 +799,7 @@ def thumbnail_file_digest(
     Covers each page's source file (its path, size and modification time) and
     project resolution, every stage's parameters up to ``end_stage``, the size
     the pages are matched to, the removed halves, the polarity detection
-    setting and ``THUMBNAIL_FILE_FORMAT``. Nothing in it lives only as long as
+    setting and :data:`THUMBNAIL_FILE_FORMAT`. Nothing in it lives only as long as
     the session, so a thumbnail stored with it can be shown in a later session.
 
     Safe to call from worker threads; settings are only read.
@@ -832,7 +841,7 @@ def shrink_to_thumbnail(
 
     Args:
         image (NDArray[np.uint8]): Display image, ``(H, W)`` gray or ``(H, W, 3)``
-            RGB, as ``render_page_with_model`` returns it; only read.
+            RGB, as :func:`render_page_with_model` returns it; only read.
         max_size (QtCore.QSize): Bounding size of the result.
         full_size (tuple[int, int] | None): Width and height of the page at
             full size when ``image`` is a reduced copy of it, so that the result
@@ -1045,33 +1054,50 @@ class PageRenderer(QtCore.QObject):
     Only the latest request is reported: requesting again cancels the previous
     one, whose result is dropped even if it is already running.
 
-    Pages are decoded through ``sources``, which the stage panels share, so one
+    Pages are decoded through :attr:`sources`, which the stage panels share, so one
     decode serves every stage and render of a page.
-
-    Signals:
-        render_done: A render finished. Args: page_id (PageId), image (ndarray).
-        render_failed: A render failed. Args: page_id (PageId), message (str).
-        distortion_model_found: A render built a dewarping model, emitted just
-            before ``render_done``. Args: page_id (PageId), model
-            (DistortionModelSpec).
-        output_extras_found: A render asked for the pictures of the Output
-            view's tabs and made them, emitted just before ``render_done``.
-            Args: page_id (PageId), extras (OutputExtras).
-        written_page_found: The image of the ``render_done`` that follows was
-            read from the page's output file and nothing was rendered. Args:
-            page_id (PageId), metrics (DewarpMetrics | None), what automatic
-            dewarping had found on the page.
-        debug_images_found: A render asked for debug images, emitted after
-            ``render_done``. The receiver owns the files and must close the
-            collector. Args: page_id (PageId), images (DebugImages).
     """
 
     render_done = QtCore.Signal(object, object)
+    """A render finished.
+
+    Carries ``page_id`` (:class:`~scantailor.core.models.PageId`) and ``image`` (RGB
+    array).
+    """
     output_extras_found = QtCore.Signal(object, object)
+    """A render asked for the pictures of the Output view's tabs and made them, emitted
+    just before :attr:`render_done`.
+
+    Carries ``page_id`` (:class:`~scantailor.core.models.PageId`) and ``extras``
+    (:class:`~scantailor.core.pipeline.OutputExtras`).
+    """
     written_page_found = QtCore.Signal(object, object)
+    """The image of the :attr:`render_done` that follows was read from the page's output
+    file and nothing was rendered.
+
+    Carries ``page_id`` (:class:`~scantailor.core.models.PageId`) and ``metrics``
+    (:class:`~scantailor.dewarping.metrics.DewarpMetrics` or None), what automatic
+    dewarping had found on the page.
+    """
     debug_images_found = QtCore.Signal(object, object)
+    """A render asked for debug images, emitted after :attr:`render_done`.
+
+    The receiver owns the files and must close the collector.
+
+    Carries ``page_id`` (:class:`~scantailor.core.models.PageId`) and ``images``
+    (:class:`~scantailor.core.debug_images.DebugImages`).
+    """
     distortion_model_found = QtCore.Signal(object, object)
+    """A render built a dewarping model, emitted just before :attr:`render_done`.
+
+    Carries ``page_id`` (:class:`~scantailor.core.models.PageId`) and ``model``
+    (:class:`~scantailor.filters.output.params.DistortionModelSpec`).
+    """
     render_failed = QtCore.Signal(object, str)
+    """A render failed.
+
+    Carries ``page_id`` (:class:`~scantailor.core.models.PageId`) and ``message`` (str).
+    """
 
     def __init__(self, parent: QtCore.QObject | None = None) -> None:
         """Create the renderer.
@@ -1130,19 +1156,19 @@ class PageRenderer(QtCore.QObject):
             dpi_overrides (DpiOverrides | None): Snapshot of the project's
                 resolutions, read on the worker thread; do not mutate it.
             pixels (bool): False when the image of the render is not drawn, as
-                for the stages whose views show the source; ``render_done`` then
+                for the stages whose views show the source; :attr:`render_done` then
                 carries an empty array.
             extras (bool): True to also report the pictures of the Output
-                view's tabs through ``output_extras_found``.
+                view's tabs through :attr:`output_extras_found`.
             tag (Hashable | None): Names the parameters the render is made
-                with. A tagged render's image is kept, and ``rendered`` hands it
+                with. A tagged render's image is kept, and :meth:`rendered` hands it
                 out for the same page, stage and tag until the next request
                 or cancel.
             debug (bool): True to record the intermediate images of ``stage``
-                and report them through ``debug_images_found``.
+                and report them through :attr:`debug_images_found`.
             written (WrittenOutput | None): Files that may stand for the render
                 at Output. When the page's own is current, it is read instead,
-                and ``written_page_found`` says so. None always renders.
+                and :attr:`written_page_found` says so. None always renders.
         """
         memo = self._output_memo
         if stage != FilterStage.OUTPUT or debug:
@@ -1213,7 +1239,7 @@ class PageRenderer(QtCore.QObject):
         """Cancel the pending render and close debug images not yet delivered.
 
         For a window or project that closes. Collectors already delivered
-        through ``debug_images_found`` belong to their receiver.
+        through :attr:`debug_images_found` belong to their receiver.
         """
         self.cancel()
         with self._signals.debug_lock:

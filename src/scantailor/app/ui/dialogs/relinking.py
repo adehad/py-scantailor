@@ -30,7 +30,8 @@ class RelinkingDialog(QtWidgets.QDialog):
 
     Selecting a folder shows its path as clickable components; clicking one asks
     for the folder that replaces it, which also relinks every listed folder below
-    it. The result is a ``Relinker`` that the caller applies to the project.
+    it. The result is a :class:`~scantailor.core.relinker.Relinker` that the caller
+    applies to the project.
     """
 
     def __init__(
@@ -142,7 +143,7 @@ class RelinkingDialog(QtWidgets.QDialog):
         return True
 
     def _revert(self, change: _Change) -> None:
-        """Restore the mapping recorded by ``_apply_change``."""
+        """Restore the mapping recorded by :meth:`_apply_change`."""
         for old, previous in reversed(change):
             if previous is None:
                 self._relinker.unlink(old)
@@ -183,7 +184,9 @@ class RelinkingDialog(QtWidgets.QDialog):
         Args:
             prefix_path (str): The path up to and including the clicked component.
             _suffix_path (str): The rest of the selected path.
-            _path_type (int): ``PathType`` of the clicked component.
+            _path_type (int):
+                :class:`~scantailor.app.ui.widgets.relinkable_path_visualization.PathType`
+                of the clicked component.
         """
         prefix = Path(prefix_path)
         chosen = QtWidgets.QFileDialog.getExistingDirectory(

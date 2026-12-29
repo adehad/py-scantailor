@@ -45,27 +45,28 @@ IncompletenessProvider = Callable[[PageId, str], bool]
 
 @dataclass(frozen=True)
 class PageEntry:
-    """What an order option may inspect about a page.
-
-    Args:
-        page (PageId): The page; when the list shows images, the image's first
-            page, standing for the whole image.
-        width (int): Source width in pixels; half the image for one page of a
-            two-page image, 0 when the image size is unknown.
-        height (int): Source height in pixels, 0 when unknown.
-        position (int): Index in the project's natural order.
-        incomplete (bool): The page has no usable result at the shown stage; the
-            list marks it with a question mark.
-        deviant (bool): The page's result stands out from the other pages'; the
-            list marks it with an asterisk.
-    """
+    """What an order option may inspect about a page."""
 
     page: PageId
+    """The page; when the list shows images, the image's first page, standing for the
+    whole image.
+    """
     width: int
+    """Source width in pixels; half the image for one page of a two-page image, 0 when
+    the image size is unknown.
+    """
     height: int
+    """Source height in pixels, 0 when unknown."""
     position: int
+    """Index in the project's natural order."""
     incomplete: bool = False
+    """The page has no usable result at the shown stage; the list marks it with a
+    question mark.
+    """
     deviant: bool = False
+    """The page's result stands out from the other pages'; the list marks it with an
+    asterisk.
+    """
 
 
 DeviantPagesProvider = Callable[[Sequence[PageEntry], str], frozenset[PageId]]
@@ -78,18 +79,16 @@ class PageOrderOption:
 
     Orders that need stage results (deviation, split type, completeness) are
     built by ``stage_orders`` for the shown stage.
-
-    Args:
-        name (str): Text shown in the sort combo box.
-        key (Callable[[PageEntry], Any]): Sort key. Ties keep natural order.
-        prepare (Callable[[Sequence[PageEntry]], None] | None): Called with every
-            entry, in natural order, before the keys are read, for orders whose
-            key depends on all pages such as a deviation from the mean.
     """
 
     name: str
+    """Text shown in the sort combo box."""
     key: Callable[[PageEntry], Any]
+    """Sort key. Ties keep natural order."""
     prepare: Callable[[Sequence[PageEntry]], None] | None = None
+    """Called with every entry, in natural order, before the keys are read, for orders
+    whose key depends on all pages such as a deviation from the mean.
+    """
 
 
 def _unknown_last(size: Callable[[PageEntry], int]) -> Callable[[PageEntry], Any]:
@@ -119,9 +118,18 @@ def order_by_height() -> PageOrderOption:
 class _RenderSignals(QObject):
     """Carries worker results to the GUI thread through a queued connection."""
 
-    # ThumbnailKey, QImage | None, PictureSize asked for
     finished = Signal(object, object, object)
-    skipped = Signal(object)  # ThumbnailKey
+    """A thumbnail was rendered, or failed to be.
+
+    Carries the :class:`~scantailor.app.ui.thumbnails.cache.ThumbnailKey`, the
+    ``QImage`` or None, and the :class:`~scantailor.app.ui.thumbnails.cache.PictureSize`
+    asked for.
+    """
+    skipped = Signal(object)
+    """A thumbnail was not rendered, as the list does not want it any more.
+
+    Carries its :class:`~scantailor.app.ui.thumbnails.cache.ThumbnailKey`.
+    """
 
 
 class _RenderTask(QRunnable):
@@ -210,14 +218,6 @@ class ThumbnailModel(QAbstractListModel):
             to 160x160, drawn pixel for pixel.
         thread_count (int): Worker threads.
         parent (QObject | None): Parent object.
-
-    Attributes:
-        picture_size (PictureSize): Size thumbnails are made at. After a change a
-            view must be repainted. It then asks again for failed thumbnails
-            too, and shows a kept picture that no longer serves until the one
-            that replaces it is ready.
-        row_in_view (Callable[[int], bool]): Tells whether a row is on screen;
-            the view that shows the model sets it.
     """
 
     def __init__(
@@ -242,6 +242,13 @@ class ThumbnailModel(QAbstractListModel):
         self._find_deviant = find_deviant
         self._reversed = False
         self.picture_size = picture_size or PictureSize((160, 160), (160, 160))
+        """Size thumbnails are made at, a
+        :class:`~scantailor.app.ui.thumbnails.cache.PictureSize`.
+
+        After a change a view must be repainted. It then asks again for failed
+        thumbnails too, and shows a kept picture that no longer serves until the one
+        that replaces it is ready.
+        """
         self._project: Project | None = None
         self._lists_images = False
         self._entries: list[PageEntry] = []
@@ -251,6 +258,7 @@ class ThumbnailModel(QAbstractListModel):
         self._stage = ""
         self._current: PageId | None = None
         self.row_in_view: Callable[[int], bool] = lambda _row: False
+        """Tells whether a row is on screen; the view that shows the model sets it."""
         self._in_flight: set[ThumbnailKey] = set()
         self._failed: dict[ThumbnailKey, PictureSize] = {}
         self._pool = QThreadPool(self)

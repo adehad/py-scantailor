@@ -31,17 +31,22 @@ from scantailor.app.ui.theme.fonts import tabular
 from scantailor.app.ui.theme.stylesheet import SPACE_S
 from scantailor.core.stage_sequence import StageSequence
 
-# Vertical space around the stage name: 36 px rows at 13 px Inter.
 _ROW_LEADING = 20
-# Figure space: as wide as a digit, so the names line up behind the numbers.
+"""Vertical space around the stage name, which gives 36 px rows at 13 px Inter."""
+
 _NUMBER_GAP = "\u2007\u2007"
+"""Gap behind the stage numbers.
+
+A figure space is as wide as a digit, so the names line up behind the numbers.
+"""
 
 
 def translated_stage_names() -> list[str]:
     """Name the stages in the language of the window.
 
     Returns:
-        list[str]: The names, in the order of ``FilterStage``.
+        list[str]: The names, in the order of
+            :class:`~scantailor.core.stage_sequence.FilterStage`.
     """
     return [
         QCoreApplication.translate("fix_orientation::Filter", "Fix Orientation"),
@@ -187,14 +192,12 @@ class StageListDelegate(QStyledItemDelegate):
 class StageListView(QTableView):
     """Custom table view for displaying filter stages.
 
-    This view shows the 6 processing stages and provides a batch
+    This view shows the processing stages and provides a batch
     processing launch button.
-
-    Signals:
-        launch_batch_processing: Emitted when batch processing is requested.
     """
 
     launch_batch_processing = Signal()
+    """Emitted when batch processing is requested."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         """Initialize the stage list view.

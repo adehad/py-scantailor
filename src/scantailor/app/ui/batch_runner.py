@@ -33,8 +33,11 @@ from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.core.worker_pool import pool_size, room_for_idle_workers, spawn_pool
 
 IDLE_REVIEW_INTERVAL_MS: Final = 30_000
-# Five minutes: long enough to look through the thumbnails between two batches.
 IDLE_SECONDS: Final = 300
+"""Seconds without a batch after which the workers stop.
+
+Five minutes are long enough to look through the thumbnails between two batches.
+"""
 
 
 def _may_keep_workers() -> bool:
@@ -144,22 +147,34 @@ class BatchRunner(QtCore.QObject):
     """Owns the worker thread of the current batch.
 
     While a batch runs, the stage settings belong to the worker: callers must
-    not edit them until ``finished`` or ``failed`` arrives.
-
-    Signals:
-        detected: A page's geometry was measured. Args: event (PageDetected).
-        pages_listed: Page Split changed the batch's pages. Args: event
-            (PagesListed).
-        progress: A page ended. Args: event (ProgressEvent).
-        finished: The batch ended, possibly cancelled. Args: result (BatchResult).
-        failed: The batch could not run at all. Args: message (str).
+    not edit them until :attr:`finished` or :attr:`failed` arrives.
     """
 
     detected = QtCore.Signal(object)
+    """A page's geometry was measured.
+
+    Carries ``event`` (:class:`~scantailor.core.batch.PageDetected`).
+    """
     pages_listed = QtCore.Signal(object)
+    """Page Split changed the batch's pages.
+
+    Carries ``event`` (:class:`~scantailor.core.batch.PagesListed`).
+    """
     progress = QtCore.Signal(object)
+    """A page ended.
+
+    Carries ``event`` (:data:`~scantailor.core.batch.ProgressEvent`).
+    """
     finished = QtCore.Signal(object)
+    """The batch ended, possibly cancelled.
+
+    Carries ``result`` (:class:`~scantailor.core.batch.BatchResult`).
+    """
     failed = QtCore.Signal(str)
+    """The batch could not run at all.
+
+    Carries ``message`` (str).
+    """
 
     def __init__(self, parent: QtCore.QObject | None = None) -> None:
         """Create an idle runner.
@@ -226,8 +241,8 @@ class BatchRunner(QtCore.QObject):
                 records of earlier output; pages that still match them are
                 not rendered again.
             page_lister (PageLister | None): Answers the batch's Page Split
-                questions, as ``run_batch`` takes it. It runs on the batch
-                thread, so it must only read.
+                questions, as :func:`~scantailor.core.batch.run_batch` takes it. It runs
+                on the batch thread, so it must only read.
 
         Raises:
             RuntimeError: If a batch is already running.

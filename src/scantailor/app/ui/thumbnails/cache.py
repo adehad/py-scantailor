@@ -14,13 +14,17 @@ from PySide6.QtGui import QImage
 
 from scantailor.core.models import PageId
 
-# PNG text chunk holding the digest a persisted thumbnail was rendered from.
 _DIGEST_TEXT_KEY = "scantailor-digest"
-# Image text holding the longer side, in logical pixels, of the page its overlay
-# lines were drawn for. Only a picture with an overlay has it.
+"""PNG text chunk holding the digest a persisted thumbnail was rendered from."""
+
 _OVERLAY_SIDE_KEY = "scantailor-overlay-side"
-# Overlay lines may look this many times wider or thinner than intended.
+"""Image text holding the longer side of the page its overlay lines were drawn for.
+
+It is in logical pixels. Only a picture with an overlay has it.
+"""
+
 _LINE_TOLERANCE = 1.5
+"""How many times wider or thinner than intended overlay lines may look."""
 
 _MEMORY_BUDGET = 64 << 20
 
@@ -40,17 +44,15 @@ def device_size(size: QSize, ratio: float) -> QSize:
 
 @dataclass(frozen=True)
 class PictureSize:
-    """How large a thumbnail is made and how large it is drawn.
-
-    Args:
-        box (tuple[int, int]): Width and height, in image pixels, that the
-            picture is made to fit.
-        drawn (tuple[int, int]): Width and height of the cell it is drawn in,
-            in logical pixels. The overlay's line widths depend on it.
-    """
+    """How large a thumbnail is made and how large it is drawn."""
 
     box: tuple[int, int]
+    """Width and height, in image pixels, that the picture is made to fit."""
     drawn: tuple[int, int]
+    """Width and height of the cell it is drawn in, in logical pixels.
+
+    The overlay's line widths depend on it.
+    """
 
     @classmethod
     def on_screen(cls, cell: QSize, ratio: float, minimum: QSize) -> PictureSize:
@@ -104,25 +106,23 @@ def record_overlay_side(picture: QImage, side: float) -> None:
 
 @dataclass(frozen=True)
 class ThumbnailKey:
-    """Identity of one rendered thumbnail.
-
-    Args:
-        page (PageId): The page shown.
-        stage (str): Filter stage the preview belongs to.
-        params_hash (Hashable): Digest of the stage parameters that affect the
-            preview; a change produces a new key and therefore a re-render.
-    """
+    """Identity of one rendered thumbnail."""
 
     page: PageId
+    """The page shown."""
     stage: str
+    """Filter stage the preview belongs to."""
     params_hash: Hashable = 0
+    """Digest of the stage parameters that affect the preview; a change produces a new
+    key and therefore a re-render.
+    """
 
     def file_stem(self) -> str:
         """Return a filesystem-safe name for this page and stage.
 
-        ``params_hash`` is left out: it only lives as long as the session, and
+        :attr:`params_hash` is left out: it only lives as long as the session, and
         one file per page and stage means a new render replaces the
-        thumbnail it supersedes. The name starts with ``page_file_prefix``, so
+        thumbnail it supersedes. The name starts with :func:`page_file_prefix`, so
         every file of a page can be found without knowing its stages.
         """
         return page_file_prefix(self.page) + _sha1(self.stage)[:16]
@@ -287,7 +287,7 @@ class ThumbnailCache:
         Args:
             key (ThumbnailKey): The thumbnail identity.
             digest (str): What the thumbnail was rendered from, written into
-                the PNG for ``load_from_disk`` to compare.
+                the PNG for :meth:`load_from_disk` to compare.
             image (QImage): The image to write; not modified.
         """
         path = self._disk_path(key)

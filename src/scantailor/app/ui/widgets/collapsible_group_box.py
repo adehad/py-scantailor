@@ -11,8 +11,8 @@ from PySide6.QtWidgets import QGroupBox, QToolButton, QWidget
 from scantailor.app.ui.icons import icon
 from scantailor.app.ui.theme.stylesheet import SPACE_XS, header_height
 
-# QWIDGETSIZE_MAX, which PySide6 does not export.
 _UNBOUNDED = 16777215
+"""``QWIDGETSIZE_MAX``, which PySide6 does not export."""
 
 
 class CollapsibleGroupBox(QGroupBox):
@@ -21,12 +21,13 @@ class CollapsibleGroupBox(QGroupBox):
     The title is the text of a tool button that spans the header row, with the
     chevron on its left. The button takes Tab focus and toggles with Space, so
     the group folds from the keyboard as well as the mouse.
-
-    Signals:
-        collapsed_state_changed: Emitted when the collapsed state changes.
     """
 
     collapsed_state_changed = Signal(bool)
+    """Emitted when the collapsed state changes.
+
+    Carries the new state (bool), True when collapsed.
+    """
 
     def __init__(self, title: str = "", parent: QWidget | None = None) -> None:
         """Initialize the collapsible group box.

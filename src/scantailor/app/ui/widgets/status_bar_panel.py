@@ -40,9 +40,9 @@ class StatusBarPanel(QtWidgets.QWidget):
     """Zone creation mode, cursor position, size, source DPI, page number and name.
 
     Sizes and positions arrive in pixels and are shown in the unit of the
-    ``UnitsProvider``, which the panel follows. The source DPI is the one the
-    project holds for the page's image, so a page scanned at another resolution
-    than the rest stands out.
+    :class:`~scantailor.app.ui.units_provider.UnitsProvider`, which the panel follows.
+    The source DPI is the one the project holds for the page's image, so a page scanned
+    at another resolution than the rest stands out.
     """
 
     def __init__(
@@ -119,7 +119,7 @@ class StatusBarPanel(QtWidgets.QWidget):
         """Forget the page, the size and the cursor position.
 
         The zone creation mode stays; it belongs to the view, which reports it
-        with ``set_zone_creation_mode``.
+        with :meth:`set_zone_creation_mode`.
         """
         self._size_px = None
         self._cursor_px = None

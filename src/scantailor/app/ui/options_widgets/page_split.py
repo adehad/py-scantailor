@@ -33,22 +33,27 @@ class OptionsWidget(QWidget):
     Until the page has a stored layout the Auto and Manual buttons are disabled
     and no layout type is shown for an automatic request. :meth:`refresh` shows
     the layout once processing has stored it.
-
-    Signals:
-        layout_type_changed: Emitted when layout type changes.
-            Args: page_id (PageId), layout_type (LayoutType)
-        split_mode_changed: Emitted when split mode (auto/manual) changes.
-            Args: page_id (PageId), is_manual (bool)
-        page_count_requested: Emitted when the chosen layout type fixes how many
-            logical pages the image has.
-            Args: image_id (ImageId), count (int)
-        change_requested: Emitted when user clicks "Change..."
     """
 
     layout_type_changed = Signal(PageId, LayoutType)
+    """Emitted when layout type changes.
+
+    Carries ``page_id`` (:class:`~scantailor.core.models.PageId`) and ``layout_type``
+    (:class:`~scantailor.filters.page_split.layout_type.LayoutType`).
+    """
     split_mode_changed = Signal(PageId, bool)
+    """Emitted when split mode (auto/manual) changes.
+
+    Carries ``page_id`` (:class:`~scantailor.core.models.PageId`) and ``is_manual``
+    (bool).
+    """
     page_count_requested = Signal(ImageId, int)
+    """Emitted when the chosen layout type fixes how many logical pages the image has.
+
+    Carries ``image_id`` (:class:`~scantailor.core.models.ImageId`) and ``count`` (int).
+    """
     change_requested = Signal()
+    """Emitted when user clicks "Change..."."""
 
     def __init__(
         self,

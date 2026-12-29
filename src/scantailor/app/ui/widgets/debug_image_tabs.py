@@ -10,8 +10,8 @@ from PySide6 import QtGui, QtWidgets
 from scantailor.app.ui.image_views.base import ImageViewBase
 from scantailor.core.debug_images import DebugImages
 
-# Upstream leaves the tab title untranslated.
 MAIN_TAB_LABEL = "Main"
+"""Title of the first tab, which upstream leaves untranslated."""
 
 
 class DebugImageTab(QtWidgets.QWidget):
@@ -49,7 +49,7 @@ class DebugImageTabs(QtWidgets.QTabWidget):
     """A stage view as the ``Main`` tab, followed by one tab per debug image.
 
     The widget owns the collector it shows and closes it, deleting the files,
-    when the images are replaced or taken down. At most ``MAX_LIVE_VIEWS``
+    when the images are replaced or taken down. At most :attr:`MAX_LIVE_VIEWS`
     debug images are decoded at a time; the least recently shown one is
     dropped first, so a render with dozens of full-page images stays within a
     few pages of memory.

@@ -21,13 +21,18 @@ from scantailor.imageproc.packed_mask import PackedMask
 SPECKLE_RGB = (255, 0, 0)
 _INK = 0
 _BACKGROUND = 255
-# The tint reaches this far from a speck at 600 dpi, which scales with the
-# resolution, and is this opaque next to it.
 _HALO_RADIUS_AT_600_DPI = 45.0
+"""How far the tint reaches from a speck at 600 dpi.
+
+It scales with the resolution.
+"""
+
 _REFERENCE_DPI = 600
 _HALO_PEAK_ALPHA = 0.7
-# Without a single speck the whole page gets this tint.
+"""Opacity of the tint next to a speck."""
+
 _NO_SPECKS_ALPHA = 0.3
+"""Opacity of the tint that the whole page gets without a single speck."""
 
 
 def despeckle_preview(
@@ -123,25 +128,23 @@ def _tint_around(image: NDArray[np.uint8], specks: NDArray[np.bool_], dpi: int) 
 
 @dataclass(frozen=True, eq=False)
 class DespeckleSource:
-    """What a despeckling preview is drawn from.
-
-    Attributes:
-        binary: The page before despeckling, not set where there is ink.
-        dpi: Resolution of ``binary``; the smaller of both axes.
-        level: The level or in-between strength to preview.
-        page: The output page, gray or RGB, of the same height and width; None
-            for a white page.
-    """
+    """What a despeckling preview is drawn from."""
 
     binary: PackedMask
+    """The page before despeckling, not set where there is ink."""
     dpi: int
+    """Resolution of :attr:`binary`; the smaller of both axes."""
     level: DespeckleLevel | DespeckleStrength
+    """The level or in-between strength to preview."""
     page: NDArray[np.uint8] | None = None
+    """The output page, gray or RGB, of the same height and width; None for a white
+    page.
+    """
 
     def gives_same_preview(self, other: DespeckleSource) -> bool:
         """Tell whether both sources give the same preview.
 
-        The preview paints over the ink of ``binary``, so the pages may differ
+        The preview paints over the ink of :attr:`binary`, so the pages may differ
         there, as renders at two despeckling levels do.
 
         Args:
@@ -196,13 +199,10 @@ class _Job(QRunnable):
 
 
 class DespecklePreviewer(QObject):
-    """Computes despeckle previews in the background.
-
-    Signals:
-        preview_ready: The newest requested preview is done (RGB ndarray).
-    """
+    """Computes despeckle previews in the background."""
 
     preview_ready = Signal(object)
+    """The newest requested preview is done. Carries its RGB array."""
 
     def __init__(self, parent: QObject | None = None) -> None:
         """Create the previewer.

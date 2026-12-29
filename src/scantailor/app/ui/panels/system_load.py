@@ -22,13 +22,13 @@ class SystemLoadWidget(QtWidgets.QWidget):
     the user sets the number with a slider and its +/- buttons.
 
     QSettings holds the user's number, and nothing while the box is ticked.
-
-    Signals:
-        load_changed: Emitted when the load value changes.
-            Args: load_value (int) - the new load value
     """
 
     load_changed = Signal(int)
+    """Emitted when the load value changes.
+
+    Carries ``load_value`` (int).
+    """
 
     def __init__(
         self,

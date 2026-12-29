@@ -42,24 +42,22 @@ Part = Literal["top", "bottom", "line"]
 
 @dataclass
 class _Drag:
-    """A cutter being dragged, with the pointer and line as they were at the press.
-
-    Attributes:
-        index: Cutter being dragged.
-        part: The end handle or the whole line.
-        start_pos: Pointer position at the press, widget coordinates.
-        start_line: The line as displayed at the press, widget coordinates.
-        grab_offset: Horizontal distance from the pointer to the grabbed handle at
-            the press, so the handle does not jump to the pointer.
-        moved: Whether the line changed since the press.
-    """
+    """A cutter being dragged, with the pointer and line as they were at the press."""
 
     index: int
+    """Cutter being dragged."""
     part: Part
+    """The end handle or the whole line."""
     start_pos: QPointF
+    """Pointer position at the press, widget coordinates."""
     start_line: QLineF
+    """The line as displayed at the press, widget coordinates."""
     grab_offset: float = 0.0
+    """Horizontal distance from the pointer to the grabbed handle at the press, so the
+    handle does not jump to the pointer.
+    """
     moved: bool = False
+    """Whether the line changed since the press."""
 
 
 def _x_at(line: QLineF, y: float) -> float:
@@ -128,7 +126,7 @@ def region_polygons(
 
     Args:
         layout (PageLayout): The layout, for its type and outline.
-        cutters (list[QLineF]): Its cutters as ``layout_cutters`` returns them,
+        cutters (list[QLineF]): Its cutters as :func:`layout_cutters` returns them,
             or as the user is dragging them.
         removed (Mapping[SubPage, bool]): Which halves of a two-page layout were
             removed from the project; those get the offcut tint.
@@ -171,15 +169,19 @@ class PageSplitImageView(ImageViewBase):
     """Image view of the Page Split stage with draggable cutting lines.
 
     Layout coordinates are image coordinates of the displayed image.
-
-    Signals:
-        page_layout_set_locally: The user moved a line. Args: layout (PageLayout).
-        unremove_requested: The user asked for a removed page back. Args:
-            sub_page (SubPage), LEFT_PAGE or RIGHT_PAGE.
     """
 
     page_layout_set_locally = Signal(object)
+    """The user moved a line.
+
+    Carries ``layout`` (:class:`~scantailor.filters.page_split.page_layout.PageLayout`).
+    """
     unremove_requested = Signal(object)
+    """The user asked for a removed page back.
+
+    Carries :attr:`~scantailor.core.models.SubPage.LEFT_PAGE` or
+    :attr:`~scantailor.core.models.SubPage.RIGHT_PAGE`.
+    """
 
     HANDLE_RADIUS = 8
     HANDLE_HIT_RADIUS = 15
