@@ -44,7 +44,8 @@ def load_ui_widget(
         ui_filename (pathlib.Path): The Qt Designer file.
         parent (QtWidgets.QWidget | None): Parent of the loaded widget.
         extra_widgets (Iterable[type[QtWidgets.QWidget]]): Python widget classes the
-            file promotes by class name, beyond those of ``register_promoted_widgets``.
+            file promotes by class name, beyond those of
+            :func:`register_promoted_widgets`.
 
     Returns:
         QtWidgets.QWidget: The loaded top-level widget.

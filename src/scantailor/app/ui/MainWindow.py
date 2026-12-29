@@ -175,16 +175,24 @@ def thumbnail_cache_directory(project: Project | None) -> pathlib.Path | None:
 
 
 _AUTO_SAVE_INTERVAL_MS = 60_000
-# Thumbnail zoom: one step and the limits of the largest thumbnail, in pixels.
 _THUMBNAIL_STEP = (25.0, 16.0)
+"""One step of the thumbnail zoom, in pixels."""
+
 _MIN_THUMBNAIL_SIZE = (100.0, 64.0)
+"""Least size of the largest thumbnail, in pixels."""
+
 _MAX_THUMBNAIL_SIZE = (1000.0, 640.0)
-# Repeated zoom steps rebuild the thumbnails once.
+"""Greatest size of the largest thumbnail, in pixels."""
+
 _THUMBNAIL_RESIZE_DELAY_MS = 350
-# Alt+wheel zooms the thumbnails once it travels this far.
+"""Wait after a zoom step, so that repeated steps rebuild the thumbnails once."""
+
 _WHEEL_ZOOM_THRESHOLD = 30
-# A page that is half or more out of the thumbnail view stops being followed.
+"""How far Alt+wheel travels before it zooms the thumbnails."""
+
 _VISIBLE_FRACTION = 0.5
+"""Least share of a page that must be in the thumbnail view for it to be followed."""
+
 _SELECT_CONTENT_OPTIONS = {
     "content_box": cast(
         str, QtCore.QT_TRANSLATE_NOOP("ApplyToDialog", "Apply content box")
@@ -202,11 +210,14 @@ _APPLY_DIALOGS: dict[FilterStage, type[ApplyToDialog]] = {
     FilterStage.PAGE_LAYOUT: ApplyPageLayoutDialog,
     FilterStage.OUTPUT: ApplyColorsDialog,
 }
-# Output groups without an entry here use the colour dialog, as upstream does.
 _OUTPUT_GROUP_DIALOGS: dict[ApplyGroup, type[ApplyToDialog]] = {
     ApplyGroup.DPI: ApplyChangeDpiDialog,
     ApplyGroup.DEWARPING: ApplyChangeDewarpingDialog,
 }
+"""Dialog of each output group.
+
+Groups without an entry use the colour dialog, as upstream does.
+"""
 
 
 class SaveChoice(enum.Enum):
@@ -225,11 +236,16 @@ SavePrompt = Callable[[], SaveChoice]
 FixDpiDialogFactory = Callable[[list[ImageInfo], QWidget], FixDpiDialog]
 RelinkingDialogFactory = Callable[[list[pathlib.Path], QWidget], RelinkingDialog]
 PdfExportDialogFactory = Callable[[pathlib.Path, bool, QWidget], PdfExportDialog]
-# Arguments: pages without output, pages in the project.
 RunBatchPrompt = Callable[[int, int], bool]
-# Arguments: pages to remove, parent window. Returns None when the user cancels,
-# else whether the output files of the pages are to be erased too.
+"""Takes the number of pages without output and of pages in the project."""
+
 RemovePagesPrompt = Callable[[int, QWidget], bool | None]
+"""Takes the number of pages to remove and the parent window.
+
+It returns None when the user cancels, else whether the output files of the pages are to
+be erased too.
+"""
+
 PageMetadata = list[tuple[ImageId, ImageMetadata]]
 
 
@@ -271,14 +287,14 @@ def _message_widget(text: str) -> QtWidgets.QLabel:
 
 
 class _SourceSizeRelay(QtCore.QObject):
-    """Carries source sizes measured on worker threads to the GUI thread.
-
-    Signals:
-        measured: Args: image_id (ImageId), width (int) and height (int) of
-            the decoded source.
-    """
+    """Carries source sizes measured on worker threads to the GUI thread."""
 
     measured = QtCore.Signal(object, int, int)
+    """A source was decoded.
+
+    Carries ``image_id`` (:class:`~scantailor.core.models.ImageId`), ``width`` (int) and
+    ``height`` (int) of the decoded source.
+    """
 
 
 class _CloseGuard(QtCore.QObject):
@@ -709,8 +725,8 @@ class MainWindowManager:
         this page and stage with the same parameters, its image is shrunk
         instead of running the pipeline again. An Output thumbnail is made from
         the file a batch wrote while that is current. A Page Split thumbnail stands
-        for the whole scan; ``render_thumbnail`` shows it as the Page Split view
-        does.
+        for the whole scan; :func:`~scantailor.app.ui.page_renderer.render_thumbnail`
+        shows it as the Page Split view does.
         """
         self.renderer.wait_until_idle()
         end_stage = FilterStage(int(stage))
@@ -776,8 +792,9 @@ class MainWindowManager:
 
         Args:
             page (PageId): The page the thumbnail is drawn for.
-            stage (str): The ``FilterStage`` value as a decimal string, as the
-                thumbnail model passes it, or "" when no stage is selected.
+            stage (str): The :class:`~scantailor.core.stage_sequence.FilterStage` value
+                as a decimal string, as the thumbnail model passes it, or "" when no
+                stage is selected.
 
         Returns:
             Hashable: Changes whenever the thumbnail must render again.
@@ -794,8 +811,8 @@ class MainWindowManager:
 
         Args:
             page (PageId): The page the thumbnail is drawn for.
-            stage (str): The ``FilterStage`` value as a decimal string, or ""
-                when no stage is selected.
+            stage (str): The :class:`~scantailor.core.stage_sequence.FilterStage` value
+                as a decimal string, or "" when no stage is selected.
 
         Returns:
             str | None: The digest, or None when the thumbnail is not kept.
@@ -2582,7 +2599,8 @@ class MainWindowManager:
 
         Args:
             path (pathlib.Path): The project file.
-            unknown (list[UnknownPart]): From ``find_unknown_parts``.
+            unknown (list[UnknownPart]): From
+                :func:`~scantailor.core.unknown_parts.find_unknown_parts`.
             written_by (str | None): The version that saved the project, if known.
 
         Returns:
@@ -3245,7 +3263,7 @@ class MainWindowManager:
         failed: list[tuple[pathlib.Path, str]],
         parent: QWidget,
     ) -> bool:
-        """Show the load status dialog; see ``LoadStatusPresenter``."""
+        """Show the load status dialog; see :data:`LoadStatusPresenter`."""
         return LoadFilesStatusDialog.show_status(loaded, failed, parent)
 
     def saveProjectTriggered(self) -> None:

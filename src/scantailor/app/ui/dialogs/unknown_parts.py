@@ -45,7 +45,8 @@ class UnknownPartsDialog(QtWidgets.QDialog):
 
         Args:
             file_name (str): Name of the project file.
-            parts (list[UnknownPart]): What ``find_unknown_parts`` found.
+            parts (list[UnknownPart]): What
+                :func:`~scantailor.core.unknown_parts.find_unknown_parts` found.
             written_by (str | None): The version that saved the project, if known.
             parent (QtWidgets.QWidget | None): Owner of the dialog.
         """

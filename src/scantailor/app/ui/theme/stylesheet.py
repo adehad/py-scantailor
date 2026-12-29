@@ -8,20 +8,30 @@ from .fonts import DISPLAY_RATIO, PANEL_HEADING_RATIO, SEMIBOLD, SMALL_RATIO, pi
 from .tokens import Tokens
 
 CONTROL_HEIGHT = 32
-# Spacing scale: every margin, padding and gap is one of these.
 SPACE_XS = 4
+"""Smallest step of the spacing scale.
+
+Every margin, padding and gap is one of the ``SPACE_`` sizes.
+"""
+
 SPACE_S = 8
 SPACE_M = 12
 SPACE_L = 16
 SPACE_XL = 24
 CHEVRON = 16
-# Alpha of the text colour behind a hovered header row.
 HOVER_ALPHA = 18
-# Alpha of the text colour behind the selected stage. The stylesheet style paints a
-# selected table cell's background twice, so it shows at about double this.
+"""Alpha of the text colour behind a hovered header row."""
+
 SELECTED_ALPHA = 16
-# Width of the accent bar that marks the selected stage.
+"""Alpha of the text colour behind the selected stage.
+
+The stylesheet style paints a selected table cell's background twice, so it shows at
+about double this.
+"""
+
 SELECTED_BAR = 3
+"""Width of the accent bar that marks the selected stage."""
+
 RADIUS_PANEL = 12
 RADIUS_CONTROL = 8
 FIELD_BORDER = 1

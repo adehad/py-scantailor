@@ -11,7 +11,12 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import QPoint, QRect, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 
-PICKUP_RADIUS = 7  # The sampled square is 15 by 15 pixels, odd so it has a centre.
+PICKUP_RADIUS = 7
+"""Pixels sampled to each side of the pointer.
+
+The sampled square is 15 by 15 pixels, odd so it has a centre.
+"""
+
 _BITS_PER_CHANNEL = 8
 _CHANNELS = 3
 
@@ -52,7 +57,7 @@ def bit_mix(rgb: NDArray[np.uint8]) -> NDArray[np.uint32]:
 
 
 def bit_unmix(mixed: int) -> tuple[int, int, int]:
-    """Undo ``bit_mix`` for one value.
+    """Undo :func:`bit_mix` for one value.
 
     Args:
         mixed (int): A bit mixed colour.
@@ -97,14 +102,12 @@ class ColorPickupInteraction(QtCore.QObject):
 
     While active the cursor is a cross and a red circle marks the sampled area.
     A left click picks the median colour under the circle; Escape cancels.
-
-    Signals:
-        color_picked: A colour was picked (QColor).
-        cancelled: The pickup ended without a colour.
     """
 
     color_picked = Signal(QColor)
+    """A colour was picked. Carries the ``QColor``."""
     cancelled = Signal()
+    """The pickup ended without a colour."""
 
     def __init__(
         self, view: QtWidgets.QAbstractScrollArea, parent: QtCore.QObject | None = None
@@ -126,7 +129,7 @@ class ColorPickupInteraction(QtCore.QObject):
         """Return whether a colour is being picked.
 
         Returns:
-            bool: True between ``start`` and the pick or cancel.
+            bool: True between :meth:`start` and the pick or cancel.
         """
         return self._active
 
@@ -160,7 +163,7 @@ class ColorPickupInteraction(QtCore.QObject):
             center (QPoint): Centre of the circle in viewport coordinates.
 
         Returns:
-            QColor | None: The colour, also sent with ``color_picked``; None when
+            QColor | None: The colour, also sent with :attr:`color_picked`; None when
                 nothing could be sampled, in which case the pickup goes on.
         """
         rgb = self._sample(center)

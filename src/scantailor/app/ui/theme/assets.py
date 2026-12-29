@@ -16,13 +16,17 @@ from scantailor.app.ui.icons import tinted_svg
 
 from .tokens import Tokens
 
-# The shipped Lucide set has no floating-dock glyph, x or check; these keep its
-# 24 px grid and 2 px stroke.
 _SVG_HEAD = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" '
     'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
     'stroke-linecap="round" stroke-linejoin="round">'
 )
+"""Start of the glyphs that the shipped Lucide set lacks.
+
+They are a floating dock, an x and a check, and they keep its 24 px grid and 2 px
+stroke.
+"""
+
 _FLOAT_GLYPH = (
     _SVG_HEAD
     + '<rect x="3" y="9" width="12" height="12" rx="2"/><path d="M9 9V5a2 2 0 0 1 '
@@ -30,12 +34,13 @@ _FLOAT_GLYPH = (
 )
 _CLOSE_GLYPH = _SVG_HEAD + '<path d="M18 6 6 18M6 6l12 12"/></svg>'
 _CHECK_GLYPH = _SVG_HEAD + '<path d="M20 6 9 17l-5-5"/></svg>'
-# Three dots at their own size, so the narrow dock gutter does not scale them down.
 _GRIP_GLYPH = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="20" viewBox="0 0 4 20" '
     'fill="currentColor"><circle cx="2" cy="3" r="1.5"/><circle cx="2" cy="10" '
     'r="1.5"/><circle cx="2" cy="17" r="1.5"/></svg>'
 )
+"""Three dots at their own size, so the narrow dock gutter does not scale them down."""
+
 _DIM_GLYPHS = {
     "chevron_down": "chevron-down",
     "chevron_up": "chevron-up",

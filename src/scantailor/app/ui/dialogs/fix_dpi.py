@@ -40,8 +40,8 @@ _DPI_WARNINGS: dict[DpiStatus, str] = {
         ),
     ),
 }
-# Digits of the longest DPI the fields take.
 _DPI_FIELD_MAX_LENGTH = 4
+"""Digits of the longest DPI the fields take."""
 
 
 def _worst_status(statuses: list[DpiStatus]) -> DpiStatus:

@@ -21,16 +21,19 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPolygonF, QTransform
 from scantailor.app.ui.theme.tokens import view_color
 from scantailor.core.zones import PictureLayer
 
-_FIRST_PHASE_DEG = 270  # The pulse starts at its faintest
+_FIRST_PHASE_DEG = 270
+"""Phase the pulse starts at, its faintest."""
+
 _PHASE_STEP_DEG = 40
 _STEP_INTERVAL_MS = 120
 _PULSE_DEPTH = 0.35
 _PULSE_FLOOR = 0.15
-# Larger masks are drawn from a reduced copy, as a screen holds fewer pixels.
 _MAX_SIDE = 2048
+"""Largest side of a mask that is drawn as it is.
 
-# The order the layers are applied in: subtract from the auto layer, add to the
-# foreground, add to the background, add to the auto layer, subtract from all.
+A larger one is drawn from a reduced copy, as a screen holds fewer pixels.
+"""
+
 _PASSES: tuple[tuple[PictureLayer, bool], ...] = (
     (PictureLayer.ERASER1, True),
     (PictureLayer.FOREGROUND, False),
@@ -38,19 +41,21 @@ _PASSES: tuple[tuple[PictureLayer, bool], ...] = (
     (PictureLayer.PAINTER2, False),
     (PictureLayer.ERASER3, True),
 )
+"""Layers in the order they are applied in.
+
+They subtract from the auto layer, add to the foreground, add to the background, add to
+the auto layer and subtract from all.
+"""
 
 
 @dataclass(frozen=True)
 class MaskZone:
-    """A picture zone as the mask sees it.
-
-    Attributes:
-        polygon: Outline in the pixels of the mask's image.
-        layer: The layer the zone edits.
-    """
+    """A picture zone as the mask sees it."""
 
     polygon: QPolygonF
+    """Outline in the pixels of the mask's image."""
     layer: PictureLayer
+    """The layer the zone edits."""
 
 
 def opacity_at(phase_degrees: float) -> float:
@@ -69,7 +74,7 @@ def opacity_at(phase_degrees: float) -> float:
 class PictureMaskOverlay(QObject):
     """Draws the picture mask with its pulsing tint and edited by zones.
 
-    The host repaints on ``changed`` and calls ``paint`` from its overlay. The
+    The host repaints on ``changed`` and calls :meth:`paint` from its overlay. The
     pulse only runs while the overlay is ``running``.
     """
 

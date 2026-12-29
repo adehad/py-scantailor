@@ -13,7 +13,7 @@ _UI_FOLDER = Path(__file__).parent
 class LoadFilesStatusDialog(QtWidgets.QDialog):
     """Dialog showing the results of loading files.
 
-    Displays two tabs:
+    Displays these tabs:
     - Successfully loaded files (in green)
     - Failed to load files (in red)
     """

@@ -30,13 +30,15 @@ class SplitModeDialog(QtWidgets.QDialog):
 
     Allows the user to choose between automatic and manual split detection,
     optionally apply cut, and select which pages to apply the settings to.
-
-    Signals:
-        settings_accepted: Emitted when OK is clicked with selected settings.
-            Args: (page_ids: set[PageId], layout_type: LayoutType, apply_cut: bool)
     """
 
-    settings_accepted = Signal(set, object, bool)  # page_ids, layout_type, apply_cut
+    settings_accepted = Signal(set, object, bool)
+    """Emitted when OK is clicked with selected settings.
+
+    Carries the pages (a set of :class:`~scantailor.core.models.PageId`), their
+    :class:`~scantailor.filters.page_split.layout_type.LayoutType` and whether to apply
+    the cut (bool).
+    """
 
     def __init__(
         self,
@@ -205,8 +207,8 @@ class SplitModeDialog(QtWidgets.QDialog):
     def _get_affected_pages(self) -> set[PageId]:
         """Get the set of pages affected by the current scope selection.
 
-        Scope resolution is ``select_pages``, including its deliberate
-        deviation from C++ for "every other selected page".
+        Scope resolution is :func:`~scantailor.core.propagation.select_pages`, including
+        its deliberate deviation from C++ for "every other selected page".
 
         Returns:
             Set of PageId objects that will be affected.

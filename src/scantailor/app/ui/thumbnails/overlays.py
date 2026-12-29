@@ -27,25 +27,37 @@ from scantailor.core.transformation import ImageTransformation
 
 __all__ = ["paint_stage_overlay", "view_stage"]
 
-# The deskew grid has this many cells along the thumbnail's longer side.
 _GRID_CELLS = 20
-# Fill opacity of boxes and margins; the views' own fills are too faint at
-# thumbnail size.
+"""Cells of the deskew grid along the thumbnail's longer side."""
+
 _FILL_ALPHA = 60
-# Widths in logical pixels, as seen on screen.
+"""Fill opacity of boxes and margins.
+
+The views' own fills are too faint at thumbnail size.
+"""
+
 _LINE_WIDTH = 1.2
+"""Width of a line in logical pixels, as seen on screen."""
+
 _GRID_WIDTH = 0.8
+"""Width of a grid line in logical pixels."""
+
 _OUTLINE_INSET = 0.4
+"""Inset of an outline in logical pixels."""
+
 _GRID_ALPHA = 70
 
-# The geometry each stage's thumbnail shows: Page Split shows the whole image,
-# as its view does, so that both pages and the cutters are visible.
 _SHOWN_THROUGH = {
     FilterStage.PAGE_SPLIT: FilterStage.FIX_ORIENTATION,
     FilterStage.DESKEW: FilterStage.DESKEW,
     FilterStage.SELECT_CONTENT: FilterStage.DESKEW,
     FilterStage.PAGE_LAYOUT: FilterStage.PAGE_LAYOUT,
 }
+"""Geometry that each stage's thumbnail shows.
+
+Page Split shows the whole image, as its view does, so that both pages and the cutters
+are visible.
+"""
 
 
 def view_stage(stage: FilterStage) -> FilterStage:
@@ -55,7 +67,8 @@ def view_stage(stage: FilterStage) -> FilterStage:
         stage (FilterStage): The stage the thumbnail is shown at.
 
     Returns:
-        FilterStage: ``FIX_ORIENTATION`` for Page Split, ``stage`` otherwise.
+        FilterStage: :attr:`~scantailor.core.stage_sequence.FilterStage.FIX_ORIENTATION`
+            for Page Split, ``stage`` otherwise.
     """
     return FilterStage.FIX_ORIENTATION if stage == FilterStage.PAGE_SPLIT else stage
 
@@ -75,7 +88,7 @@ def paint_stage_overlay(
 
     Args:
         thumbnail (QImage): The page rendered at the stage, through the geometry
-            ``view_stage`` names; not modified.
+            :func:`view_stage` names; not modified.
         stage (FilterStage): The stage shown.
         page_id (PageId): The page.
         sequence (StageSequence): Stages holding the page's parameters.

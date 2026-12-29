@@ -38,8 +38,8 @@ _OPENGL_UNAVAILABLE = cast(
         "Your hardware / driver don't provide the necessary features",
     ),
 )
-# C++ derives the thumbnail height from the width with this aspect ratio.
 _THUMBNAIL_ASPECT = 16.0 / 25.0
+"""Greatest thumbnail height as a share of the greatest width, as in C++."""
 
 
 def available_languages() -> list[str]:
@@ -64,12 +64,10 @@ class SettingsDialog(QtWidgets.QDialog):
     values to ``settings``, saves them, stores the appearance under the key the
     theme reads and announces the unit to ``units_provider``. Rejecting the dialog
     brings back the scheme that was in use when it opened.
-
-    Signals:
-        settings_changed: Emitted after the changes were committed.
     """
 
     settings_changed = QtCore.Signal()
+    """Emitted after the changes were committed."""
 
     def __init__(
         self,

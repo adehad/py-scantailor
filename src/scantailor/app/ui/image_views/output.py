@@ -1,11 +1,11 @@
 """Output filter image views.
 
-``OutputImageView`` shows the output page and carries the tools of the Output
+:class:`OutputImageView` shows the output page and carries the tools of the Output
 stage: editing picture and fill zones, the manual dewarping grid and the
 despeckling preview. Without tabs it edits both kinds of zone at once; with
 tabs, as in upstream, each tab has one job.
 
-``DewarpingImageView`` is the dewarping grid on a view of its own.
+:class:`DewarpingImageView` is the dewarping grid on a view of its own.
 """
 
 import contextlib
@@ -81,7 +81,7 @@ from scantailor.imageproc.packed_mask import PackedMask
 
 
 class ZoneKind(Enum):
-    """The two kinds of zone the Output view edits."""
+    """The kinds of zone the Output view edits."""
 
     PICTURE = auto()
     FILL = auto()
@@ -220,8 +220,12 @@ _CREATION_MODE_TIP = cast(
 )
 
 _TAB_SHORTCUT_COUNT = 5
-# Colours that tell zones apart in the menu when several lie under the cursor.
 _MENU_FIRST_HUE = 20
+"""Hue of the first zone in the menu.
+
+Colours tell zones apart there when several lie under the cursor.
+"""
+
 _MENU_HUE_STEP = 65
 _MENU_SATURATION = 255 * 64 // 100
 _MENU_VALUE = 255 * 96 // 100
@@ -243,21 +247,18 @@ def _swatch(color: QColor, size: int) -> QtGui.QIcon:
 
 @dataclass
 class ViewZone:
-    """A zone as the view shows it.
-
-    Attributes:
-        kind: Picture or fill zone.
-        polygon: Vertices in virtual coordinates.
-        fill_color: RGB colour a fill zone paints; unused for picture zones.
-        properties: Zone properties the view edits (the layer of a picture zone,
-            the colour of a fill zone) and carries along; None for a zone that
-            has none yet.
-    """
+    """A zone as the view shows it."""
 
     kind: ZoneKind
+    """Picture or fill zone."""
     polygon: QPolygonF
+    """Vertices in virtual coordinates."""
     fill_color: tuple[int, int, int] = (255, 255, 255)
+    """RGB colour a fill zone paints; unused for picture zones."""
     properties: object | None = None
+    """Zone properties the view edits (the layer of a picture zone, the colour of a fill
+    zone) and carries along; None for a zone that has none yet.
+    """
 
     def copy(self) -> ViewZone:
         """Return a copy with its own polygon."""
@@ -279,20 +280,18 @@ class ViewZone:
 
 @dataclass(frozen=True)
 class _Pick:
-    """What lies under the cursor among the editable zones.
-
-    Attributes:
-        zone: Index of the zone.
-        vertex: Index of the vertex, or of the first vertex of the edge.
-        on_edge: True when the cursor is on an edge, not on a vertex.
-        point: Position of the vertex or of the nearest point of the edge, in
-            widget coordinates.
-    """
+    """What lies under the cursor among the editable zones."""
 
     zone: int
+    """Index of the zone."""
     vertex: int
+    """Index of the vertex, or of the first vertex of the edge."""
     on_edge: bool
+    """True when the cursor is on an edge, not on a vertex."""
     point: QPointF
+    """Position of the vertex or of the nearest point of the edge, in widget
+    coordinates.
+    """
 
 
 @dataclass
@@ -308,7 +307,7 @@ class OutputImageView(ImageViewBase):
     """Image view of the Output stage.
 
     Zones are polygons in virtual coordinates. A zone is created in one of
-    three modes, chosen with Z (polygonal), X (lasso) and C (rectangular): by
+    these modes, chosen with Z (polygonal), X (lasso) and C (rectangular): by
     clicking its corners and finishing with a double click, Enter or a click on
     the first corner, by dragging a freehand outline, or by dragging a
     rectangle. The mode a new view starts in is the application's default zone
@@ -322,7 +321,7 @@ class OutputImageView(ImageViewBase):
     under the cursor, from which a picture zone's layer is set and a fill zone's
     colour is picked from the page. Delete removes a zone.
 
-    ``set_tabs`` splits the view into upstream's tabs. A zone tab shows and
+    :meth:`set_tabs` splits the view into upstream's tabs. A zone tab shows and
     edits one kind of zone and starts a zone with a click anywhere that is not a
     corner or an edge; Ctrl+Alt+click copies the latest zone of that kind there.
     Without tabs both kinds are edited together, a zone must be selected before
@@ -330,23 +329,26 @@ class OutputImageView(ImageViewBase):
 
     Optional guides, a dashed cross through the centre of the view, help to
     judge the alignment of the output. The choice is kept in the application
-    settings under ``SHOW_GUIDES_KEY``. An optional millimetre grid through the
+    settings under :attr:`SHOW_GUIDES_KEY`. An optional millimetre grid through the
     page centre does the same for positions off the centre; it needs
-    ``set_mm_per_pixel`` and is kept in ``ApplicationSettings``.
-
-    Signals:
-        zones_changed: The user created, reshaped, removed or recoloured a zone.
-        tab_changed: Another tab was chosen (ImageViewTab).
-        distortion_model_changed: The user reshaped a page edge in the dewarping
-            tab (DistortionModelSpec).
-        zone_creation_mode_changed: ``shown_creation_mode`` changed, with the
-            mode or the tab (ZoneCreationMode | None).
+    :meth:`set_mm_per_pixel` and is kept in
+    :class:`~scantailor.core.settings.ApplicationSettings`.
     """
 
     zones_changed = Signal()
+    """The user created, reshaped, removed or recoloured a zone."""
     tab_changed = Signal(ImageViewTab)
+    """Another tab was chosen. Carries the :class:`ImageViewTab`."""
     distortion_model_changed = Signal(object)
+    """The user reshaped a page edge in the dewarping tab.
+
+    Carries the :class:`~scantailor.filters.output.params.DistortionModelSpec`.
+    """
     zone_creation_mode_changed = Signal(object)
+    """:meth:`shown_creation_mode` changed, with the mode or the tab.
+
+    Carries the :class:`~scantailor.core.settings.ZoneCreationMode` or None.
+    """
 
     SHOW_GUIDES_KEY = "output/showGuides"
 
@@ -513,7 +515,7 @@ class OutputImageView(ImageViewBase):
 
         Args:
             image (QImage | NDArray[np.uint8]): The output page, as for
-                ``ImageViewBase.set_image``.
+                :meth:`~scantailor.app.ui.image_views.base.ImageViewBase.set_image`.
             downscaled_image (QImage | None): Optional pre-downscaled version.
             transformation (ImageTransformation | None): Maps image to virtual
                 coordinates; identity when None.
@@ -536,7 +538,8 @@ class OutputImageView(ImageViewBase):
         Args:
             tab (ImageViewTab): The tab.
             image (QImage | NDArray[np.uint8] | None): The image, as for
-                ``ImageViewBase.set_image``; None goes back to the output page.
+                :meth:`~scantailor.app.ui.image_views.base.ImageViewBase.set_image`;
+                None goes back to the output page.
         """
         if image is None:
             self._tab_images.pop(tab, None)
@@ -865,7 +868,7 @@ class OutputImageView(ImageViewBase):
         self._update_despeckle_preview()
 
     def set_despeckle_level(self, level: DespeckleLevel | DespeckleStrength) -> None:
-        """Preview another level on the page given to ``set_despeckle_source``.
+        """Preview another level on the page given to :meth:`set_despeckle_source`.
 
         Args:
             level (DespeckleLevel | DespeckleStrength):
@@ -1078,7 +1081,7 @@ class OutputImageView(ImageViewBase):
         """Delete a zone.
 
         Args:
-            index (int): Index of the zone in ``zones()``.
+            index (int): Index of the zone in :meth:`zones`.
         """
         if not 0 <= index < len(self._zones):
             return
@@ -1108,7 +1111,7 @@ class OutputImageView(ImageViewBase):
         """Let the user click a colour in the view for a fill zone.
 
         Args:
-            index (int): Index of the fill zone in ``zones()``.
+            index (int): Index of the fill zone in :meth:`zones`.
         """
         if not 0 <= index < len(self._zones):
             return
@@ -1166,7 +1169,7 @@ class OutputImageView(ImageViewBase):
         old layer when the dialog is cancelled.
 
         Args:
-            index (int): Index of the picture zone in ``zones()``.
+            index (int): Index of the picture zone in :meth:`zones`.
 
         Returns:
             bool: True when the layer was changed.
@@ -1969,13 +1972,14 @@ class DewarpingImageView(ImageViewBase):
     that run left to right. Dragging a control point reshapes the curve, pressing
     on a curve between points adds a point, and D removes the point under the
     cursor. Everything is in the pixel coordinates of the view's image.
-
-    Signals:
-        distortion_model_changed: The user reshaped an edge; carries the new
-            DistortionModelSpec, whose edges are sampled from the curves.
     """
 
     distortion_model_changed = Signal(object)
+    """The user reshaped an edge.
+
+    Carries the new :class:`~scantailor.filters.output.params.DistortionModelSpec`,
+    whose edges are sampled from the curves.
+    """
 
     HIT_RADIUS = DewarpEditor.HIT_RADIUS
     MAX_CONTROL_POINTS = DewarpEditor.MAX_CONTROL_POINTS

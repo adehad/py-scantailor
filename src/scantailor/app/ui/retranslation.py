@@ -14,8 +14,8 @@ from collections.abc import Callable, Iterator
 
 from PySide6 import QtCore, QtWidgets
 
-# Containers whose pages carry their label as an <attribute name="title">.
 _PAGE_TITLE_CONTAINERS = frozenset({"QTabWidget", "QToolBox"})
+"""Containers whose pages carry their label as an ``<attribute name="title">``."""
 
 
 class TextSlot(enum.Enum):
@@ -28,40 +28,40 @@ class TextSlot(enum.Enum):
 
 @dataclasses.dataclass(frozen=True)
 class UiText:
-    """One translatable string of a form and where it is shown.
-
-    Attributes:
-        object_name (str): Object the string is set on: the widget or action
-            owning a property, or the container of a page title or an item.
-        slot (TextSlot): How the string is set on that object.
-        key (str): Property name for a property, the page's object name for a
-            page title; empty for an item.
-        index (int): Row of an item in its combo box or list widget; -1 otherwise.
-        source (str): Untranslated text as written in the form.
-        disambiguation (str | None): The string's ``comment`` attribute, which
-            lupdate stores as the disambiguation.
-    """
+    """One translatable string of a form and where it is shown."""
 
     object_name: str
+    """Name of the object the string is set on.
+
+    It is the widget or action owning a property, or the container of a page title or an
+    item.
+    """
     slot: TextSlot
+    """How the string is set on that object."""
     key: str
+    """Property name for a property, the page's object name for a page title; empty for
+    an item.
+    """
     index: int
+    """Row of an item in its combo box or list widget; -1 otherwise."""
     source: str
+    """Untranslated text as written in the form."""
     disambiguation: str | None
+    """The string's ``comment`` attribute, which lupdate stores as the
+    disambiguation.
+    """
 
 
 @dataclasses.dataclass(frozen=True)
 class UiTexts:
-    """The translatable strings of a form.
-
-    Attributes:
-        context (str): The form's class name, which lupdate and QUiLoader use as
-            the translation context.
-        texts (tuple[UiText, ...]): Every translatable string of the form.
-    """
+    """The translatable strings of a form."""
 
     context: str
+    """The form's class name, which lupdate and QUiLoader use as the translation
+    context.
+    """
     texts: tuple[UiText, ...]
+    """Every translatable string of the form."""
 
 
 def _translatable(string: ET.Element | None) -> ET.Element | None:
@@ -195,7 +195,8 @@ def retranslate_ui(root: QtWidgets.QWidget, ui_filename: pathlib.Path) -> None:
     their own text again afterwards.
 
     Args:
-        root (QtWidgets.QWidget): The widget ``load_ui_widget`` returned.
+        root (QtWidgets.QWidget): The widget :func:`~scantailor.app.ui.load_ui_widget`
+            returned.
         ui_filename (pathlib.Path): The ``.ui`` file it was loaded from.
     """
     form = ui_texts(ui_filename)

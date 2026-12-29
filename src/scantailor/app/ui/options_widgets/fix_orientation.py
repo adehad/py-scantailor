@@ -32,8 +32,8 @@ from scantailor.filters.fix_orientation.image_trim import (
 _ARROWS = {0: "arrow-up", 90: "arrow-right", 180: "arrow-down", 270: "arrow-left"}
 _INDICATOR_SIZE = 32
 _TRIM_ICON_SIZE = 16
-# Upper limit of a trim spin box while the image's size is not known.
 _UNKNOWN_SIZE_MAXIMUM = 99999
+"""Upper limit of a trim spin box while the image's size is not known."""
 
 
 class OptionsWidget(QWidget):
@@ -43,18 +43,21 @@ class OptionsWidget(QWidget):
     a visual indicator of the current rotation, and buttons to reset or
     apply the rotation to multiple pages. The trim group cuts a number of
     source pixels from each edge of the image.
-
-    Signals:
-        rotation_changed: Emitted when the rotation is changed.
-            Args: image_id (ImageId), new_rotation (OrthogonalRotation)
-        trim_changed: Emitted when the trim of the current image is changed.
-            Args: image_id (ImageId)
-        apply_to_requested: Emitted when user clicks "Apply to..."
     """
 
     rotation_changed = Signal(ImageId, OrthogonalRotation)
+    """Emitted when the rotation is changed.
+
+    Carries ``image_id`` (:class:`~scantailor.core.models.ImageId`) and ``new_rotation``
+    (:class:`~scantailor.core.models.OrthogonalRotation`).
+    """
     trim_changed = Signal(ImageId)
+    """Emitted when the trim of the current image is changed.
+
+    Carries ``image_id`` (:class:`~scantailor.core.models.ImageId`).
+    """
     apply_to_requested = Signal()
+    """Emitted when user clicks "Apply to..."."""
 
     def __init__(
         self,

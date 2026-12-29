@@ -64,8 +64,6 @@ from scantailor.filters.select_content.detection import (
 _UI_FOLDER = Path(__file__).parent
 _MM_PER_UNIT = {Units.MILLIMETERS: 1.0, Units.CENTIMETERS: 10.0, Units.INCHES: 25.4}
 _UNIT_LABEL = {Units.MILLIMETERS: "mm", Units.CENTIMETERS: "cm", Units.INCHES: "in"}
-# Algorithm names are shown in the threshold combo box, but the combo loop only
-# sees variables, so lupdate needs each literal spelled out here.
 _METHOD_LABELS = {
     "Otsu": cast(str, QtCore.QT_TRANSLATE_NOOP("DefaultParamsDialog", "Otsu")),
     "Sauvola": cast(str, QtCore.QT_TRANSLATE_NOOP("DefaultParamsDialog", "Sauvola")),
@@ -76,6 +74,11 @@ _METHOD_LABELS = {
     "BlurDiv": cast(str, QtCore.QT_TRANSLATE_NOOP("DefaultParamsDialog", "BlurDiv")),
     "EdgeDiv": cast(str, QtCore.QT_TRANSLATE_NOOP("DefaultParamsDialog", "EdgeDiv")),
 }
+"""Algorithm names in the threshold combo box.
+
+The loop that fills it only sees variables, so lupdate needs each literal spelled out.
+"""
+
 _ROTATION_INDICATOR_SIZE = 32
 _CUSTOM_DPI = 200
 _DEPTH_STEPS_PER_UNIT = 10
@@ -96,8 +99,6 @@ _ALIGNMENT_BUTTONS = {
     "alignBottomBtn": (V.BOTTOM, H.HCENTER),
     "alignBottomRightBtn": (V.BOTTOM, H.RIGHT),
 }
-# Index of the stacked page each binarization method shows: the threshold slider,
-# the window size with a coefficient, and the Wolf bounds.
 _METHOD_PAGES = {
     "Otsu": 0,
     "Sauvola": 1,
@@ -108,6 +109,12 @@ _METHOD_PAGES = {
     "BlurDiv": 1,
     "EdgeDiv": 1,
 }
+"""Index of the stacked page each binarization method shows.
+
+The pages hold the threshold slider, the window size with a coefficient, and the Wolf
+bounds.
+"""
+
 _METHODS = {
     "Otsu": BinarizationMethod.OTSU,
     "Sauvola": BinarizationMethod.SAUVOLA,
@@ -127,12 +134,10 @@ class DefaultParamsDialog(QtWidgets.QDialog):
     values). Default and Source are shown read-only. Accepting stores the selected
     profile name in the application settings and the shown values in the profile
     store, which is what new projects start from.
-
-    Signals:
-        params_changed: Emitted after the selection was committed.
     """
 
     params_changed = Signal()
+    """Emitted after the selection was committed."""
 
     def __init__(
         self,

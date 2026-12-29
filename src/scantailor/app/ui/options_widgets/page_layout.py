@@ -39,11 +39,13 @@ from scantailor.filters.page_layout.alignment import (
 )
 from scantailor.filters.page_layout.filter import Filter
 
-# Margins are stored in millimetres; this bounds what the spin boxes accept.
 _MAX_MARGIN_MM = 9999.0
+"""Greatest margin the spin boxes accept, in millimetres as margins are stored."""
+
 _OPPOSITE_SIDE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
-# Digits of the longest DPI the source DPI fields take.
 _DPI_FIELD_MAX_LENGTH = 4
+"""Digits of the longest DPI the source DPI fields take."""
+
 _DPI_FIELD_WIDTH = 56
 _SOURCE_DPI_PRESETS = (300, 400, 600, 1200)
 
@@ -103,31 +105,38 @@ class OptionsWidget(QWidget):
       edited in the application's current unit
     - Alignment (9-point grid for manual, dropdown for mode selection)
     - Match size with other pages option
-
-    Signals:
-        margins_changed: Emitted when margin values change.
-            Args: page_id (PageId), margins (Margins) in millimetres
-        alignment_changed: Emitted when alignment changes.
-            Args: page_id (PageId), alignment (Alignment)
-        apply_margins_requested: Emitted when user clicks "Apply To..." for margins
-        apply_alignment_requested: Emitted when user clicks "Apply To..." for alignment
-        match_size_to_all_requested: Emitted after the current page is set to match
-            size with other pages and the other pages should follow
-        aggregate_size_changed: Emitted when the size the pages are matched to
-            may have changed, so thumbnails and the shown page need redrawing
-        fix_dpi_requested: Emitted when user clicks "Fix all..."
-        source_dpi_changed: Emitted with horizontal and vertical DPI (int) when
-            the user sets a valid source DPI for the current page's image
     """
 
     margins_changed = Signal(PageId, Margins)
+    """Emitted when margin values change.
+
+    Carries ``page_id`` (:class:`~scantailor.core.models.PageId`) and ``margins``
+    (:class:`~scantailor.core.models.Margins`) in millimetres.
+    """
     alignment_changed = Signal(PageId, Alignment)
+    """Emitted when alignment changes.
+
+    Carries ``page_id`` (:class:`~scantailor.core.models.PageId`) and ``alignment``
+    (:class:`~scantailor.filters.page_layout.alignment.Alignment`).
+    """
     apply_margins_requested = Signal()
+    """Emitted when user clicks "Apply To..." for margins."""
     apply_alignment_requested = Signal()
+    """Emitted when user clicks "Apply To..." for alignment."""
     match_size_to_all_requested = Signal()
+    """Emitted after the current page is set to match size with other pages and the
+    other pages should follow.
+    """
     aggregate_size_changed = Signal()
+    """Emitted when the size the pages are matched to may have changed, so thumbnails
+    and the shown page need redrawing.
+    """
     fix_dpi_requested = Signal()
+    """Emitted when user clicks "Fix all..."."""
     source_dpi_changed = Signal(int, int)
+    """Emitted with horizontal and vertical DPI (int) when the user sets a valid source
+    DPI for the current page's image.
+    """
 
     def __init__(
         self,

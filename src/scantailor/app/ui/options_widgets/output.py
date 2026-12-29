@@ -63,7 +63,9 @@ from scantailor.filters.output.params import (
 )
 from scantailor.filters.output.picture_shape import PictureShape
 
-_DEPTH_PERCEPTION_SCALE = 10  # Slider steps per unit of depth perception.
+_DEPTH_PERCEPTION_SCALE = 10
+"""Slider steps per unit of depth perception."""
+
 _DESPECKLE_LEVELS = (
     (DespeckleLevel.OFF, QtCore.QT_TRANSLATE_NOOP("output::OptionsWidget", "Off")),
     (
@@ -151,12 +153,13 @@ _PICTURE_SHAPES = (
         QtCore.QT_TRANSLATE_NOOP("output::OptionsWidget", "Rectangular"),
     ),
 )
-# Methods that share the controls of another method's page.
 _SHARED_METHOD_PAGE = {
     BinarizationMethod.FOX: BinarizationMethod.WOLF,
     BinarizationMethod.WINDOW: BinarizationMethod.WOLF,
     BinarizationMethod.GRAD: BinarizationMethod.WOLF,
 }
+"""Methods that share the controls of another method's page, with that method."""
+
 _FILLING_LABELS = {
     FillingColor.BACKGROUND: QtCore.QT_TRANSLATE_NOOP(
         "output::OptionsWidget", "Background"
@@ -389,33 +392,37 @@ class OptionsWidget(QWidget):
     """Options widget for the Output filter.
 
     Every control writes the parameters of the current page and emits
-    ``params_changed`` so the page renders again. Controls that take a number
-    wait ``RELOAD_DELAY_MS`` after the last change before they emit, so that
+    :attr:`params_changed` so the page renders again. Controls that take a number
+    wait :attr:`RELOAD_DELAY_MS` after the last change before they emit, so that
     dragging or typing renders once. The depth perception slider only redraws
     the dewarping tab's grid, and the page renders once that tab is left. Which
     controls show depends on the colour mode and on whether the dewarping tab
     of the image view is active.
-
-    Signals:
-        params_changed: Emitted when any parameter changes.
-            Args: page_id (PageId)
-        apply_group_requested: Emitted when the user clicks the "Apply to..."
-            button of an option group.
-            Args: group (ApplyGroup)
-        despeckle_level_changed: Emitted at once when the user picks another
-            despeckle level, so that the despeckling tab can preview it before
-            the page renders again.
-            Args: level (DespeckleLevel)
-        depth_perception_changed: Emitted at once when the user moves the depth
-            perception slider, so that the dewarping tab can redraw its grid.
-            The page renders again only once that tab is left.
-            Args: depth_perception (float)
     """
 
     params_changed = Signal(PageId)
+    """Emitted when any parameter changes.
+
+    Carries ``page_id`` (:class:`~scantailor.core.models.PageId`).
+    """
     apply_group_requested = Signal(object)
+    """Emitted when the user clicks the "Apply to..." button of an option group.
+
+    Carries ``group`` (:class:`~scantailor.filters.output.params.ApplyGroup`).
+    """
     despeckle_level_changed = Signal(object)
+    """Emitted at once when the user picks another despeckle level, so that the
+    despeckling tab can preview it before the page renders again.
+
+    Carries ``level`` (:class:`~scantailor.filters.output.despeckle.DespeckleLevel`).
+    """
     depth_perception_changed = Signal(float)
+    """Emitted at once when the user moves the depth perception slider, so that the
+    dewarping tab can redraw its grid. The page renders again only once that tab is
+    left.
+
+    Carries ``depth_perception`` (float).
+    """
 
     RELOAD_DELAY_MS = 750
 
@@ -1843,7 +1850,7 @@ class OptionsWidget(QWidget):
         self._update_ui()
 
     def flush_pending_reload(self) -> None:
-        """Emit ``params_changed`` now for edits that are waiting for the delay."""
+        """Emit :attr:`params_changed` now for edits that are waiting for the delay."""
         self._reload_timer.stop()
         page_id, self._pending_page_id = self._pending_page_id, None
         if page_id is not None:
@@ -1851,13 +1858,13 @@ class OptionsWidget(QWidget):
         self._release_held_depth()
 
     def _report(self, page_id: PageId) -> None:
-        """Emit ``params_changed``; the render it asks for takes any held depth."""
+        """Emit :attr:`params_changed`; the render it asks for takes any held depth."""
         if self._held_depth is not None and self._held_depth[0] == page_id:
             self._held_depth = None
         self.params_changed.emit(page_id)
 
     def _release_held_depth(self) -> None:
-        """Emit ``params_changed`` if the depth perception changed since the render."""
+        """Emit :attr:`params_changed` if the depth differs from the rendered one."""
         if self._held_depth is None:
             return
         page_id, rendered = self._held_depth
@@ -1956,7 +1963,7 @@ class OptionsWidget(QWidget):
             change (Callable[[Params], Params]): Returns the changed parameters.
             refresh (bool): Update the controls afterwards, for changes that
                 alter which controls apply.
-            delayed (bool): Report after ``RELOAD_DELAY_MS`` without further
+            delayed (bool): Report after :attr:`RELOAD_DELAY_MS` without further
                 edits instead of at once. The parameters are stored at once.
         """
         page_id = self._current_page_id

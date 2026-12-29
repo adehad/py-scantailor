@@ -47,17 +47,14 @@ class _ClickFilter(QtCore.QObject):
 
 
 class NewOpenProjectPanel(QtWidgets.QWidget):
-    """Welcome panel with New and Open links and the recent projects.
-
-    Signals:
-        new_project_requested: The user clicked "New Project".
-        open_project_requested: The user clicked "Open Project".
-        recent_project_selected: The user clicked a recent project (its path).
-    """
+    """Welcome panel with New and Open links and the recent projects."""
 
     new_project_requested = Signal()
+    """The user clicked "New Project"."""
     open_project_requested = Signal()
+    """The user clicked "Open Project"."""
     recent_project_selected = Signal(Path)
+    """The user clicked a recent project. Carries its path."""
 
     def __init__(
         self,

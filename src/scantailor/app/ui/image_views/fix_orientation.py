@@ -26,13 +26,14 @@ class FixOrientationImageView(ImageViewBase):
 
     The transformation given to the view maps the source image without
     rotation; the view adds the rotation on top of it.
-
-    Signals:
-        rotation_requested: The user asked for a quarter turn. Args: rotation
-            (OrthogonalRotation), the total rotation wanted.
     """
 
     rotation_requested = Signal(OrthogonalRotation)
+    """The user asked for a quarter turn.
+
+    Carries the total rotation wanted
+    (:class:`~scantailor.core.models.OrthogonalRotation`).
+    """
 
     INDICATOR_SIZE = 60
     INDICATOR_MARGIN = 10

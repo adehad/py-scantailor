@@ -40,24 +40,33 @@ class OptionsWidget(QWidget):
     - Size of a manual page box (width/height) in the current units
     - Content box detection mode (disabled/auto/manual)
     - Apply to multiple pages button
-
-    Signals:
-        page_mode_changed: Emitted when page detection mode changes.
-            Args: page_id (PageId), mode (PageDetectionMode)
-        content_mode_changed: Emitted when content detection mode changes.
-            Args: page_id (PageId), mode (ContentDetectionMode)
-        fine_tune_changed: Emitted when fine-tune corners checkbox changes.
-            Args: page_id (PageId), enabled (bool)
-        page_box_changed: Emitted when the width or height fields resized the
-            page box. Args: page_id (PageId)
-        apply_to_requested: Emitted when user clicks "Apply to..."
     """
 
     page_mode_changed = Signal(PageId, PageDetectionMode)
+    """Emitted when page detection mode changes.
+
+    Carries ``page_id`` (:class:`~scantailor.core.models.PageId`) and ``mode``
+    (:class:`~scantailor.filters.select_content.detection.PageDetectionMode`).
+    """
     content_mode_changed = Signal(PageId, ContentDetectionMode)
+    """Emitted when content detection mode changes.
+
+    Carries ``page_id`` (:class:`~scantailor.core.models.PageId`) and ``mode``
+    (:class:`~scantailor.filters.select_content.detection.ContentDetectionMode`).
+    """
     fine_tune_changed = Signal(PageId, bool)
+    """Emitted when fine-tune corners checkbox changes.
+
+    Carries ``page_id`` (:class:`~scantailor.core.models.PageId`) and ``enabled``
+    (bool).
+    """
     page_box_changed = Signal(PageId)
+    """Emitted when the width or height fields resized the page box.
+
+    Carries ``page_id`` (:class:`~scantailor.core.models.PageId`).
+    """
     apply_to_requested = Signal()
+    """Emitted when user clicks "Apply to..."."""
 
     def __init__(
         self,

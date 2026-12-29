@@ -37,15 +37,12 @@ _TINTS = ("danger", "accent")
 
 @dataclasses.dataclass(frozen=True)
 class SemanticColors:
-    """Colours for glyph parts that carry meaning rather than following the text.
-
-    Attributes:
-        positive (QtGui.QColor): Replaces the ``#008a1a`` stroke of custom glyphs.
-        danger (QtGui.QColor): Tints a whole glyph with ``tint="danger"``.
-    """
+    """Colours for glyph parts that carry meaning rather than following the text."""
 
     positive: QtGui.QColor
+    """Replaces the ``#008a1a`` stroke of custom glyphs."""
     danger: QtGui.QColor
+    """Tints a whole glyph with ``tint="danger"``."""
 
 
 _semantic = SemanticColors(QtGui.QColor("#008a1a"), QtGui.QColor("#d92d20"))

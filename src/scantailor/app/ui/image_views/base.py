@@ -1,7 +1,7 @@
 """Base image view widget for displaying and interacting with images.
 
-The view shows an image through an ImageTransformation. Three coordinate
-systems are involved:
+The view shows an image through an ImageTransformation. These
+coordinate systems are involved:
 
 - image: pixel corners of the displayed image;
 - virtual: coordinates after the ImageTransformation, in which filter
@@ -42,8 +42,6 @@ from PySide6.QtGui import (
 
 from scantailor.core.transformation import ImageTransformation
 
-# Marked, not translated: these are read at import, before the translator is
-# installed, so they are translated where they are shown.
 DEFAULT_STATUS_TIP = cast(
     str,
     QT_TRANSLATE_NOOP(
@@ -51,6 +49,12 @@ DEFAULT_STATUS_TIP = cast(
         "Use the mouse wheel or +/- to zoom.  When zoomed, dragging is possible.",
     ),
 )
+"""Status tip of a view that has no other.
+
+It is read at import, before the translator is installed, so it is only marked here and
+translated where it is shown.
+"""
+
 PAN_STATUS_TIP = cast(
     str,
     QT_TRANSLATE_NOOP(
@@ -58,19 +62,27 @@ PAN_STATUS_TIP = cast(
         "Unrestricted dragging is possible by holding down the Shift key.",
     ),
 )
+"""Status tip while the view is dragged, marked for translation like
+:data:`DEFAULT_STATUS_TIP`.
+"""
+
 _MODIFIER_OF_KEY: dict[int, Qt.KeyboardModifier] = {
     Qt.Key.Key_Shift.value: Qt.KeyboardModifier.ShiftModifier,
     Qt.Key.Key_Control.value: Qt.KeyboardModifier.ControlModifier,
     Qt.Key.Key_Alt.value: Qt.KeyboardModifier.AltModifier,
 }
 
-# By number of dimensions, number of channels and whether they are in BGR order.
 _PIXEL_FORMATS = {
     (2, 1, False): QImage.Format.Format_Grayscale8,
     (3, 3, False): QImage.Format.Format_RGB888,
     (3, 3, True): QImage.Format.Format_BGR888,
     (3, 4, False): QImage.Format.Format_RGBA8888,
 }
+"""Image format by the shape of the pixels.
+
+The keys are the number of dimensions, the number of channels and whether these are in
+BGR order.
+"""
 
 
 class _KeptView(NamedTuple):
@@ -162,29 +174,33 @@ def numpy_to_qimage(array: NDArray[np.uint8], *, bgr: bool = False) -> QImage:
 
 
 class ImageViewBase(QtWidgets.QAbstractScrollArea):
-    """Base class for widgets that display and manipulate images.
-
-    Signals:
-        zoom_changed: The zoom level changed (float zoom_level).
-        transform_changed: The virtual-to-widget transform changed.
-        status_tip_changed: The hint for what the pointer is over changed (str).
-            It is also sent to the window's status bar.
-    """
+    """Base class for widgets that display and manipulate images."""
 
     zoom_changed = Signal(float)
+    """The zoom level changed. Carries the new level (float)."""
     transform_changed = Signal()
+    """The virtual-to-widget transform changed."""
     status_tip_changed = Signal(str)
+    """The hint for what the pointer is over changed.
+
+    It is also sent to the window's status bar.
+
+    Carries ``tip`` (str).
+    """
 
     MIN_ZOOM = 0.1
     MAX_ZOOM = 10.0
-    ZOOM_STEP = 2 ** (1 / 6)  # Zoom factor of one +/- key press
-    WHEEL_ZOOM_STEP = 2**0.25  # Zoom factor of one wheel notch (15 degrees)
-    wheel_zoom_at_center = False  # Zoom about the view centre, not the cursor
-    default_status_tip = (
-        DEFAULT_STATUS_TIP  # Shown while nothing under the pointer has a hint
-    )
+    ZOOM_STEP = 2 ** (1 / 6)
+    """Zoom factor of one press of + or -."""
+    WHEEL_ZOOM_STEP = 2**0.25
+    """Zoom factor of one wheel notch, which is 15 degrees."""
+    wheel_zoom_at_center = False
+    """Whether the wheel zooms about the view centre, not the cursor."""
+    default_status_tip = DEFAULT_STATUS_TIP
+    """Shown while nothing under the pointer has a hint."""
     default_status_tip_context = "ImageViewBase"
-    HQ_TRANSFORM_DELAY_MS = 150  # Idle time before drawing the full-size image
+    HQ_TRANSFORM_DELAY_MS = 150
+    """Idle time before the full-size image is drawn."""
     DOWNSCALED_MAX_SIZE = 1024
 
     def __init__(
@@ -585,8 +601,9 @@ class ImageViewBase(QtWidgets.QAbstractScrollArea):
     def update(self, *args: Any) -> None:
         """Schedule a repaint of the image and its overlay.
 
-        The view draws on its viewport, a child widget that the scroll area's
-        own ``update()`` does not repaint, so every overload goes to the viewport.
+        The view draws on its viewport, a child widget that
+        ``QAbstractScrollArea.update`` does not repaint, so every overload goes to the
+        viewport.
 
         Args:
             *args (Any): Nothing, or the rectangle or region to repaint, in

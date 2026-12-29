@@ -86,12 +86,14 @@ _CURRENT_BORDER = 2
 _FRAME_MARGIN = 3
 _FRAME_RADIUS = 4
 _CAPTION_LEADING = 4
-# Fraction of the picture the question mark of an incomplete page fills.
 _QUESTION_MARK_FILL = 0.9
+"""Fraction of the picture the question mark of an incomplete page fills."""
+
 _QUESTION_MARK_ALPHA = 160
 _QUESTION_MARK_PEN = 2
-# The deviation asterisk spans this fraction of the picture's shorter side.
 _ASTERISK_SPAN = 0.25
+"""Fraction of the picture's shorter side that the deviation asterisk spans."""
+
 _ASTERISK_SPOKES = 3
 
 
@@ -384,19 +386,16 @@ class _RubberBandSelector(QObject):
 
 @dataclass
 class _DragSelection:
-    """A press-and-drag over the thumbnails in progress.
-
-    Attributes:
-        adds: True when the rectangle selects what it touches, False when it
-            deselects.
-        before: Rows selected when the drag began; a row the rectangle stops
-            covering returns to this state.
-        touched: Rows the rectangle covered at the last move.
-    """
+    """A press-and-drag over the thumbnails in progress."""
 
     adds: bool
+    """True when the rectangle selects what it touches, False when it deselects."""
     before: set[int]
+    """Rows selected when the drag began; a row the rectangle stops covering returns to
+    this state.
+    """
     touched: set[int] = field(default_factory=set)
+    """Rows the rectangle covered at the last move."""
 
 
 class _ThumbnailView(QListView):
@@ -404,8 +403,8 @@ class _ThumbnailView(QListView):
 
     A plain click selects only the clicked thumbnail, Ctrl+click adds or removes
     one, and Shift+click adds every thumbnail between the current one and the
-    clicked one. With ``toggle_on_click`` set, a plain click acts as Ctrl+click.
-    A plain click goes ahead only when ``reset_accepted`` returns True.
+    clicked one. With :attr:`toggle_on_click` set, a plain click acts as Ctrl+click.
+    A plain click goes ahead only when :attr:`reset_accepted` returns True.
     The last selected thumbnail cannot be removed; removing the current one makes
     the nearest selected thumbnail current, the one before it first.
 
@@ -416,13 +415,10 @@ class _ThumbnailView(QListView):
 
     These clicks bypass Qt's own press handling. Right clicks, keys and the
     empty area keep Qt's behaviour.
-
-    Signals:
-        selection_reset (): A plain click replaced the selection with one
-            thumbnail.
     """
 
     selection_reset = Signal()
+    """A plain click replaced the selection with one thumbnail."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         """Initialise; arguments are described on the class."""
@@ -567,7 +563,7 @@ class ThumbnailListWidget(QWidget):
 
     Previews come from ``renderer`` on worker threads and are cached, so the
     GUI thread never renders. The widget does not know about the main window;
-    connect ``page_selected`` to navigation.
+    connect :attr:`page_selected` to navigation.
 
     Args:
         renderer (ThumbnailRenderer): Renders a small QImage for (page, stage,
@@ -595,29 +591,43 @@ class ThumbnailListWidget(QWidget):
             holds the list's bound method, so a parentless list waits for the
             cycle collector, which can run on a render worker and drop the
             wrapper while leaving the window alive.
-
-    Signals:
-        page_selected (PageId): The current page changed.
-        selection_changed (list): All selected pages, in display order.
-        insert_before_requested (PageId): "Insert before ..." was chosen for a page.
-        insert_after_requested (PageId): "Insert after ..." was chosen for a page.
-        remove_pages_requested (list): "Remove from project ..." was chosen; the
-            selected pages, in display order.
-        insert_here_requested (): "Insert here ..." was chosen in the empty area.
-        orders_changed (): The sort options were replaced, as the shown stage
-            has others.
-        selection_reset (): The selection was replaced with the one current
-            page, by a plain click or by ``set_current_page``.
     """
 
     page_selected = Signal(object)
+    """The current page changed.
+
+    Carries ``page`` (:class:`~scantailor.core.models.PageId`).
+    """
     selection_changed = Signal(object)
+    """The selection changed.
+
+    Carries a list of the selected pages
+    (:class:`~scantailor.core.models.PageId`), in display order.
+    """
     insert_before_requested = Signal(object)
+    """The user chose "Insert before ..." for a page.
+
+    Carries ``page`` (:class:`~scantailor.core.models.PageId`).
+    """
     insert_after_requested = Signal(object)
+    """The user chose "Insert after ..." for a page.
+
+    Carries ``page`` (:class:`~scantailor.core.models.PageId`).
+    """
     remove_pages_requested = Signal(object)
+    """The user chose "Remove from project ...".
+
+    Carries a list of the selected pages
+    (:class:`~scantailor.core.models.PageId`), in display order.
+    """
     insert_here_requested = Signal()
+    """The user chose "Insert here ..." in the empty area."""
     orders_changed = Signal()
+    """The sort options were replaced, as the shown stage has others."""
     selection_reset = Signal()
+    """The selection was replaced with the one current page, by a plain click or by
+    :meth:`set_current_page`.
+    """
 
     def __init__(
         self,
@@ -960,7 +970,7 @@ class ThumbnailListWidget(QWidget):
         page itself is remembered, so it is current again once pages are shown.
 
         Scrolls it into view only while following the current page. Emits
-        ``page_selected`` if the current page changes, and ``selection_reset``.
+        :attr:`page_selected` if the current page changes, and :attr:`selection_reset`.
 
         Args:
             page (PageId): The page to make current.

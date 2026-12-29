@@ -13,9 +13,12 @@ from PySide6.QtGui import QPainter, QPen, QTransform
 from scantailor.app.ui.theme.tokens import view_color
 
 GRID_SPACING_MM = 10.0
-# Closer lines than this, in screen pixels, turn a zoomed-out page into a grey
-# wash; every other line is then skipped until they are far enough apart.
 MIN_SCREEN_SPACING = 8.0
+"""Least distance between lines, in screen pixels.
+
+Closer lines turn a zoomed-out page into a grey wash. Every other line is then skipped
+until they are far enough apart.
+"""
 
 
 def grid_offsets(half_extent: float, spacing: float) -> list[float]:
@@ -48,7 +51,7 @@ def paint_page_grid(
     mm_per_pixel: tuple[float, float],
     virtual_to_widget: QTransform,
 ) -> None:
-    """Draw grid lines every ``GRID_SPACING_MM`` across a page.
+    """Draw grid lines every :data:`GRID_SPACING_MM` across a page.
 
     Args:
         painter (QPainter): Painter on the view's viewport.

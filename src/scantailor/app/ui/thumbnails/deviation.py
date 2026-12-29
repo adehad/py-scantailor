@@ -19,11 +19,17 @@ from scantailor.core.models import PageId
 from scantailor.core.settings import ApplicationSettings, DeviationSettings
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 
-# Fewer pages than this have no meaningful spread, so none of them deviates.
 _MIN_PAGES = 3
-# Makes the median absolute deviation of normally distributed values an
-# estimate of their standard deviation: 1 / Phi^-1(3/4).
+"""Fewest pages that have a meaningful spread.
+
+With fewer, none of them deviates.
+"""
+
 _MAD_TO_STD = 1.4826
+"""Factor from the median absolute deviation to the standard deviation.
+
+It holds for normally distributed values and is ``1 / Phi^-1(3/4)``.
+"""
 
 PageValue = Callable[[StageSequence, PageId], float]
 """Reduces a page to the number its stage compares; NaN when it has none."""
@@ -84,10 +90,12 @@ def deviant_pages(
     Args:
         values (Mapping[PageId, float]): The value of every page that has a
             result at the stage; NaN where the result gives no value.
-        rule (DeviationSettings): ``coefficient`` scales the spread, 1.4826
-            times the median absolute deviation of the known values;
-            ``threshold`` is a percentage of the absolute median. A page
-            deviates only when it is further from the median than both.
+        rule (DeviationSettings):
+            :attr:`~scantailor.core.settings.DeviationSettings.coefficient` scales the
+            spread, 1.4826 times the median absolute deviation of the known values;
+            :attr:`~scantailor.core.settings.DeviationSettings.threshold` is a
+            percentage of the absolute median. A page deviates only when it is further
+            from the median than both.
         unknown_deviates (bool): Whether a page whose value is NaN deviates.
 
     Returns:
@@ -156,7 +164,7 @@ def deviation_provider(
 
     Returns:
         DeviantPagesProvider: Takes the listed pages and a stage key, the
-        integer value of a ``FilterStage`` as text.
+        integer value of a :class:`~scantailor.core.stage_sequence.FilterStage` as text.
     """
 
     def find(entries: Sequence[PageEntry], stage_key: str) -> frozenset[PageId]:

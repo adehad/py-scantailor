@@ -57,16 +57,18 @@ class DeskewImageView(ImageViewBase):
 
     The transformation given to the view is the page without rotation; the
     view adds the deskew angle on top of it.
-
-    Signals:
-        manual_deskew_angle_set: The user set an angle. Args: degrees (float),
-            clockwise positive.
-        manual_oblique_angle_set: The user set an oblique angle. Args: degrees
-            (float).
     """
 
     manual_deskew_angle_set = Signal(float)
+    """The user set an angle.
+
+    Carries ``degrees`` (float), clockwise positive.
+    """
     manual_oblique_angle_set = Signal(float)
+    """The user set an oblique angle.
+
+    Carries ``degrees`` (float).
+    """
 
     wheel_zoom_at_center = True
     default_status_tip = cast(
@@ -84,15 +86,16 @@ class DeskewImageView(ImageViewBase):
     MAX_OBLIQUE_SIN = math.sin(math.radians(MAX_OBLIQUE_DEG))
     ROTATION_HANDLES = 2
     HANDLE_COUNT = 4
-    CELL_SIZE = 20  # Grid cell size in widget pixels
+    CELL_SIZE = 20
+    """Side of a grid cell in widget pixels."""
     HANDLE_RADIUS = 8
     HANDLE_HIT_RADIUS = 15
     WHEEL_STEP_DEG = 0.1
     WHEEL_FINE_STEP_DEG = 0.05
     ARROW_STEP_DEG = 0.5
     SHORTCUT_STEP_DEG = 0.1
-    # Wheel notch size in QWheelEvent angle units.
     WHEEL_NOTCH = 120
+    """Size of a wheel notch in the angle units of ``QWheelEvent``."""
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         """Initialize the view.

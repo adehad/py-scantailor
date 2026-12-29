@@ -63,12 +63,12 @@ _FINISH_DRAG_TIP = cast(
         _SELECT_CONTENT_CONTEXT, "Release left mouse button to finish dragging."
     ),
 )
-# Half the side, in mask pixels, of the square searched for content around a click.
 _SNAP_SEARCH_RADIUS = 15
+"""Half the side, in mask pixels, of the square searched for content around a click."""
 
 
 class BoxKind(Enum):
-    """The two boxes the view edits."""
+    """The boxes the view edits."""
 
     CONTENT = auto()
     PAGE = auto()
@@ -78,19 +78,25 @@ class SelectContentImageView(ImageViewBase):
     """Image view of the Select Content stage with editable boxes.
 
     Boxes are in virtual coordinates, the coordinates the stage stores.
-
-    Signals:
-        manual_content_rect_set: The user changed the content box. Args:
-            rect (QRectF); empty when the box was removed.
-        manual_page_rect_set: The user changed the page box. Args: rect (QRectF).
-        page_rect_size_changed: The page box changed size during a drag, its own
-            or the content box's, which it grows to hold. Args: size (QSizeF).
-            ``manual_page_rect_set`` still follows when the drag ends.
     """
 
     manual_content_rect_set = Signal(QRectF)
+    """The user changed the content box.
+
+    Carries ``rect`` (``QRectF``); empty when the box was removed.
+    """
     manual_page_rect_set = Signal(QRectF)
+    """The user changed the page box.
+
+    Carries ``rect`` (``QRectF``).
+    """
     page_rect_size_changed = Signal(QSizeF)
+    """The page box changed size during a drag, its own or the content box's, which it
+    grows to hold.
+
+    Carries ``size`` (``QSizeF``). :attr:`manual_page_rect_set` still follows when the
+    drag ends.
+    """
 
     default_status_tip = cast(
         str,
@@ -105,8 +111,10 @@ class SelectContentImageView(ImageViewBase):
 
     CORNER_HIT_RADIUS = 10
     EDGE_HIT_DISTANCE = 8
-    MIN_BOX_SIZE = 10  # In widget pixels, whatever the zoom
-    NEW_BOX_FRACTION = 0.7  # Size of a new content box relative to the page
+    MIN_BOX_SIZE = 10
+    """Least side of a box in widget pixels, whatever the zoom."""
+    NEW_BOX_FRACTION = 0.7
+    """Size of a new content box relative to the page."""
 
     _BOX_COLOR_NAMES: ClassVar[dict[BoxKind, tuple[str, str]]] = {
         BoxKind.CONTENT: ("content_border", "content_fill"),
