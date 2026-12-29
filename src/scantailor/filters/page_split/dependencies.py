@@ -6,24 +6,22 @@ from .layout_type import LayoutType
 
 
 class Dependencies(BaseModel):
-    """Inputs a detected page layout depends on.
-
-    Attributes:
-        image_size: Width and height in pixels of the oriented image that was
-            analysed; (0, 0) when unknown.
-        rotation_degrees: Orthogonal rotation applied to the image before the
-            analysis.
-        layout_type: Layout type that was requested at the time.
-        trim: ``(x, y, width, height)`` of the manual trim the analysis was
-            confined to, in oriented pixels; None when it saw the whole image.
-    """
+    """Inputs a detected page layout depends on."""
 
     model_config = ConfigDict(frozen=True)
 
     image_size: tuple[int, int] = (0, 0)
+    """Width and height in pixels of the oriented image that was analysed; (0, 0) when
+    unknown.
+    """
     rotation_degrees: int = 0
+    """Orthogonal rotation applied to the image before the analysis."""
     layout_type: LayoutType = LayoutType.AUTO_LAYOUT_TYPE
+    """Layout type that was requested at the time."""
     trim: tuple[int, int, int, int] | None = None
+    """``(x, y, width, height)`` of the manual trim the analysis was confined to, in
+    oriented pixels; None when it saw the whole image.
+    """
 
     def is_null(self) -> bool:
         """Return True when nothing is known about the original analysis."""

@@ -8,32 +8,35 @@ from numpy.typing import NDArray
 
 from .squeezed import Squeezed, squeeze
 
-# Rows of a rectangle table: one column per rectangle, far edges exclusive.
 _TOP, _LEFT, _BOTTOM, _RIGHT = range(4)
-# Quality of a removed rectangle; real qualities are never negative.
+"""Rows of a rectangle table, with one column per rectangle and exclusive far edges."""
+
 _GONE = -1
-# Largest side that fits a quarter of a 64-bit sort key.
+"""Quality of a removed rectangle; real qualities are never negative."""
+
 _MAX_KEY_SIDE = np.iinfo(np.uint16).max
-# Waiting rectangles taken at a time. Any number gives the same result, and only the
-# cost moves: a block looks at every rectangle taken, and a taking at every block.
-# This one costs the fewest instructions on scans of books.
+"""Largest side that fits a quarter of a 64-bit sort key."""
+
 _TAKEN_AT_A_TIME = 1024
+"""Waiting rectangles taken at a time.
+
+Any number gives the same result, and only the cost moves: a block looks at every
+rectangle taken, and a taking at every block. This one costs the fewest instructions on
+scans of books.
+"""
 
 
 class WhitespaceRect(NamedTuple):
-    """An obstacle-free rectangle.
-
-    Attributes:
-        left (int): Column of the left edge.
-        top (int): Row of the top edge.
-        width (int): Number of columns.
-        height (int): Number of rows.
-    """
+    """An obstacle-free rectangle."""
 
     left: int
+    """Column of the left edge."""
     top: int
+    """Row of the top edge."""
     width: int
+    """Number of columns."""
     height: int
+    """Number of rows."""
 
     @property
     def area(self) -> int:
@@ -228,7 +231,7 @@ class WhitespaceSearch:
 
     Raises:
         ValueError: If the quality of the whole image does not fit 64 bits, here
-            or in ``with_powers``.
+            or in :meth:`with_powers`.
     """
 
     def __init__(
@@ -335,7 +338,8 @@ class WhitespaceSearch:
         """Bring the best waiting rectangles up to date and add them to the others.
 
         Returns:
-            numpy.int64: Best quality among those added, ``_GONE`` when none is left.
+            numpy.int64: Best quality among those added, :data:`_GONE` when none is
+                left.
         """
         taken = self._waiting[:, self._best_last[-_TAKEN_AT_A_TIME:]]
         self._best_last = self._best_last[:-_TAKEN_AT_A_TIME]

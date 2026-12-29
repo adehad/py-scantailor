@@ -7,16 +7,14 @@ from enum import StrEnum
 
 
 class ColorMode(StrEnum):
-    """Output color mode.
-
-    BLACK_AND_WHITE: Binary (1-bit) black and white output.
-    COLOR_GRAYSCALE: Grayscale output (8-bit).
-    MIXED: Mixed mode - background is black/white, foreground keeps colors.
-    """
+    """Output color mode."""
 
     BLACK_AND_WHITE = "bw"
+    """Binary (1-bit) black and white output."""
     COLOR_GRAYSCALE = "colorOrGray"
+    """Grayscale output (8-bit)."""
     MIXED = "mixed"
+    """Mixed mode - background is black/white, foreground keeps colors."""
 
     @classmethod
     def from_string(cls, value: str) -> ColorMode:

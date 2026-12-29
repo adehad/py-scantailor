@@ -40,11 +40,14 @@ from .render_params import RenderParams
 
 _PURE_WHITE = 255
 _COLOR_CHANNELS = 3
-# Bytes per pixel of a strip while pure black and white are sought: the split
-# channels, their extremes and the masks.
 _RESERVE_BYTES_PER_PIXEL = 8
-# Masks a strip holds while the picture zones are applied.
+"""Bytes per pixel of a strip while pure black and white are sought.
+
+They are the split channels, their extremes and the masks.
+"""
+
 _LAYERS_BYTES_PER_PIXEL = 6
+"""Bytes per pixel of the masks a strip holds while the picture zones are applied."""
 
 
 def detect_picture_mask(
@@ -56,7 +59,7 @@ def detect_picture_mask(
     """Find free-form picture regions.
 
     Rectangular pictures are not part of the mask: they become auto picture
-    zones (see ``find_auto_picture_zones``), which the user can edit.
+    zones (see :func:`find_auto_picture_zones`), which the user can edit.
 
     Args:
         gray (numpy.ndarray of numpy.uint8): 2-D gray page. Not modified.
@@ -99,7 +102,7 @@ def find_auto_picture_zones(
     Returns:
         list[Zone]: One zone per picture, in the pixel coordinates of ``gray``.
             The corners lie on the outermost picture pixels, which is what
-            ``polygon_mask`` fills.
+            :func:`~scantailor.filters.output.raster.polygon_mask` fills.
     """
     mask = estimate_picture_mask(
         gray,
@@ -128,21 +131,18 @@ def find_auto_picture_zones(
 
 @dataclass(frozen=True)
 class PictureLayers:
-    """Union of the zones of each picture layer, as masks.
-
-    Attributes:
-        eraser1: Zones that return pixels to the binarised part first.
-        foreground: Zones that keep original colours only where there is ink.
-        background: Zones that keep original colours only where there is no ink.
-        painter: Zones that make pixels part of a picture.
-        eraser3: Zones that return pixels to the binarised part last.
-    """
+    """Union of the zones of each picture layer, as masks."""
 
     eraser1: NDArray[np.bool_]
+    """Zones that return pixels to the binarised part first."""
     foreground: NDArray[np.bool_]
+    """Zones that keep original colours only where there is ink."""
     background: NDArray[np.bool_]
+    """Zones that keep original colours only where there is no ink."""
     painter: NDArray[np.bool_]
+    """Zones that make pixels part of a picture."""
     eraser3: NDArray[np.bool_]
+    """Zones that return pixels to the binarised part last."""
 
     def each_mask_through(
         self, change: Callable[[NDArray[np.bool_]], NDArray[np.bool_]]
@@ -436,7 +436,7 @@ def compose_mixed_colored(
     text_region: NDArray[np.bool_],
     colored_text: NDArray[np.uint8],
 ) -> NDArray[np.uint8]:
-    """Put coloured text, from ``colorize_ink``, over the picture layer.
+    """Put coloured text, from :func:`colorize_ink`, over the picture layer.
 
     Args:
         layer (numpy.ndarray of numpy.uint8): Picture layer, gray or (H, W, 3|4) BGR(A).
@@ -468,7 +468,7 @@ def compose_over_original(
             Not modified.
         ink (numpy.ndarray of numpy.bool): True where ink is drawn.
         colored_text (numpy.ndarray of numpy.uint8 | None):
-            Ink colours from ``colorize_ink``;
+            Ink colours from :func:`colorize_ink`;
             pure white pixels of it are not drawn. Ink is black when None.
 
     Returns:

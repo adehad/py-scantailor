@@ -73,7 +73,7 @@ class Settings(BaseModel):
         Args:
             page_id (PageId): The page the parameters were computed for.
             expected (Params): The parameters the computation started from, as
-                ``get_params`` returned them.
+                :meth:`get_params` returned them.
             params (Params): The computed parameters.
 
         Returns:

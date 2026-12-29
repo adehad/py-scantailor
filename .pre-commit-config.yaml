@@ -56,10 +56,14 @@ repos:
         files: |
           (?x)^(
             (packages|tools|docs/_ext)/.*|
-            src/scantailor/(core|cli|translations)/.*|
+            src/scantailor/(core|cli|filters|translations)/.*|
             src/scantailor/[^/]*
           )\.py$
-        exclude: ^src/scantailor/core/(batch|output_reuse|page_geometry|pipeline)\.py$
+        exclude: |
+          (?x)^src/scantailor/(
+            core/(batch|output_reuse|page_geometry|pipeline)|
+            filters/fix_orientation/filter
+          )\.py$
       - id: typecheck
         name: typecheck (pyrefly)
         language: system

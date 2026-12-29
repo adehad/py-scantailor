@@ -7,10 +7,11 @@ from pydantic import BaseModel, ConfigDict
 from scantailor.core.models import OrthogonalRotation
 from scantailor.core.transformation import ImageTransformation, Rect
 
-# Smallest width or height, in source pixels, a trim leaves.
 MIN_TRIM_INNER_SIDE = 32
-# An intersection thinner than this is treated as empty.
+"""Smallest width or height, in source pixels, a trim leaves."""
+
 _MIN_OVERLAP_AREA = 1e-6
+"""Area below which an intersection is treated as empty."""
 
 
 class ImageTrim(BaseModel):
@@ -18,28 +19,26 @@ class ImageTrim(BaseModel):
 
     The edges are those of the image as stored, before any rotation. The other
     fields are ignored while the trim is disabled.
-
-    Attributes:
-        enabled (bool): Whether the trim is applied.
-        left (int): Pixels cut from the left edge.
-        top (int): Pixels cut from the top edge.
-        right (int): Pixels cut from the right edge.
-        bottom (int): Pixels cut from the bottom edge.
     """
 
     model_config = ConfigDict(frozen=True)
 
     enabled: bool = False
+    """Whether the trim is applied."""
     left: int = 0
+    """Pixels cut from the left edge."""
     top: int = 0
+    """Pixels cut from the top edge."""
     right: int = 0
+    """Pixels cut from the right edge."""
     bottom: int = 0
+    """Pixels cut from the bottom edge."""
 
     def to_inner_rect(self, width: int, height: int) -> tuple[int, int, int, int]:
         """Return the part of an image that survives the trim.
 
         Negative margins count as zero. Margins that would leave less than
-        ``MIN_TRIM_INNER_SIDE`` pixels are reduced, the leading edge first.
+        :data:`MIN_TRIM_INNER_SIDE` pixels are reduced, the leading edge first.
 
         Args:
             width (int): Width of the stored image in pixels.

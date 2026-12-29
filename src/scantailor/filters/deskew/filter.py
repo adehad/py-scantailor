@@ -28,8 +28,10 @@ from scantailor.imageproc.binarize import binarize_otsu
 from scantailor.imageproc.filters import bgr_to_gray
 from scantailor.imageproc.skew_finder import SkewResult, find_page_skew
 
-# Taken for a page of unknown resolution when its oblique angle is measured.
 _USUAL_DPI = 300
+"""Resolution taken for a page of unknown resolution when its oblique
+angle is measured.
+"""
 
 
 class Filter:
@@ -39,7 +41,7 @@ class Filter:
     and Page Split). It detects and corrects page skew to align horizontal
     text lines.
 
-    The rotation and the oblique correction each run in one of two modes:
+    The rotation and the oblique correction each run in one of these modes:
     - AUTO: Automatically detect it using image analysis
     - MANUAL: Use a user-specified angle
 
@@ -67,6 +69,7 @@ class Filter:
     name: str = "Deskew"
 
     # Default parameters for skew detection
+
     DEFAULT_MAX_ANGLE: float = 7.0
     DEFAULT_ACCURACY: float = 0.1
     DEFAULT_MIN_ANGLE: float = 0.1
@@ -339,7 +342,8 @@ class Filter:
     def redetect_rotation(self, page_id: PageId) -> None:
         """Make the rotation automatic again; the oblique correction is kept.
 
-        See ``Settings.request_detection`` for when it is detected again.
+        See :meth:`~scantailor.filters.deskew.settings.Settings.request_detection` for
+        when it is detected again.
 
         Args:
             page_id: The page to reset.
@@ -349,7 +353,8 @@ class Filter:
     def redetect_oblique(self, page_id: PageId) -> None:
         """Make the oblique correction automatic again; the rotation is kept.
 
-        See ``Settings.request_detection`` for when it is detected again.
+        See :meth:`~scantailor.filters.deskew.settings.Settings.request_detection` for
+        when it is detected again.
 
         Args:
             page_id: The page to reset.

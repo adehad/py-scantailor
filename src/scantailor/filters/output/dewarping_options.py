@@ -11,18 +11,16 @@ from pydantic import BaseModel, Field
 
 
 class DewarpingMode(StrEnum):
-    """Dewarping mode selection.
-
-    OFF: No dewarping applied.
-    AUTO: Automatically detect and correct page curvature.
-    MANUAL: Use manually specified distortion model.
-    MARGINAL: Apply dewarping only to page margins (book binding area).
-    """
+    """Dewarping mode selection."""
 
     OFF = "off"
+    """No dewarping applied."""
     AUTO = "auto"
+    """Automatically detect and correct page curvature."""
     MANUAL = "manual"
+    """Use manually specified distortion model."""
     MARGINAL = "marginal"
+    """Apply dewarping only to page margins (book binding area)."""
 
 
 class DewarpingOptions(BaseModel):
@@ -30,11 +28,6 @@ class DewarpingOptions(BaseModel):
 
     Dewarping corrects perspective distortion from curved page surfaces,
     like the curvature near book spines.
-
-    Attributes:
-        mode: The dewarping mode (off, auto, manual, marginal).
-        post_deskew: Whether to apply additional deskewing after dewarping.
-        post_deskew_angle: The angle for post-dewarping deskew (degrees).
 
     Example:
         >>> options = DewarpingOptions(mode=DewarpingMode.AUTO)
@@ -46,8 +39,11 @@ class DewarpingOptions(BaseModel):
     """
 
     mode: DewarpingMode = DewarpingMode.OFF
+    """The dewarping mode (off, auto, manual, marginal)."""
     post_deskew: bool = Field(default=True)
+    """Whether to apply additional deskewing after dewarping."""
     post_deskew_angle: float = Field(default=0.0, ge=-45.0, le=45.0)
+    """The angle for post-dewarping deskew (degrees)."""
 
     def is_enabled(self) -> bool:
         """Return True if dewarping is enabled (not OFF)."""

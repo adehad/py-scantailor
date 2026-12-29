@@ -1,6 +1,6 @@
 """Automatic page layout detection.
 
-Auto detection decides the layout in two steps. A folding line, a thin dark
+Auto detection decides the layout step by step. A folding line, a thin dark
 vertical line, decides the layout when one is found. Otherwise the page is
 analysed for the whitespace between its blocks of content.
 
@@ -74,11 +74,13 @@ _MIN_WHITESPACE_WIDTH = 8
 _MIN_BALANCE_RATIO = 0.25
 _ACCEPTABLE_BALANCE_FRACTION = 0.90
 _EDGE_SPAN_FRACTION = 15
-# Columns of whitespace, blank on every line, that must part an edge span from
-# the rest of the content for the span to count as garbage. Where a few long
-# lines end past the others, their ends form a span only a word gap away:
-# 11 columns on the sample book's 01_single_page.
 _MIN_GARBAGE_GAP = 20
+"""Columns of whitespace that part a span of garbage from the rest of the content.
+
+They must be blank on every line. Where a few long lines end past the others, their ends
+form a span only a word gap away: 11 columns on the sample book's 01_single_page.
+"""
+
 _SINGLE_SPAN_CLEARANCE = 15
 _OFFCUT_CUT_MARGIN = 20
 _OFFCUT_MAX_WIDTH_FRACTION = 4
@@ -86,25 +88,41 @@ _MIN_OFFCUT_GUTTER = 20
 _OFFCUT_GUTTER_RATIO = 2
 _SKEW_ACCURACY = 0.5
 _MM_PER_INCH = 25.4
-# Text set beside a rule comes within this distance of it; a page's own edge
-# has a wider blank margin.
 _CONTENT_REACH_MM = 2.0
-# How far either side of a found line its dark core is looked for. The finder
-# places a line up to about 1 mm off the mark it found.
+"""Distance from a line within which content beside it is looked for.
+
+Text set beside a rule comes this near; a page's own edge has a wider blank margin.
+"""
+
 _LINE_SEARCH_MM = 1.5
-# Rows are measured in bands this tall, over which a found line's error in tilt
-# shifts it by well under a pixel.
+"""How far either side of a found line its dark core is looked for.
+
+The finder places a line up to about 1 mm off the mark it found.
+"""
+
 _BAND_MM = 5.0
-# In a band, a column belongs to a line's core when it is ink on this share of
-# the rows, and holds content when it is ink on this share: a letter stroke at
-# least 0.5 mm tall.
+"""Height of the bands that rows are measured in.
+
+Over it a found line's error in tilt shifts the line by well under a pixel.
+"""
+
 _LINE_CORE_COVERAGE = 0.8
+"""Share of a band's rows that are ink in a column of a line's core."""
+
 _BAND_CONTENT_COVERAGE = 0.1
-# A side of a line holds content when this share of the bands has content
-# there. A column through a paragraph has it in most bands, a speck in one.
+"""Share of a band's rows that are ink in a column that holds content.
+
+It is a letter stroke at least 0.5 mm tall.
+"""
+
 _MIN_CONTENT_BAND_SHARE = 0.05
-# Opacity of upstream's red tint over the spans in the debug image.
+"""Share of the bands that must have content on a side of a line.
+
+A column through a paragraph has it in most bands, a speck in one.
+"""
+
 _SPAN_ALPHA = 0x50 / 0xFF
+"""Opacity of upstream's red tint over the spans in the debug image."""
 
 _Matrix = NDArray[np.float64]
 
@@ -742,7 +760,7 @@ def _cut_at_whitespace_deskewed_150(
 def _remove_insignificant_edge_spans(spans: list[Span]) -> None:
     """Drop small outer spans that stand apart from the rest of the content.
 
-    An outer span may go when whitespace at least ``_MIN_GARBAGE_GAP`` wide
+    An outer span may go when whitespace at least :data:`_MIN_GARBAGE_GAP` wide
     separates it from its neighbour, and while the spans dropped stay under
     1/15 of the content's width. Of the two outer spans, the narrower one that
     may go goes first. A span closer to its neighbour than that is the end of

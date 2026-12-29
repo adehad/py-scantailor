@@ -39,17 +39,14 @@ _HORIZONTAL = {
 
 @dataclass(frozen=True)
 class PageLayoutImport:
-    """What a ``<page-layout>`` element holds.
-
-    Attributes:
-        entries (list[StageParamsEntry]): Stored parameters, one per page.
-        middle_rect_shown (bool): Whether the hard margins rectangle is shown.
-        guides (tuple[Guide, ...]): The alignment guides.
-    """
+    """What a ``<page-layout>`` element holds."""
 
     entries: list[StageParamsEntry] = field(default_factory=list)
+    """Stored parameters, one per page."""
     middle_rect_shown: bool = True
+    """Whether the hard margins rectangle is shown."""
     guides: tuple[Guide, ...] = ()
+    """The alignment guides."""
 
 
 def read_page_layout(

@@ -26,15 +26,12 @@ from .split_finder import SplitResult, detect_split
 
 
 class Settled(NamedTuple):
-    """What ``Filter.settle`` left the page with.
-
-    Attributes:
-        params (Params): The page's parameters.
-        detected (bool): Whether the layout estimator ran.
-    """
+    """What :meth:`Filter.settle` left the page with."""
 
     params: Params
+    """The page's parameters."""
     detected: bool
+    """Whether the layout estimator ran."""
 
 
 class Filter:
@@ -367,10 +364,14 @@ class Filter:
         Args:
             source: The page whose layout is copied.
             targets: The pages that receive the layout type.
-            layout_type: The type to request; ``AUTO_LAYOUT_TYPE`` makes every
-                target detect its own layout.
-            apply_cut: Copy the source's cutters, except for ``AUTO_LAYOUT_TYPE``
-                and ``SINGLE_PAGE_UNCUT`` which have none to copy.
+            layout_type: The type to request;
+                :attr:`~scantailor.filters.page_split.layout_type.LayoutType.AUTO_LAYOUT_TYPE`
+                makes every target detect its own layout.
+            apply_cut: Copy the source's cutters, except for
+                :attr:`~scantailor.filters.page_split.layout_type.LayoutType.AUTO_LAYOUT_TYPE`
+                and
+                :attr:`~scantailor.filters.page_split.layout_type.LayoutType.SINGLE_PAGE_UNCUT`
+                which have none to copy.
         """
         source_params = self.get_params(source)
         copy_layout = (
@@ -447,7 +448,7 @@ class Filter:
     ) -> Params:
         """Make the stored layout fit the image, detecting only when it must.
 
-        Takes the arguments of ``settle`` and returns only its parameters.
+        Takes the arguments of :meth:`settle` and returns only its parameters.
 
         Returns:
             Params: The updated parameters.
@@ -552,9 +553,9 @@ class Filter:
         rotation_degrees: int,
         trim_area: NDArray[np.float64] | None = None,
     ) -> bool:
-        """Whether ``settle`` would leave the stored parameters exactly as they are.
+        """Whether :meth:`settle` would leave the stored parameters exactly as they are.
 
-        This is ``settle``'s own test, answered from the image's size instead
+        This is :meth:`settle`'s own test, answered from the image's size instead
         of its pixels, so a caller can skip decoding an image whose split is
         already settled.
 
@@ -567,7 +568,7 @@ class Filter:
                 Orientation's manual trim in oriented pixels; None without one.
 
         Returns:
-            bool: False when ``settle`` would detect or adapt the layout.
+            bool: False when :meth:`settle` would detect or adapt the layout.
         """
         params = self.get_params(page_id)
         width, height = oriented_size

@@ -65,7 +65,7 @@ class Settings:
         Args:
             page_id: The page the parameters were computed for.
             expected: The parameters the computation started from, as
-                ``get_params`` returned them.
+                :meth:`get_params` returned them.
             params: The computed parameters.
 
         Returns:

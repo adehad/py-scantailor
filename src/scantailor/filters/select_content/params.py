@@ -9,19 +9,22 @@ from .dependencies import Dependencies
 from .detection import ContentDetectionMode, PageDetectionMode
 from .drawn_box import DrawnBox
 
-# Fields that never change a picture by themselves: the boxes a run works out from
-# them do.
 DRAWING_FIELDS = frozenset({"content_drawing", "page_drawing"})
+"""Fields that never change a picture by themselves.
+
+The boxes a run works out from them do.
+"""
 
 
 class Params(BaseModel):
     """Per-page parameters for content and page detection.
 
     Stores both the detected/manual boxes and the detection modes. The boxes are
-    in the view that ``dependencies.view_transform`` names, or in the view of the
-    next run when that is empty. A drawing holds what the user drew and
-    counts only while its box is manual. When it is None, a manual box stands for
-    its own drawing.
+    in the view that
+    :attr:`~scantailor.filters.select_content.dependencies.Dependencies.view_transform`
+    names, or in the view of the next run when that is empty. A drawing holds what the
+    user drew and counts only while its box is manual. When it is None, a manual box
+    stands for its own drawing.
     """
 
     content_box: ContentBox = Field(default_factory=ContentBox)

@@ -11,37 +11,33 @@ from pydantic import BaseModel
 
 
 class VerticalAlignment(StrEnum):
-    """Vertical alignment mode for page content.
-
-    TOP: Align content to top of page, soft margin at bottom.
-    VCENTER: Center content vertically, equal soft margins.
-    BOTTOM: Align content to bottom of page, soft margin at top.
-    VAUTO: Automatically determine alignment based on content position.
-    VORIGINAL: Preserve original content position proportion.
-    """
+    """Vertical alignment mode for page content."""
 
     TOP = "top"
+    """Align content to top of page, soft margin at bottom."""
     VCENTER = "vcenter"
+    """Center content vertically, equal soft margins."""
     BOTTOM = "bottom"
+    """Align content to bottom of page, soft margin at top."""
     VAUTO = "vauto"
+    """Automatically determine alignment based on content position."""
     VORIGINAL = "voriginal"
+    """Preserve original content position proportion."""
 
 
 class HorizontalAlignment(StrEnum):
-    """Horizontal alignment mode for page content.
-
-    LEFT: Align content to left of page, soft margin at right.
-    HCENTER: Center content horizontally, equal soft margins.
-    RIGHT: Align content to right of page, soft margin at left.
-    HAUTO: Automatically determine alignment based on content position.
-    HORIGINAL: Preserve original content position proportion.
-    """
+    """Horizontal alignment mode for page content."""
 
     LEFT = "left"
+    """Align content to left of page, soft margin at right."""
     HCENTER = "hcenter"
+    """Center content horizontally, equal soft margins."""
     RIGHT = "right"
+    """Align content to right of page, soft margin at left."""
     HAUTO = "hauto"
+    """Automatically determine alignment based on content position."""
     HORIGINAL = "horiginal"
+    """Preserve original content position proportion."""
 
 
 class Alignment(BaseModel):
@@ -51,17 +47,16 @@ class Alignment(BaseModel):
     When pages have different sizes, soft margins are added to create
     uniform output sizes. The alignment determines where these soft
     margins are placed.
-
-    Attributes:
-        vertical: Vertical alignment mode.
-        horizontal: Horizontal alignment mode.
-        is_null: If True, this page doesn't participate in aggregate
-            size calculation (independent sizing).
     """
 
     vertical: VerticalAlignment = VerticalAlignment.VCENTER
+    """Vertical alignment mode."""
     horizontal: HorizontalAlignment = HorizontalAlignment.HCENTER
+    """Horizontal alignment mode."""
     is_null: bool = False
+    """If True, this page doesn't participate in aggregate size calculation (independent
+    sizing).
+    """
 
     def is_auto_vertical(self) -> bool:
         """Return True if vertical alignment is automatic."""

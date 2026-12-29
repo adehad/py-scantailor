@@ -7,26 +7,28 @@ the continuous strength a C++ project stores between them.
 from dataclasses import dataclass
 from enum import StrEnum
 
-# C++ stores a number between 0.5 and 3.5 (0 is off); the named levels are the
-# presets 1, 2 and 3 of it.
 MAX_DESPECKLE_FACTOR = 3.5
-# Midpoints between the preset strengths 0, 1, 2 and 3.
+"""Greatest despeckling strength.
+
+C++ stores a number between 0.5 and 3.5 (0 is off); the named levels are the presets 1,
+2 and 3 of it.
+"""
+
 _NEAREST_LEVEL_UPPER_BOUNDS = (0.5, 1.5, 2.5)
+"""Midpoints between the preset strengths 0, 1, 2 and 3."""
 
 
 class DespeckleLevel(StrEnum):
-    """Named steps of the despeckle strength.
-
-    OFF: No despeckling.
-    CAUTIOUS: Light despeckling - only remove small noise.
-    NORMAL: Standard despeckling.
-    AGGRESSIVE: Heavy despeckling - may remove small details.
-    """
+    """Named steps of the despeckle strength."""
 
     OFF = "off"
+    """No despeckling."""
     CAUTIOUS = "cautious"
+    """Light despeckling - only remove small noise."""
     NORMAL = "normal"
+    """Standard despeckling."""
     AGGRESSIVE = "aggressive"
+    """Heavy despeckling - may remove small details."""
 
     @classmethod
     def from_string(cls, value: str) -> DespeckleLevel:
@@ -91,14 +93,12 @@ _FACTORS: dict[DespeckleLevel, float] = {
 class DespeckleStrength:
     """A despeckle strength that need not be one of the named levels.
 
-    It answers what the output generator asks of a ``DespeckleLevel``, so the
+    It answers what the output generator asks of a :class:`DespeckleLevel`, so the
     generator can despeckle at a stored in-between strength.
-
-    Attributes:
-        factor (float): Strength passed to the despeckling algorithm; 0 is off.
     """
 
     factor: float
+    """Strength passed to the despeckling algorithm; 0 is off."""
 
     def to_factor(self) -> float:
         """Return the strength passed to the despeckling algorithm."""

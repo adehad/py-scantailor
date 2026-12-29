@@ -5,7 +5,7 @@ background image in sub-folders of the output folder, instead of one combined
 image. Everything is white wherever a layer has nothing to say, so the layers
 overlay by "darker wins" and can be merged back into the combined page.
 
-Two modes exist. In the plain mode the foreground is the text region
+In the plain mode the foreground is the text region
 (binarised or segmented text on white) and the background is the picture
 region. With the original background kept, the foreground holds only the ink,
 the background the pictures, and a third image the original page with the ink
@@ -32,21 +32,19 @@ ORIGINAL_BACKGROUND_DIR = "original_background"
 _WHITE = 255
 _BLACK = 0
 _COLOR_CHANNELS = 3
-# Gray level below which a pixel counts as black when a layer is stored bilevel.
 _BILEVEL_SPLIT = 128
+"""Gray level below which a pixel counts as black when a layer is stored bilevel."""
 
 
 class ForegroundType(Enum):
-    """How the foreground layer is stored.
-
-    BINARY: Black and white, 1 bit per pixel.
-    INDEXED: A palette of at most 256 colours (segmented, posterised text).
-    COLOR: Full colour or gray.
-    """
+    """How the foreground layer is stored."""
 
     BINARY = "binary"
+    """Black and white, 1 bit per pixel."""
     INDEXED = "indexed"
+    """A palette of at most 256 colours (segmented, posterised text)."""
     COLOR = "color"
+    """Full colour or gray."""
 
 
 def foreground_type_for(render: RenderParams) -> ForegroundType:
@@ -68,21 +66,22 @@ def foreground_type_for(render: RenderParams) -> ForegroundType:
 
 @dataclass(frozen=True)
 class SplitImages:
-    """The layers of a split page.
-
-    Attributes:
-        foreground: Text layer, white outside the foreground. 2-D 0/255 for
-            ``BINARY``, otherwise the dtype and channels of the source image.
-        background: Picture layer, white outside the pictures.
-        original_background: Original page with the ink whitened and the
-            pictures black; None unless the original background is kept.
-        foreground_type: Storage type of ``foreground``.
-    """
+    """The layers of a split page."""
 
     foreground: NDArray[np.uint8]
+    """Text layer, white outside the foreground.
+
+    It is 2-D 0/255 for :attr:`ForegroundType.BINARY`, otherwise it has the dtype and
+    channels of the source image.
+    """
     background: NDArray[np.uint8]
+    """Picture layer, white outside the pictures."""
     original_background: NDArray[np.uint8] | None
+    """Original page with the ink whitened and the pictures black; None unless the
+    original background is kept.
+    """
     foreground_type: ForegroundType
+    """Storage type of :attr:`foreground`."""
 
 
 def split_mixed_output(

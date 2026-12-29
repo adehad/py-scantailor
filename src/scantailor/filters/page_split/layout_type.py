@@ -8,18 +8,16 @@ from enum import Enum
 
 
 class LayoutType(Enum):
-    """Type of page layout for splitting.
-
-    AUTO_LAYOUT_TYPE: Automatically detect whether it's single or two pages.
-    SINGLE_PAGE_UNCUT: Single page with no cutting needed.
-    PAGE_PLUS_OFFCUT: Single page with garbage on one or both sides to cut.
-    TWO_PAGES: Two pages (like an open book) to split in the middle.
-    """
+    """Type of page layout for splitting."""
 
     AUTO_LAYOUT_TYPE = "auto-detect"
+    """Automatically detect whether it's single or two pages."""
     SINGLE_PAGE_UNCUT = "single-uncut"
+    """Single page with no cutting needed."""
     PAGE_PLUS_OFFCUT = "single-cut"
+    """Single page with garbage on one or both sides to cut."""
     TWO_PAGES = "two-pages"
+    """Two pages (like an open book) to split in the middle."""
 
     @classmethod
     def from_string(cls, value: str) -> LayoutType:

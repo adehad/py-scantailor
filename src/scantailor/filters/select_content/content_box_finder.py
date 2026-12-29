@@ -44,12 +44,17 @@ _HORIZONTAL_SHADOW_SEED = (200, 14)
 _VERTICAL_SHADOW_SEED = (14, 300)
 _GARBAGE_SEGMENT_LENGTH = 200
 
-# The shadow of a gutter or of a page edge is a strip. A picture is an inch thick
-# at least, and not much longer than that in proportion.
 _MIN_PICTURE_THICKNESS = 150
+"""Least thickness of a picture, an inch at the working resolution.
+
+The shadow of a gutter or of a page edge is a strip.
+"""
+
 _MAX_PICTURE_ASPECT = 4
-# The middle gray level of a dark picture, as a share of that of the paper.
+"""Greatest length of a picture, in thicknesses."""
+
 _MAX_PICTURE_LEVEL = 0.5
+"""The middle gray level of a dark picture, as a share of that of the paper."""
 
 _NORMAL_DESPECKLE_LEVEL = 2.0
 
@@ -67,56 +72,104 @@ _UEPS_PER_ASPECT = 0.4
 
 _MAX_REMOVED_TO_KEPT_AREA = 0.3
 _MIN_REMOVED_SIDE = 6
-# The edge of the paper leaves a strip as long as the page, but too thin to seed a
-# shadow. Beside a lone page number its area says nothing about what would be lost.
 _MAX_EDGE_THICKNESS = min(_HORIZONTAL_SHADOW_SEED[1], _VERTICAL_SHADOW_SEED[0])
-# Shadows and dirt lie beside the page edges, and the dirt further in is a speck.
-# A mark that stays a third of an inch clear of the edges and of all garbage, and
-# has a block a tenth of an inch long, is print such as a page number.
+"""Thickness below which a dark strip is only the edge of the paper.
+
+The edge leaves a strip as long as the page, but too thin to seed a shadow. Beside a
+lone page number its area says nothing about what would be lost.
+"""
+
 _MIN_PRINT_CLEARANCE = 50
+"""How far print such as a page number stays clear of the edges and of all garbage.
+
+It is a third of an inch. Shadows and dirt lie beside the page edges, and the dirt
+further in is a speck, shorter than :data:`_MIN_PRINT_LENGTH`.
+"""
+
 _MIN_PRINT_LENGTH = 15
-# Two marks shaped like letters, side by side, may come this close to them.
+"""Length a block of print must have, a tenth of an inch."""
+
 _MIN_LINE_CLEARANCE = 15
-# Digits of 6 point type are this tall. The shape of a smaller mark says little.
+"""Clearance that is enough for a pair of marks shaped like letters, side by side."""
+
 _MIN_LETTER_HEIGHT = 8
-# A letter is drawn with strokes thinner than this share of its height. A speck is
-# as thick as it is wide.
+"""Least height of a letter, that of digits of 6 point type.
+
+The shape of a smaller mark says little.
+"""
+
 _MAX_STROKE_THICKNESS = 0.42
-# The strokes of a letter are together this many times as long as its longer side,
-# measured along an outline that counts its corners. An upright stroke is shorter.
+"""Greatest thickness of a letter's strokes, as a share of its height.
+
+A speck is as thick as it is wide.
+"""
+
 _MIN_STROKE_LENGTH = 1.4
-# The same without the corners, where a slanted scratch is as long as that side.
+"""Least length of a letter's strokes together, in lengths of its longer side.
+
+It is measured along an outline that counts its corners. An upright stroke is shorter.
+"""
+
 _MIN_SLANTED_LENGTH = 1.03
-# Small letters that run together meet in at most this many columns with at most
-# this much ink each. The rim of a punch hole has as little ink in more columns.
+"""Least length of a letter's strokes without the corners, in the same unit.
+
+A slanted scratch is as long as its longer side.
+"""
+
 _MAX_JOIN_WIDTH = 8
+"""Most columns in which small letters that run together meet.
+
+The rim of a punch hole has as little ink in more columns.
+"""
+
 _MAX_JOIN_INK = 5
-# Marks further apart than a third of an inch are not side by side.
+"""Most ink pixels in each of the columns of :data:`_MAX_JOIN_WIDTH`."""
+
 _MAX_LETTER_GAP = 50
-# Letters compared with all other marks at a time, which bounds the memory.
+"""Most columns between marks that are side by side, a third of an inch."""
+
 _LETTERS_AT_ONCE = 32
-# Print is solid ink. A pencil stroke, a faint stamp or paper texture leaves
-# scattered pixels that fill less of their blocks than this.
+"""Letters compared with all other marks at a time, which bounds the memory."""
+
 _MIN_PRINT_FILL = 0.1
+"""Least share of its blocks that print fills.
+
+Print is solid ink. A pencil stroke, a faint stamp or paper texture leaves scattered
+pixels that fill less.
+"""
+
 _MIN_TEXT_INFLUENCE = 0.2
 _MAX_TEXT_INFLUENCE = 1.0
 _TEXT_INFLUENCE_PIXELS = 5000
-# Distance reported when there is nothing to measure the distance to.
 _INFINITE_DISTANCE = 65536.0
-# Temporaries per pixel of a band while peaks of the distance are sought, and
-# what one band may hold of them: a 3 x 3 maximum reads one row beyond a band.
+"""Distance reported when there is nothing to measure the distance to."""
+
 _PEAK_BYTES_PER_PIXEL = 10
+"""Temporaries per pixel of a band while peaks of the distance are sought."""
+
 _PEAK_BAND_BYTES = 2 << 20
+"""What one band may hold of these temporaries.
+
+A 3 x 3 maximum reads one row beyond a band.
+"""
+
 _MIN_CONTENT_SIDE = 8
-# A box narrower than _MIN_CONTENT_SIDE may still hold a lone glyph, such as a
-# page number "1", which is about twice as tall as it is wide. Past this ratio it
-# is a stroke of a rule or a page edge.
 _MAX_NARROW_ASPECT = 4
+"""Greatest height of a narrow box that may be a lone glyph, in widths.
+
+A box narrower than :data:`_MIN_CONTENT_SIDE` may hold a page number "1", which is about
+twice as tall as it is wide. Past this ratio it is a stroke of a rule or a page edge.
+"""
+
 _MAX_THIN_ASPECT = 20
 _THIN_CONTENT_WIDTH = 30
 
-# Colours and opacities of upstream's debug drawings, as BGR and alpha 0..255.
 _TRANSLUCENT_GRAY = ((0, 0, 0), 50)
+"""Colour and opacity of the shade over the garbage in upstream's debug drawings.
+
+As in the constants below it is BGR, with an alpha of 0 to 255.
+"""
+
 _KEPT_GREEN = ((0x57, 0xDF, 0x5F), 50)
 _REMOVED_RED = ((0x1E, 0x20, 0xFF), 50)
 _CONTENT_BLUE = (255, 0, 0)
@@ -127,19 +180,16 @@ _CONTENT_SHADE = ((0, 0, 0), 0xE0)
 
 @dataclass(frozen=True)
 class Rect:
-    """Pixel rectangle with inclusive edges.
-
-    Attributes:
-        left (int): First column.
-        top (int): First row.
-        right (int): Last column.
-        bottom (int): Last row.
-    """
+    """Pixel rectangle with inclusive edges."""
 
     left: int
+    """First column."""
     top: int
+    """First row."""
     right: int
+    """Last column."""
     bottom: int
+    """Last row."""
 
     @property
     def width(self) -> int:
@@ -857,14 +907,11 @@ def _distance_to_seeds(seeds: NDArray[np.bool_]) -> NDArray[np.float32]:
 
 
 class _Garbage:
-    """Garbage along one axis, and the distance of pixels to it.
-
-    Attributes:
-        image (numpy.ndarray of numpy.bool): The garbage pixels.
-    """
+    """Garbage along one axis, and the distance of pixels to it."""
 
     def __init__(self, image: NDArray[np.bool_], horizontal_edges: bool) -> None:
         self.image = image.copy()
+        """Boolean mask of the garbage pixels."""
         self._horizontal_edges = horizontal_edges
 
     def add(self, content: NDArray[np.bool_], rect: Rect) -> None:
@@ -965,10 +1012,10 @@ def _trim_until_stable(
 def _is_line_or_speck(rect: Rect) -> bool:
     """Check whether a trimmed box is too small or too thin to be content.
 
-    Both sides under ``_MIN_CONTENT_SIDE`` make a speck. One side under it makes
-    a line once the other is more than ``_MAX_NARROW_ASPECT`` times as long, and
-    a box under ``_THIN_CONTENT_WIDTH`` wide is a vertical line once it is more
-    than ``_MAX_THIN_ASPECT`` times as tall.
+    Both sides under :data:`_MIN_CONTENT_SIDE` make a speck. One side under it makes
+    a line once the other is more than :data:`_MAX_NARROW_ASPECT` times as long, and
+    a box under :data:`_THIN_CONTENT_WIDTH` wide is a vertical line once it is more
+    than :data:`_MAX_THIN_ASPECT` times as tall.
 
     Args:
         rect (Rect): The box left after trimming, in 150 dpi pixels.

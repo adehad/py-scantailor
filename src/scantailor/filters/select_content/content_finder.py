@@ -27,13 +27,16 @@ class ContentDetectionResult:
         return self.confidence >= 0.5
 
 
-# Target DPI for content detection processing
 _TARGET_DPI = float(PROCESSING_DPI)
+"""Resolution that content is detected at."""
+
 _DEFAULT_DPI = 300.0
 
-# Detection results by processed image; revisiting a page or a stage looks at
-# the same pixels again.
 _CONTENT_MEMO = ResultMemo[Rect | None](capacity=32)
+"""Detection results by processed image.
+
+Revisiting a page or a stage looks at the same pixels again.
+"""
 
 
 def find_content_box(

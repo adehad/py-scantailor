@@ -13,20 +13,20 @@ from .dependencies import Dependencies
 
 MAX_OBLIQUE_DEG = 5.0
 
-# Fields of ``Params`` that only a later switch to automatic reads, so they never
-# change a picture.
 KEPT_DETECTIONS = frozenset({"detected_rotation", "detected_oblique"})
+"""Fields of :class:`Params` that only a later switch to automatic reads.
+
+They never change a picture.
+"""
 
 
 class AutoManualMode(StrEnum):
-    """Mode for deskew angle determination.
-
-    AUTO: Automatically detect skew angle from the lines of text.
-    MANUAL: Use a user-specified angle.
-    """
+    """Mode for deskew angle determination."""
 
     AUTO = "auto"
+    """Automatically detect skew angle from the lines of text."""
     MANUAL = "manual"
+    """Use a user-specified angle."""
 
 
 class DetectedRotation(BaseModel):
@@ -39,19 +39,16 @@ class DetectedRotation(BaseModel):
 
 
 class DetectedOblique(BaseModel):
-    """A detected oblique angle and what it was detected from.
-
-    Attributes:
-        angle_deg: The oblique angle.
-        rotation_deg: The deskew angle the page was turned by for the measurement.
-        dependencies: The upstream geometry and settings.
-    """
+    """A detected oblique angle and what it was detected from."""
 
     model_config = ConfigDict(frozen=True)
 
     angle_deg: float = Field(ge=-MAX_OBLIQUE_DEG, le=MAX_OBLIQUE_DEG)
+    """The oblique angle."""
     rotation_deg: float
+    """The deskew angle the page was turned by for the measurement."""
     dependencies: Dependencies
+    """The upstream geometry and settings."""
 
     def belongs_to(self, rotation: DetectedRotation) -> bool:
         """Tell whether this was measured on the page as ``rotation`` leaves it."""
@@ -65,38 +62,49 @@ class Params(BaseModel):
 
     The rotation and the oblique (shear) correction each have their own angle
     and mode, so redetecting one never touches the other.
-
-    Attributes:
-        deskew_angle_deg: The deskew angle in degrees. Positive values rotate
-            clockwise, negative values rotate counter-clockwise. This is the
-            correction angle (opposite of detected skew).
-        mode: Whether the angle was auto-detected or manually specified.
-        oblique_angle_deg: The oblique (shear) correction in degrees, applied
-            after the rotation. Zero leaves the page unsheared.
-        oblique_mode: Whether the oblique angle is detected or manual. A page
-            only gets an oblique correction when this is AUTO and detection
-            found one, or when the user entered one.
-        redetect_rotation: An automatic rotation that the next run has to
-            detect again whatever its dependencies say.
-        redetect_oblique: Same for the oblique angle.
-        dependencies: What the angles were detected from; the angles are trusted
-            as far as it is unknown.
-        detected_rotation: The last detected rotation, kept while the angle is
-            manual; None when none is known.
-        detected_oblique: Same for the oblique angle.
     """
 
     deskew_angle_deg: float = Field(default=0.0, ge=-45.0, le=45.0)
+    """The deskew angle in degrees.
+
+    Positive values rotate clockwise, negative values rotate counter-clockwise. This is
+    the correction angle (opposite of detected skew).
+    """
     mode: AutoManualMode = AutoManualMode.AUTO
+    """Whether the angle was auto-detected or manually specified."""
     oblique_angle_deg: float = Field(
         default=0.0, ge=-MAX_OBLIQUE_DEG, le=MAX_OBLIQUE_DEG
     )
+    """The oblique (shear) correction in degrees, applied after the rotation.
+
+    Zero leaves the page unsheared.
+    """
     oblique_mode: AutoManualMode = AutoManualMode.MANUAL
+    """Whether the oblique angle is detected or manual.
+
+    A page only gets an oblique correction when this is AUTO and detection found one, or
+    when the user entered one.
+    """
     redetect_rotation: bool = False
+    """An automatic rotation that the next run has to detect again whatever its
+    dependencies say.
+    """
     redetect_oblique: bool = False
+    """An automatic oblique angle that the next run has to detect again whatever its
+    dependencies say.
+    """
     dependencies: Dependencies = Field(default_factory=Dependencies)
+    """What the angles were detected from; the angles are trusted as far as it is
+    unknown.
+    """
     detected_rotation: DetectedRotation | None = None
+    """The last detected rotation, kept while the angle is manual; None when none is
+    known.
+    """
     detected_oblique: DetectedOblique | None = None
+    """The last detected oblique angle, kept while the angle is manual; None when none
+    is known.
+    """
 
     def is_manual(self) -> bool:
         """Return True if the angle was manually specified."""
@@ -238,7 +246,7 @@ def shown_deskew_angle(deskew_angle_deg: float) -> float:
     counter-clockwise positive, as ScanTailor Advanced shows it.
 
     Args:
-        deskew_angle_deg (float): The angle as ``Params.deskew_angle_deg``
+        deskew_angle_deg (float): The angle as :attr:`Params.deskew_angle_deg`
             stores it.
 
     Returns:
@@ -249,7 +257,7 @@ def shown_deskew_angle(deskew_angle_deg: float) -> float:
 
 
 def stored_deskew_angle(shown_deg: float) -> float:
-    """Convert an angle the user typed to the one ``Params`` stores.
+    """Convert an angle the user typed to the one :class:`Params` stores.
 
     Args:
         shown_deg (float): The angle as the user sees it, counter-clockwise

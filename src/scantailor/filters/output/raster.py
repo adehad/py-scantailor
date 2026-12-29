@@ -46,19 +46,18 @@ class PolygonArea:
 
     It holds the polygons, not their pixels: a mask of a page takes a byte per
     pixel, so one is drawn where a step needs it and dropped after.
-
-    Attributes:
-        shape: (height, width) of the image the polygons lie on.
-        polygons: The polygons as (x, y) vertices in pixel coordinates, each as
-            pairs or an (N, 2) array.
     """
 
     shape: tuple[int, int]
+    """(height, width) of the image the polygons lie on."""
     polygons: tuple[Polygon | NDArray[np.float64], ...]
+    """The polygons as (x, y) vertices in pixel coordinates, each as pairs or an (N, 2)
+    array.
+    """
 
 
 type Area = PolygonArea | PackedMask
-"""Part of an image: polygons to draw, or a mask that is already drawn."""
+"""Part of an image, as polygons to draw or a mask that is already drawn."""
 
 
 def draw_area(area: Area) -> NDArray[np.bool_]:
@@ -101,7 +100,7 @@ def encloses_no_pixel(
 
     Its bounding box, rounded to whole pixels as upstream rounds the content
     area, is empty. Fewer than three vertices is no polygon at all, which
-    ``polygon_mask`` takes for the whole image, so it is not too small.
+    :func:`polygon_mask` takes for the whole image, so it is not too small.
 
     Args:
         polygon (Sequence[tuple[float, float]] | NDArray[np.float64]): Vertices

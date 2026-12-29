@@ -5,7 +5,7 @@ too. They end inside the page: blank paper of the same shade follows the end of
 the line, and print follows that, such as a heading or a page number. A fold or
 the edge of a page usually runs on to the end of the paper.
 
-Two things look the same as the other kind. A frame with no print above or below
+Each kind can look the same as the other. A frame with no print above or below
 it counts as the edge of a page. The edge of a page counts as a frame when print,
 such as a label, lies past its end on a lid of the paper's shade, or when its
 shadow ends well before the last line of text.
@@ -17,61 +17,95 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
-# All lengths are for 100 dpi. The strip measured reaches 6 mm to each side of
-# the line. A narrower one misses the outer part of a binding's shadow.
 _REACH = 24
-# The line lies in the middle 1.5 mm to each side. The finder places it up to
-# about 1 mm off its mark.
+"""How far the strip that is measured reaches to each side of the line, 6 mm.
+
+It is in pixels at 100 dpi, as every length here. A narrower strip misses the outer part
+of a binding's shadow.
+"""
+
 _CORE = 6
-# Rows measured together, 2.5 mm. Fewer rows hold too little paper between the
-# lines of a text beside the line.
+"""Pixels to each side of the middle in which the line lies, 1.5 mm.
+
+The finder places it up to about 1 mm off its mark.
+"""
+
 _BAND_ROWS = 10
-# Ink covers less than a fifth of most text, so this percentile is paper.
+"""Rows measured together, 2.5 mm.
+
+Fewer rows hold too little paper between the lines of a text beside the line.
+"""
+
 _PAPER_PERCENTILE = 80
-# Close to the darkest band, but not set by a speck or a few letters.
+"""Percentile of the gray levels that is paper.
+
+Ink covers less than a fifth of most text.
+"""
+
 _DEPTH_PERCENTILE = 90
-# A band shows the line when it is at least this share of the line's depth. The
-# shadow of a binding falls below it long before the shadow ends.
+"""Percentile of the bands' depths that is the line's depth.
+
+It is close to the darkest band, but not set by a speck or a few letters.
+"""
+
 _LINE_SHARE = 0.5
-# A band is blank when nothing in it is darker than this share of the line's
-# depth. At 0.15 the faint shapes around a photographed page count as blank.
+"""Least share of the line's depth at which a band shows the line.
+
+The shadow of a binding falls below it long before the shadow ends.
+"""
+
 _BLANK_SHARE = 0.1
-# Shortest blank stretch, 7.5 mm. A shorter gap can lie between two letters or
-# lines of a heading.
+"""Share of the line's depth that nothing in a blank band is darker than.
+
+At 0.15 the faint shapes around a photographed page count as blank.
+"""
+
 _BLANK_BANDS = 3
-# The blank stretch starts within this many bands of the line's end, 10 mm. A
-# shadow that fades out takes longer than that to reach blank paper.
+"""Shortest blank stretch in bands, 7.5 mm.
+
+A shorter gap can lie between two letters or lines of a heading.
+"""
+
 _MAX_END_GAP = 4
-# Gray levels by which the light may fall off between the end of the line and
-# the blank stretch, and by which ink is darker than paper. The bed around a page
-# differs from the paper by more.
+"""Most bands from the line's end to the start of the blank stretch, 10 mm.
+
+A shadow that fades out takes longer than that to reach blank paper.
+"""
+
 _SAME_SHADE = 20.0
-# Print is at least this many marks of 1 mm or more. Dust is smaller, and a stain
-# is one mark.
+"""Gray levels the light may fall off between the line's end and the blank stretch.
+
+Ink is darker than paper by more than this too. The bed around a page differs from the
+paper by more.
+"""
+
 _MIN_MARKS = 2
+"""Fewest marks of :data:`_MIN_MARK_SIZE` that are print.
+
+Dust is smaller, and a stain is one mark.
+"""
+
 _MIN_MARK_SIZE = 4
-# One mark beside a line is print too when it is wider than this, 15 mm, as a
-# picture or words joined by a rule are. The shadow of a page's edge is narrower.
+"""Least size of a mark of print, 1 mm."""
+
 _MAX_SHADOW_WIDTH = 60
+"""Width above which a single mark beside a line is print too, 15 mm.
+
+A picture or words joined by a rule are wider. The shadow of a page's edge is narrower.
+"""
 
 
 class _Bands(NamedTuple):
-    """Measurements of each band of rows along a line.
-
-    Attributes:
-        left (numpy.ndarray of numpy.float64): Gray level of the paper left of
-            the line.
-        right (numpy.ndarray of numpy.float64): The same on its right.
-        depth (numpy.ndarray of numpy.float64): Gray levels the darkest column
-            of the line lies below its surroundings.
-        darkest (numpy.ndarray of numpy.float64): The same for the darkest
-            column of the whole strip.
-    """
+    """Measurements of each band of rows along a line."""
 
     left: NDArray[np.float64]
+    """Gray level of the paper left of the line."""
     right: NDArray[np.float64]
+    """Gray level of the paper right of the line."""
     depth: NDArray[np.float64]
+    """Gray levels the darkest column of the line lies below its surroundings."""
     darkest: NDArray[np.float64]
+    """Gray levels the darkest column of the whole strip lies below its surroundings."""
 
 
 def ends_inside_the_paper(
@@ -218,7 +252,7 @@ def _print_follows(
         ink_level (float): Gray level below which a pixel is dark.
 
     Returns:
-        bool: True when at least ``_MIN_MARKS`` marks lie there.
+        bool: True when at least :data:`_MIN_MARKS` marks lie there.
     """
     height, width = gray100.shape
     slope = (second[0] - first[0]) / (second[1] - first[1])
@@ -238,7 +272,7 @@ def has_print_beside(
 ) -> bool:
     """Whether there is print on one side of a line, all the way to the scan's edge.
 
-    The search starts ``_REACH`` from the line, past the shadow of a page's edge.
+    The search starts :data:`_REACH` from the line, past the shadow of a page's edge.
     Print that touches the line is cut off there and counts by the rest of it. A
     picture that runs on to the scan's edge looks like the scanner bed and does
     not count.
@@ -250,7 +284,7 @@ def has_print_beside(
         right (bool): Look to the right of the line instead of to its left.
 
     Returns:
-        bool: True when at least ``_MIN_MARKS`` marks lie there, or one
+        bool: True when at least :data:`_MIN_MARKS` marks lie there, or one
         wide enough to be a picture.
     """
     height, width = gray100.shape

@@ -13,19 +13,16 @@ from scantailor.filters.page_layout.alignment import Alignment
 
 
 class ContentRect(BaseModel):
-    """Rectangle defining content boundaries in pixels.
-
-    Attributes:
-        x: Left edge x-coordinate.
-        y: Top edge y-coordinate.
-        width: Width of the content area.
-        height: Height of the content area.
-    """
+    """Rectangle defining content boundaries in pixels."""
 
     x: float = 0.0
+    """Left edge x-coordinate."""
     y: float = 0.0
+    """Top edge y-coordinate."""
     width: float = 0.0
+    """Width of the content area."""
     height: float = 0.0
+    """Height of the content area."""
 
     def is_empty(self) -> bool:
         """Return True if the rectangle has no area."""
@@ -33,15 +30,12 @@ class ContentRect(BaseModel):
 
 
 class ContentSize(BaseModel):
-    """Size of content in millimeters.
-
-    Attributes:
-        width_mm: Width in millimeters.
-        height_mm: Height in millimeters.
-    """
+    """Size of content in millimeters."""
 
     width_mm: float = 0.0
+    """Width in millimeters."""
     height_mm: float = 0.0
+    """Height in millimeters."""
 
     def is_empty(self) -> bool:
         """Return True if the size is effectively zero."""
@@ -53,24 +47,22 @@ def _default_hard_margins() -> Margins:
 
 
 class Params(BaseModel):
-    """Parameters for a single page's layout settings.
-
-    Attributes:
-        hard_margins_mm: User-specified margins in millimeters (default
-            10 mm left and right, 5 mm top and bottom).
-        alignment: How the page is aligned relative to others.
-        content_rect: Content bounding box in pixels (from select_content).
-        page_rect: Page bounding box in pixels.
-        content_size_mm: Content size in millimeters.
-        auto_margins: If True, margins follow the content's position in the page.
-    """
+    """Parameters for a single page's layout settings."""
 
     hard_margins_mm: Margins = Field(default_factory=_default_hard_margins)
+    """User-specified margins in millimeters (default 10 mm left and right, 5 mm top and
+    bottom).
+    """
     alignment: Alignment = Field(default_factory=Alignment.centered)
+    """How the page is aligned relative to others."""
     content_rect: ContentRect = Field(default_factory=ContentRect)
+    """Content bounding box in pixels (from select_content)."""
     page_rect: ContentRect = Field(default_factory=ContentRect)
+    """Page bounding box in pixels."""
     content_size_mm: ContentSize = Field(default_factory=ContentSize)
+    """Content size in millimeters."""
     auto_margins: bool = False
+    """If True, margins follow the content's position in the page."""
 
     def hard_width_mm(self) -> float:
         """Calculate total hard width including margins."""

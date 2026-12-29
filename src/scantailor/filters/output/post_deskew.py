@@ -22,10 +22,13 @@ from .generator import DewarperSource
 from .params import Params
 from .render_params import RenderParams
 
-# Only a page dewarped from the edges the user drew or from the binding strip
-# is measured again: the lines of an automatically dewarped page come out
-# straight by construction.
 POST_DESKEW_MODES = frozenset({DewarpingMode.MANUAL, DewarpingMode.MARGINAL})
+"""Modes in which a page is measured again after dewarping.
+
+They dewarp from the edges the user drew or from the binding strip. The lines of an
+automatically dewarped page come out straight by construction.
+"""
+
 _WHITE = 255
 _DEWARPING_ERRORS = (ValueError, ArithmeticError, np.linalg.LinAlgError, IndexError)
 
