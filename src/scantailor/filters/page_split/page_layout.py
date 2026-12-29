@@ -20,16 +20,14 @@ from .layout_type import LayoutType
 
 
 class PageLayoutType(Enum):
-    """Which cutters a page layout has.
-
-    SINGLE_PAGE_UNCUT: no cutters; the whole image is one page.
-    SINGLE_PAGE_CUT: two cutters that bound the content of one page.
-    TWO_PAGES: one cutter that divides the image into a left and a right page.
-    """
+    """Which cutters a page layout has."""
 
     SINGLE_PAGE_UNCUT = "single-uncut"
+    """No cutters; the whole image is one page."""
     SINGLE_PAGE_CUT = "single-cut"
+    """A cutter on each side bounds the content of one page."""
     TWO_PAGES = "two-pages"
+    """One cutter that divides the image into a left and a right page."""
 
 
 class PageLayout(BaseModel):
@@ -47,15 +45,16 @@ class PageLayout(BaseModel):
 
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
 
-    # The image bounds as (x, y, width, height)
     outline: tuple[float, float, float, float]
+    """The image bounds as (x, y, width, height)."""
 
-    # Layout type
     layout_type: PageLayoutType
+    """Which cutters the layout has."""
 
-    # Cutter lines as ((x1, y1), (x2, y2)) - can have 0, 1, or 2
     cutter1: tuple[tuple[float, float], tuple[float, float]] | None = None
+    """The first cutter line as ((x1, y1), (x2, y2)); None when nothing is cut."""
     cutter2: tuple[tuple[float, float], tuple[float, float]] | None = None
+    """The second cutter line, in the form of :attr:`cutter1`; None without one."""
 
     @field_validator("outline")
     @classmethod

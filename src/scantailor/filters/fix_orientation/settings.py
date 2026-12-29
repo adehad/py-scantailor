@@ -30,8 +30,11 @@ class Settings(BaseModel):
 
     model_config = {"arbitrary_types_allowed": True}
 
-    # Use PrivateAttr to exclude lock from serialization
     _lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
+    """Guards the stored parameters.
+
+    It is a private attribute, which serialization leaves out.
+    """
 
     def get_rotation_for(self, image_id: ImageId) -> OrthogonalRotation:
         """Get the rotation for an image.
@@ -164,7 +167,7 @@ class Settings(BaseModel):
 
         Args:
             image_id (ImageId): The image the parameters belong to.
-            params (dict[str, Any]): Output of ``dump_params``; the keys that are
+            params (dict[str, Any]): Output of :meth:`dump_params`; the keys that are
                 absent leave that setting as it is.
 
         Raises:
@@ -215,7 +218,7 @@ class Settings(BaseModel):
         """Create Settings from the output of :meth:`to_dict`.
 
         Args:
-            data (list[dict[str, Any]]): Entries as produced by ``to_dict`` or
+            data (list[dict[str, Any]]): Entries as produced by :meth:`to_dict` or
                 read from a project file's ``fix_orientation`` stage params.
 
         Returns:

@@ -46,24 +46,28 @@ class Settings(BaseModel):
     individual pages since different pages from the same image can have
     different skew angles.
 
-    Attributes:
-        params: Parameters set explicitly or detected, per page.
-        auto_oblique_default: Whether pages without parameters detect their
-            oblique correction. Off keeps a fresh page unsheared.
-        content_based: True to find the skew from the page content, False to
-            find it from the top page edge.
-
     This class is thread-safe for concurrent access.
     """
 
     params: dict[PageId, Params] = Field(default_factory=dict)
+    """Parameters set explicitly or detected, per page."""
     auto_oblique_default: bool = False
+    """Whether pages without parameters detect their oblique correction.
+
+    Off keeps a fresh page unsheared.
+    """
     content_based: bool = True
+    """True to find the skew from the page content, False to find it from the top page
+    edge.
+    """
 
     model_config = {"arbitrary_types_allowed": True}
 
-    # Use PrivateAttr to exclude lock from serialization
     _lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
+    """Guards the stored parameters.
+
+    It is a private attribute, which serialization leaves out.
+    """
 
     def _fresh_params(self, redetect: bool = False) -> Params:
         """Build the parameters of a page that has none.
@@ -89,7 +93,7 @@ class Settings(BaseModel):
 
         Returns:
             The stored parameters, or fresh ones if not set: automatic rotation,
-            and an oblique mode that follows ``auto_oblique_default``.
+            and an oblique mode that follows :attr:`auto_oblique_default`.
         """
         with self._lock:
             return self.params.get(page_id) or self._fresh_params()
@@ -134,7 +138,7 @@ class Settings(BaseModel):
         """Choose how the skew is found.
 
         Automatic rotations with no record of their method are taken to have
-        been detected with the one in force until now.
+        been detected with the one in force before.
 
         Args:
             enabled: True to use the page content, False to use the top page edge.
@@ -160,11 +164,11 @@ class Settings(BaseModel):
         """Make one part of a page automatic.
 
         A manual part goes back to the angle detected before, which counts
-        until ``Filter.needs_detection`` finds its dependencies changed. It is
-        detected again when none is kept, when it was already automatic, when
-        the method changed, or when the oblique angle was measured under another
-        rotation than the one the page ends up with. The other part keeps its
-        mode and value.
+        until :meth:`~scantailor.filters.deskew.filter.Filter.needs_detection` finds its
+        dependencies changed. It is detected again when none is kept, when it was
+        already automatic, when the method changed, or when the oblique angle was
+        measured under another rotation than the one the page ends up with. The other
+        part keeps its mode and value.
 
         Args:
             page_id: The page.
@@ -175,7 +179,7 @@ class Settings(BaseModel):
             self.params[page_id] = self._made_automatic(current, part)
 
     def _made_automatic(self, params: Params, part: Detection) -> Params:
-        """Return a copy with one part automatic; see ``request_detection``."""
+        """Return a copy with one part automatic; see :meth:`request_detection`."""
         if part is Detection.OBLIQUE:
             restored = (
                 params.with_detected_oblique() if params.is_oblique_manual() else None
@@ -200,7 +204,7 @@ class Settings(BaseModel):
         Args:
             page_id (PageId): The page the parameters were computed for.
             expected (Params): The parameters the computation started from, as
-                ``get_params`` returned them.
+                :meth:`get_params` returned them.
             params (Params): The computed parameters.
 
         Returns:
@@ -302,7 +306,7 @@ class Settings(BaseModel):
         """Copy the chosen parts of a page's parameters to other pages.
 
         A manual part is copied as it is. An automatic one is not: each target
-        uses its own, as after ``request_detection``. A part that is not chosen
+        uses its own, as after :meth:`request_detection`. A part that is not chosen
         stays as the target has it.
 
         Args:

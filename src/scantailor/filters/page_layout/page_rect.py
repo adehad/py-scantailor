@@ -20,14 +20,14 @@ from scantailor.filters.page_layout.params import ContentRect, Params
 
 MM_PER_INCH = 25.4
 
-# Tolerance below which a margin distance is treated as no space at all.
 _MIN_SPACE_PX = 1.0
+"""Margin distance below which there is no space at all."""
 
-# Half extent of the stand-in rectangle used when no content was found.
 _EMPTY_CONTENT_HALF_EXTENT_PX = 0.01
+"""Half extent of the stand-in rectangle used when no content was found."""
 
-# Auto alignment snaps to a side when the other side has this many times more room.
 _AUTO_ALIGN_RATIO = 3
+"""How many times more room one side needs for auto alignment to snap to the other."""
 
 
 def adapt_content_rect(xform: ImageTransformation, content_rect: Rect) -> Rect:

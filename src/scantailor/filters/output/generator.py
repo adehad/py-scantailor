@@ -88,25 +88,30 @@ from .raster import (
 from .render_params import RenderParams
 from .split_output import SplitImages, split_mixed_output
 
-# Receives the illumination-normalised gray page and returns the page's
-# dewarper, or None when no usable distortion model can be built from it.
 DewarperFactory = Callable[[NDArray[np.uint8]], CylindricalSurfaceDewarper | None]
+"""Receives the illumination-normalised gray page and returns its dewarper.
+
+It returns None when no usable distortion model can be built from the page.
+"""
+
 DewarperSource = CylindricalSurfaceDewarper | DewarperFactory
 _DEWARPING_ERRORS = (ValueError, ArithmeticError, np.linalg.LinAlgError, IndexError)
 _POST_DESKEW_MODES = frozenset({DewarpingMode.MANUAL, DewarpingMode.MARGINAL})
 _MASK_ON = 255
 _WHITE = 255
 
-# Window side and polynomial degree of the smoothing before binarisation, by the
-# smaller output DPI: (largest DPI of the band, window, degree).
 _SMOOTHING_BANDS = ((200, 5, 3), (400, 7, 4), (800, 11, 4))
+"""Smoothing before binarisation by the smaller output DPI, finest band last.
+
+Each entry is the largest DPI of the band, the window side and the polynomial degree.
+"""
+
 _SMOOTHING_ABOVE_BANDS = (11, 2)
-# Least paper kept around the content for black and white output, in pixels.
+"""Window side and polynomial degree above the last of :data:`_SMOOTHING_BANDS`."""
+
 _CONTENT_MARGIN = 40
-# Upstream morphologicalSmoothInPlace, in its order, each applied in all four
-# directions: X black, space white, ? either, - black made white, + white made
-# black. The first three remove bumps one pixel high and one to three long,
-# shortest first; the rest fill notches of the same size.
+"""Least paper kept around the content for black and white output, in pixels."""
+
 _EDGE_SMOOTHING_PATTERNS = (
     ("XXX", " - ", "   "),
     ("X ?", "X  ", "X- ", "X- ", "X  ", "X ?"),
@@ -115,32 +120,45 @@ _EDGE_SMOOTHING_PATTERNS = (
     ("XX?", "XX ", "X+ ", "X+ ", "XX ", "XX?"),
     ("   ", "X+X", "XXX"),
 )
+"""Patterns that smooth the edges of ink, applied in order and in all directions.
+
+They are those of upstream's ``morphologicalSmoothInPlace``: X black, space white, ?
+either, - black made white, + white made black. The patterns with - remove bumps one
+pixel high and one to three long, shortest first. Those with + fill notches of the same
+sizes, longest first.
+"""
+
 _BILEVEL_GRAY_SPLIT = 128
 _COLOR_CHANNELS = 3
-# Bytes per pixel a strip of a mixed page takes while its text is drawn: the
-# composed strip and the masks of each colour change. No less than the kernels
-# in ``mixed`` take for strips of their own, or these would be cut up again on
-# further threads.
 _COMPOSE_BYTES_PER_PIXEL = 9
+"""Bytes per pixel a strip of a mixed page takes while its text is drawn.
 
-# Settings that do not change the ink after despeckling, the ink before it, the
-# gray page and picture mask before binarising, the skew left after dewarping,
-# and the page curves. Leaving one out only costs a recomputation, while listing
-# one that matters shows the user a stale page. Each step's list holds all of the
-# list of the step after it, so a kept result always comes with the ones it was
-# made from. Only the picture mask reads ``picture_shape``, which ``start``
-# compares for it separately.
+They are the composed strip and the masks of each colour change. It is no less than the
+kernels in :mod:`~scantailor.filters.output.mixed` take for strips of their own, or
+these would be cut up again on further threads.
+"""
+
 _UNREAD_THROUGH_DESPECKLING = {
     "picture_shape": True,
     "picture_zones": True,
     "auto_picture_zones_shape": True,
     "fill_zones": True,
 }
+"""Settings that do not change the ink after despeckling.
+
+Leaving one out only costs a recomputation, while listing one that matters shows the
+user a stale page. The list of a step holds all of the list of the step after it, so a
+kept result always comes with the ones it was made from. Only the picture mask reads
+``picture_shape``, which :meth:`OutputSteps.start` compares for it separately.
+"""
+
 _UNREAD_BEFORE_DESPECKLING = {
     **_UNREAD_THROUGH_DESPECKLING,
     "despeckle_level": True,
     "despeckle_factor": True,
 }
+"""Settings that do not change the ink before despeckling."""
+
 _UNREAD_BEFORE_BINARISING = {
     **_UNREAD_BEFORE_DESPECKLING,
     "binarization": {
@@ -157,8 +175,8 @@ _UNREAD_BEFORE_BINARISING = {
         "morphological_smoothing",
     },
 }
-# ``fill_margins`` is not here, because with it on a page without content is
-# left blank before its curves are looked for.
+"""Settings that do not change the gray page and picture mask before binarising."""
+
 _UNREAD_BY_POST_DESKEW = {
     **_UNREAD_BEFORE_DESPECKLING,
     "binarization": {
@@ -181,50 +199,64 @@ _UNREAD_BY_POST_DESKEW = {
     },
     "dewarping": {"post_deskew_angle"},
 }
+"""Settings that do not change the skew left after dewarping.
+
+``fill_margins`` is not here, because with it on a page without content is left blank
+before its curves are looked for.
+"""
+
 _UNREAD_BY_DETECTION = {**_UNREAD_BY_POST_DESKEW, "depth_perception": True}
+"""Settings that do not change the page curves."""
 
 
 @dataclass
 class OutputSteps:
-    """What a render works out on the way, for a later render to start from.
-
-    Attributes:
-        inputs: Names the page, its pixels and its geometry by value.
-        params: The output parameters.
-        black_on_white: The measured polarity; None when it was not needed.
-        view: The page at output resolution in the scan's colours, before Output
-            changes it. None when neither the output nor the view's tabs took it.
-        gray_view: The same resampled from the scan's gray; None when the output
-            takes the colours. It is all of the sheet, or the part ``cut`` names.
-        cut: The sheet ``gray_view`` was cut from; None when it is whole.
-        detected: The page curves automatic or marginal dewarping found, None in
-            place of the model when there are none, with the metrics of
-            automatic dewarping. None when nothing was detected.
-        post_deskew_angle: The skew measured after dewarping; None before that.
-        gray: Black and white output only: the gray page that is binarised, of
-            the size of ``gray_view``.
-        was_dewarped: True when ``gray`` and ``ink`` are dewarped.
-        keep: The dewarped mask of the kept area that goes with ``gray``; None
-            when it was not dewarped or all is kept.
-        picture: Mixed output only: the detected picture mask.
-        ink: The binary page before despeckling, not set where there is ink.
-        despeckled: The same after despeckling; None when despeckling is off.
-    """
+    """What a render works out on the way, for a later render to start from."""
 
     inputs: Hashable
+    """Names the page, its pixels and its geometry by value."""
     params: Params
+    """The output parameters."""
     black_on_white: bool | None = None
+    """The measured polarity; None when it was not needed."""
     view: NDArray[np.uint8] | None = None
+    """The page at output resolution in the scan's colours, before Output changes it.
+
+    None when neither the output nor the view's tabs took it.
+    """
     gray_view: NDArray[np.uint8] | None = None
+    """The page at output resolution, resampled from the scan's gray.
+
+    It is all of the sheet, or the part :attr:`cut` names. None when the output takes
+    the colours.
+    """
     cut: SheetCut | None = None
+    """The sheet :attr:`gray_view` was cut from; None when it is whole."""
     detected: tuple[DistortionModel | None, DewarpMetrics | None] | None = None
+    """The page curves automatic or marginal dewarping found.
+
+    They come with the metrics of automatic dewarping. None stands in place of the model
+    when there are no curves, and for all of it when nothing was detected.
+    """
     post_deskew_angle: float | None = None
+    """The skew measured after dewarping; None before that."""
     gray: NDArray[np.uint8] | None = None
+    """The gray page that is binarised, of the size of :attr:`gray_view`.
+
+    Only black and white output has it.
+    """
     was_dewarped: bool = False
+    """True when :attr:`gray` and :attr:`ink` are dewarped."""
     keep: PackedMask | None = None
+    """The dewarped mask of the kept area that goes with :attr:`gray`; None when it was
+    not dewarped or all is kept.
+    """
     picture: PackedMask | None = None
+    """The detected picture mask; only mixed output has it."""
     ink: PackedMask | None = None
+    """The binary page before despeckling, not set where there is ink."""
     despeckled: PackedMask | None = None
+    """The binary page after despeckling; None when despeckling is off."""
 
     def start(self, params: Params, area: SheetArea | None = None) -> OutputSteps:
         """Return the steps a render of the same inputs with ``params`` can skip.
@@ -276,55 +308,60 @@ class OutputSteps:
 
 @dataclass
 class OutputResult:
-    """Result of output generation.
-
-    Attributes:
-        image: The output image, uint8, 2-D gray or BGR(A) like the input.
-        is_binary: True when every pixel is 0 or 255 in a single channel.
-        was_dewarped: True when the dewarper was applied.
-        picture_mask: Mixed mode only; True where the output keeps the original
-            gray levels or colours instead of black and white. None otherwise.
-        ink_mask: Mixed mode with binarisation only; True where text ink is
-            drawn. None otherwise.
-        split: Layers of the page when split output is on, always with black
-            text on a white page whatever ``black_on_white`` says; None otherwise.
-        despeckle_source: Only when asked for with ``keep_despeckle_source`` and
-            the page is binarised: the page just before despeckling, whatever
-            the despeckle level, not set where there is text ink. None otherwise.
-        auto_picture_zones: Mixed mode only: the auto picture zones that replace
-            the page's stored ones, in the coordinates of the input image; empty
-            when the page should have none. None when the stored ones stay.
-    """
+    """Result of output generation."""
 
     image: NDArray[np.uint8]
+    """The output image, uint8, 2-D gray or BGR(A) like the input."""
     is_binary: bool = False
+    """True when every pixel is 0 or 255 in a single channel."""
     was_dewarped: bool = False
+    """True when the dewarper was applied."""
     picture_mask: NDArray[np.bool_] | None = None
+    """True where the output keeps the original gray levels or colours.
+
+    None in any mode but mixed, where the rest is black and white.
+    """
     ink_mask: NDArray[np.bool_] | None = None
+    """True where text ink is drawn; None unless the mode is mixed with binarisation."""
     split: SplitImages | None = None
+    """Layers of the page when split output is on; None otherwise.
+
+    They have black text on a white page whatever
+    :attr:`~scantailor.filters.output.params.Params.black_on_white` says.
+    """
     despeckle_source: PackedMask | None = None
+    """The page just before despeckling, not set where there is text ink.
+
+    It is the same whatever the despeckle level. None unless ``keep_despeckle_source``
+    asked for it and the page is binarised.
+    """
     auto_picture_zones: tuple[Zone, ...] | None = None
+    """The auto picture zones that replace the page's stored ones.
+
+    They are in the coordinates of the input image, and empty when the page should have
+    none. None when the stored ones stay, and in any mode but mixed.
+    """
 
 
 @dataclass(frozen=True)
 class _PageLayout:
-    """Where the page and its kept content lie in the image.
-
-    Attributes:
-        page_outline: The page outline as given, or None.
-        page: The page, or None when it covers the image.
-        keep: The pixels that are kept; everything else gets the margin colour.
-            None when nothing is to be filled.
-        normalized: Illumination-normalised gray of the page, already computed
-            (for instance before dewarping); None to compute it when needed.
-        cut: The sheet the image was cut from; None when it is a whole sheet.
-    """
+    """Where the page and its kept content lie in the image."""
 
     page_outline: Polygon | None
+    """The page outline as given, or None."""
     page: Area | None
+    """The page, or None when it covers the image."""
     keep: Area | None
+    """The pixels that are kept; everything else gets the margin colour.
+
+    None when nothing is to be filled.
+    """
     normalized: NDArray[np.uint8] | None = None
+    """Illumination-normalised gray of the page, already computed (for instance before
+    dewarping); None to compute it when needed.
+    """
     cut: SheetCut | None = None
+    """The sheet the image was cut from; None when it is a whole sheet."""
 
     def draw_page(self) -> NDArray[np.bool_] | None:
         """Return the mask of the page, or None when it covers the image."""
@@ -460,7 +497,8 @@ def generate_output(
     Args:
         image (numpy.ndarray of numpy.uint8):
             Input image, 2-D gray or BGR(A) colour. Not modified. Its gray is
-            all that is read unless ``RenderParams.takes_color``.
+            all that is read unless
+            :attr:`~scantailor.filters.output.render_params.RenderParams.takes_color`.
         params (scantailor.filters.output.params.Params): Output parameters.
         dewarper (Any): The page's dewarper, or a function
             that builds it from the illumination-normalised gray page. Used
@@ -481,7 +519,7 @@ def generate_output(
             means the whole image is page.
         picture_zones (Sequence[Zone]): Picture zones, used by mixed mode. Auto
             zones count only while ``params`` say they are up to date; see
-            ``OutputResult.auto_picture_zones``.
+            :attr:`OutputResult.auto_picture_zones`.
         fill_zones (Sequence[Zone]): Fill zones, painted with their own colour
             after everything else.
         keep_despeckle_source (bool): Also return the page as it was before
@@ -496,7 +534,7 @@ def generate_output(
         steps (OutputSteps | None): Results to take over where they are set, and
             the place to leave this render's. They stay in memory with it.
         cut (scantailor.core.sheet_area.SheetCut | None): The sheet when ``image``
-            is only the part of it that ``black_and_white_area`` gives; None when
+            is only the part of it that :func:`black_and_white_area` gives; None when
             ``image`` is all of it.
 
     Returns:
@@ -657,21 +695,18 @@ class _PageGeometry:
     """The page's pixels and every mask derived from its geometry.
 
     All of it is on one pixel grid: the input image's, or the dewarped one.
-
-    Attributes:
-        image: Pixels the output stages work on.
-        layout: Page and fill areas.
-        picture_layers: Manual picture zones by layer; None unless the output is
-            mixed.
-        fill_zones: Fill zones to paint on the result.
-        was_dewarped: True once the grid is the dewarped one.
     """
 
     image: NDArray[np.uint8]
+    """Pixels the output stages work on."""
     layout: _PageLayout
+    """Page and fill areas."""
     picture_layers: PictureLayers | None
+    """Manual picture zones by layer; None unless the output is mixed."""
     fill_zones: tuple[_FillArea, ...]
+    """Fill zones to paint on the result."""
     was_dewarped: bool = False
+    """True once the grid is the dewarped one."""
 
     @classmethod
     def build(
@@ -773,15 +808,14 @@ def _fill_areas(zones: Sequence[Zone], shape: tuple[int, int]) -> tuple[_FillAre
 
 @dataclass(frozen=True)
 class _Warp:
-    """The dewarping of a page and the rotation after it, for its pixels and masks.
-
-    Attributes:
-        maps: Where each output pixel comes from, for ``remap_with_maps``.
-        angle: Rotation after dewarping in degrees, positive clockwise.
-    """
+    """The dewarping of a page and the rotation after it, for its pixels and masks."""
 
     maps: tuple[NDArray[np.float32], NDArray[np.float32]]
+    """Where each output pixel comes from, for
+    :func:`~scantailor.dewarping.raster_dewarper.remap_with_maps`.
+    """
     angle: float
+    """Rotation after dewarping in degrees, positive clockwise."""
 
     @classmethod
     def build(
@@ -969,15 +1003,12 @@ def _apply_post_deskew(
 
 @dataclass(frozen=True)
 class _InkColors:
-    """What colour segmentation paints a binarised page's ink from.
-
-    Attributes:
-        page: Colour page from ``_segmentation_source``.
-        layout: Page and fill areas of that page.
-    """
+    """What colour segmentation paints a binarised page's ink from."""
 
     page: NDArray[np.uint8]
+    """Colour page from :func:`_segmentation_source`."""
     layout: _PageLayout
+    """Page and fill areas of that page."""
 
 
 def _binarization_gray(
@@ -1028,7 +1059,7 @@ def _binarized_and_cropped(
     """Binarise a gray page and fill what lies outside the kept area.
 
     Args:
-        gray (numpy.ndarray of numpy.uint8): Page from ``_binarization_gray``.
+        gray (numpy.ndarray of numpy.uint8): Page from :func:`_binarization_gray`.
         keep (PolygonArea | PackedMask | None): The pixels that are
             kept; None keeps them all.
         params (scantailor.filters.output.params.Params): Output parameters.
@@ -1123,7 +1154,7 @@ def _colored_binary_output(
 
     Args:
         color_page (numpy.ndarray of numpy.uint8):
-            Colour source from ``_segmentation_source``.
+            Colour source from :func:`_segmentation_source`.
         binary (numpy.ndarray of numpy.uint8): Despeckled binary page in black-on-white
             polarity, 0 is ink.
         params (scantailor.filters.output.params.Params): Output parameters.
@@ -1222,18 +1253,14 @@ def _generate_grayscale_output(
 
 @dataclass(frozen=True)
 class _MixedParts:
-    """What a mixed page is composed from.
-
-    Attributes:
-        layer: Picture layer from ``build_mixed_layer``.
-        binary: The whole page binarised, pictures included, 0 is ink; not
-            despeckled.
-        text_region: True where the output is binarised.
-    """
+    """What a mixed page is composed from."""
 
     layer: NDArray[np.uint8]
+    """Picture layer from :func:`~scantailor.filters.output.mixed.build_mixed_layer`."""
     binary: NDArray[np.uint8]
+    """The whole page binarised, pictures included, 0 is ink; not despeckled."""
     text_region: NDArray[np.bool_]
+    """True where the output is binarised."""
 
 
 def _mixed_parts(
@@ -1245,16 +1272,17 @@ def _mixed_parts(
 ) -> _MixedParts:
     """Binarise a mixed page and find its pictures.
 
-    Picture regions come from free-form detection (see ``PictureShapeOptions``)
-    and from picture zones, whose layers add to, remove from or invert the
-    detected picture mask; rectangular detection arrives as auto zones.
+    Picture regions come from free-form detection (see
+    :class:`~scantailor.filters.output.picture_shape.PictureShapeOptions`) and from
+    picture zones, whose layers add to, remove from or invert the detected picture mask;
+    rectangular detection arrives as auto zones.
 
     Args:
         page (_PageGeometry): The page with its rasterised picture zones.
         params (scantailor.filters.output.params.Params): Output parameters.
         render (RenderParams): Flags derived from ``params``.
         dbg (DebugImages | None): Receives each step's image.
-        steps (OutputSteps | None): As for ``generate_output``.
+        steps (OutputSteps | None): As for :func:`generate_output`.
 
     Returns:
         _MixedParts: The parts, in black-on-white polarity.
@@ -1306,7 +1334,7 @@ def _binary_and_pictures(
         render (RenderParams): Flags derived from ``params``.
         layout (_PageLayout): Page and fill areas.
         dbg (DebugImages | None): Receives each step's image.
-        steps (OutputSteps | None): As for ``generate_output``.
+        steps (OutputSteps | None): As for :func:`generate_output`.
 
     Returns:
         tuple[numpy.ndarray of numpy.uint8, numpy.ndarray of numpy.bool]: The
@@ -1361,7 +1389,7 @@ def _composed_mixed(
         keep_despeckle_source (bool): Keep the text before despeckling in the
             result.
         dbg (DebugImages | None): Receives the coloured ink and the page.
-        steps (OutputSteps | None): As for ``generate_output``.
+        steps (OutputSteps | None): As for :func:`generate_output`.
 
     Returns:
         OutputResult: The page in black-on-white polarity, its margins not
@@ -1398,7 +1426,7 @@ def _finish_mixed(
     the filling colour says so.
 
     Args:
-        image (numpy.ndarray of numpy.uint8): Page from ``_composed_mixed``.
+        image (numpy.ndarray of numpy.uint8): Page from :func:`_composed_mixed`.
         params (scantailor.filters.output.params.Params): Output parameters.
         render (RenderParams): Flags derived from ``params``.
         layout (_PageLayout): Page and fill areas.
@@ -1422,7 +1450,8 @@ def _compose_text(
     """Put the page's ink, black or coloured, over the picture layer.
 
     Args:
-        layer (numpy.ndarray of numpy.uint8): Picture layer from ``build_mixed_layer``.
+        layer (numpy.ndarray of numpy.uint8): Picture layer from
+            :func:`~scantailor.filters.output.mixed.build_mixed_layer`.
         ink (numpy.ndarray of numpy.bool): Despeckled ink of the whole page, pictures
             included; colour segmentation sees all of it and the text region
             then limits where it is drawn.
@@ -1629,17 +1658,20 @@ def _margin_color(
     return _per_channel(255 if wants_white else 0, image)
 
 
-# C++ hard-bounds the adjusted Otsu threshold so that a page whose content is
-# all masked out does not turn entirely black or white.
 _OTSU_BOUNDS = (30, 225)
+"""Least and greatest adjusted Otsu threshold.
 
-# Methods that take the Wolf coefficient and bounds of the options.
+C++ bounds it so that a page whose content is all masked out does not turn entirely
+black or white.
+"""
+
 _WOLF_FAMILY = {
     BinarizationMethod.WOLF: binarize_wolf,
     BinarizationMethod.FOX: binarize_fox,
     BinarizationMethod.WINDOW: binarize_window,
     BinarizationMethod.GRAD: binarize_grad,
 }
+"""Methods that take the Wolf coefficient and bounds of the options."""
 
 
 def _binarize(
@@ -1652,7 +1684,7 @@ def _binarize(
 
     The threshold adjustment shifts the global Otsu threshold (clamped to
     30..225) and is the ``delta`` of the local methods, each of which applies it
-    as described in ``scantailor.imageproc.binarize``.
+    as described in :mod:`scantailor.imageproc.binarize`.
 
     Args:
         gray (numpy.ndarray of numpy.uint8): 2-D gray image. Not modified.
@@ -1721,7 +1753,7 @@ def _despeckle(
         params (scantailor.filters.output.params.Params): Hold the strength, 0
             for off, and the resolution, whose smaller axis sets the thresholds.
         dbg (DebugImages | None): Receives the despeckler's steps and its result.
-        steps (OutputSteps | None): As for ``generate_output``.
+        steps (OutputSteps | None): As for :func:`generate_output`.
 
     Returns:
         numpy.ndarray of numpy.uint8: Despeckled binary image.

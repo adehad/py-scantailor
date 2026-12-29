@@ -27,19 +27,16 @@ _DEFAULT_TOLERANCE = 0.1
 
 @dataclass(frozen=True)
 class SelectContentImport:
-    """What a ``<select-content>`` element holds.
-
-    Attributes:
-        page_detection_box (tuple[float, float]): Width and height in millimetres
-            of the box page detection looks for.
-        page_detection_tolerance (float): How far a detected page may deviate
-            from that box, as a fraction.
-        entries (list[StageParamsEntry]): Stored parameters, one per page.
-    """
+    """What a ``<select-content>`` element holds."""
 
     page_detection_box: tuple[float, float]
+    """Width and height in millimetres of the box page detection looks for."""
     page_detection_tolerance: float
+    """How far a detected page may deviate from :attr:`page_detection_box`, as
+    a fraction.
+    """
     entries: list[StageParamsEntry]
+    """Stored parameters, one per page."""
 
 
 def read_select_content(

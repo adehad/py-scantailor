@@ -4,34 +4,34 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict
 
-# Outline coordinates are pixels; anything below this is float noise.
 _OUTLINE_TOLERANCE_PX = 1e-3
+"""Difference in pixels between outline coordinates that counts as float noise."""
 
-# Fields that say how an angle was found and so never change a picture made with it.
 DETECTION_SETTINGS = frozenset({"dpi", "measures_polarity", "content_based"})
+"""Fields that say how an angle was found and so never change a picture made with it."""
 
 
 class Dependencies(BaseModel):
-    """Upstream geometry and settings a detected skew angle depends on.
-
-    Attributes:
-        page_outline: Polygon of the page, in oriented source pixels, as left
-            by Page Split; empty when unknown.
-        rotation_degrees: Orthogonal rotation applied by Fix Orientation.
-        dpi: Resolution the page was taken to have; None when unknown.
-        measures_polarity: Whether a page of light content on dark was looked
-            for and inverted; None when unknown.
-        content_based: Whether the page content, not the top page edge, gave the
-            rotation; None when unknown. ``Filter`` records and compares it.
-    """
+    """Upstream geometry and settings a detected skew angle depends on."""
 
     model_config = ConfigDict(frozen=True)
 
     page_outline: tuple[tuple[float, float], ...] = ()
+    """Polygon of the page, in oriented source pixels, as left by Page Split; empty when
+    unknown.
+    """
     rotation_degrees: int = 0
+    """Orthogonal rotation applied by Fix Orientation."""
     dpi: int | None = None
+    """Resolution the page was taken to have; None when unknown."""
     measures_polarity: bool | None = None
+    """Whether a page of light content on dark was looked for and inverted; None when
+    unknown.
+    """
     content_based: bool | None = None
+    """Whether the page content, not the top page edge, gave the rotation; None when
+    unknown. :class:`~scantailor.filters.deskew.filter.Filter` records and compares it.
+    """
 
     @classmethod
     def of(

@@ -32,8 +32,10 @@ from .print_edges import ends_inside_the_paper
 
 Line = tuple[tuple[float, float], tuple[float, float]]
 
-# A fold lies within this share of the half width from the middle of a spread.
 _FOLD_LIMIT = 0.6
+"""Greatest distance of a fold from the middle of a spread, as a share of the half
+width.
+"""
 
 WORKING_DPI = 100
 _LINE_THICKNESS = 5.0
@@ -41,28 +43,38 @@ _MAX_ANGLE = 7.0
 _ANGLE_STEP = 0.25
 _MARGIN_MM = 3.5
 _MM_PER_INCH = 25.4
-# Smallest averaging box when reducing to 100 dpi: 5 pixels at 300 dpi. A box
-# of 5 source pixels at any resolution would blur a 100 dpi scan over 5 working
-# pixels, which joins letters stacked down a column across the gaps between
-# lines into one long stroke.
 _SMOOTHING_MM = 5.0 / 300.0 * _MM_PER_INCH
+"""Smallest averaging box when reducing to 100 dpi, 5 pixels at 300 dpi.
+
+A box of 5 source pixels at any resolution would blur a 100 dpi scan over 5 working
+pixels, which joins letters stacked down a column across the gaps between lines into one
+long stroke.
+"""
+
 _WIDE_WINDOW = np.ones((1, 11), np.uint8)
 _TALL_WINDOW = np.ones((11, 1), np.uint8)
 _GAP_CLOSING_HEIGHT = 19
 _MIN_QUALITY_FACTOR = 1.8
 _MIN_WEIGHTED_LEVEL = 1
-# Farthest the middle of a line moves while it descends into its valley, and
-# again while it is centred on the valley's floor, so up to twice this in all;
-# more than half the width of a dark spine shadow. Its ends may move up to
-# twice as far again while the line turns.
 _VALLEY_REACH_MM = 15.0
-# Gray levels the column means must rise on both sides of a valley bottom for
-# it to count as a dip; a flat scanner bed varies by well under one level.
+"""Farthest the middle of a line moves while it descends into its valley.
+
+It may move as far again while it is centred on the valley's floor, so up to twice this
+in all; that is more than half the width of a dark spine shadow. Its ends may move up to
+twice as far again while the line turns.
+"""
+
 _MIN_VALLEY_DEPTH = 8.0
-# Column means within this many gray levels of the lowest form the bottom.
+"""Gray levels the column means must rise on both sides of a valley bottom.
+
+It is not a dip otherwise; a flat scanner bed varies by well under one level.
+"""
+
 _VALLEY_FLOOR_TOLERANCE = 0.5
-# Width in pixels of upstream's red lines in the debug image.
+"""Gray levels from the lowest column mean within which means form the bottom."""
+
 _VECTOR_LINE_WIDTH = 3.0
+"""Width in pixels of upstream's red lines in the debug image."""
 
 
 @dataclass(frozen=True)
@@ -230,7 +242,7 @@ def _to_valley_bottom(
     because the detector can find a line on the flank of a wide shadow at its
     steepest angle, and an end of it then lies more than ``reach`` from the
     bottom. The bottom of the valley is then the middle
-    of the parallel shifts whose means lie within ``_VALLEY_FLOOR_TOLERANCE``
+    of the parallel shifts whose means lie within :data:`_VALLEY_FLOOR_TOLERANCE`
     of the lowest. A line on the edge of the scanner bed, where the dark side
     runs flat to the image border or past ``reach``, is not in a valley and
     stays where it is.
@@ -245,7 +257,7 @@ def _to_valley_bottom(
     Returns:
         tuple[tuple[float, float], tuple[float, float]]: The moved line with
         its ends at the same y as before; the line unchanged when the valley
-        is shallower than ``_MIN_VALLEY_DEPTH``.
+        is shallower than :data:`_MIN_VALLEY_DEPTH`.
     """
     rows = np.arange(gray100.shape[0])
 

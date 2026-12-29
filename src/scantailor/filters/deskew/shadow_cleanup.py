@@ -16,23 +16,30 @@ from numpy.typing import NDArray
 from scantailor.core.models import Dpi
 from scantailor.imageproc.row_bands import RowBand, map_row_strips
 
-# Resolution below which no further halving is done; the brick is defined at
-# 150 DPI and scaled to the reduced resolution.
 _REDUCE_WHILE_AT_LEAST_DPI = 200
+"""Resolution below which the page is not halved further."""
+
 _BRICK_DPI = 150
+"""Resolution the brick is defined at. It is scaled to the reduced one."""
+
 _BRICK_WIDTH_AT_BRICK_DPI = 200
 _BRICK_HEIGHT_AT_BRICK_DPI = 14
 _MIN_BRICK_PX = 1
-# Less than the height of an x in 6 point type.
 _SHORTEST_LETTER_INCHES = 1 / 40
-# Rows labelled at a time, in heights of the shortest letter.
+"""Height of the shortest letter, less than an x in 6 point type."""
+
 _LABELLED_LETTERS = 8
+"""Rows labelled at a time, in heights of the shortest letter."""
+
 _INK = 0
 _WHITE = 255
-# Bytes of temporaries per pixel of a strip: the labels under the shadow at
-# most, and the mask of the touched pixels.
 _MARK_BYTES_PER_PIXEL = 5
+"""Bytes of temporaries per pixel of a strip for the labels under the
+shadow, at most.
+"""
+
 _WHITEN_BYTES_PER_PIXEL = 1
+"""Bytes per pixel of a strip for the mask of the touched pixels."""
 
 
 def remove_horizontal_shadows(binary: NDArray[np.uint8], dpi: Dpi) -> NDArray[np.uint8]:

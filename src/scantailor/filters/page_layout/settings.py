@@ -19,17 +19,14 @@ MARGIN_SIDES: tuple[str, ...] = ("top", "bottom", "left", "right")
 
 
 class ContentSizeUpdate(NamedTuple):
-    """Outcome of Settings.update_content_size_and_get_aggregate.
-
-    Attributes:
-        params: The page's parameters after the update.
-        aggregate_before: Aggregate hard size before the update.
-        aggregate_after: Aggregate hard size after the update.
-    """
+    """Outcome of :meth:`Settings.update_content_size_and_get_aggregate`."""
 
     params: Params
+    """The page's parameters after the update."""
     aggregate_before: ContentSize
+    """Aggregate hard size before the update."""
     aggregate_after: ContentSize
+    """Aggregate hard size after the update."""
 
     @property
     def aggregate_changed(self) -> bool:
@@ -57,10 +54,10 @@ class Settings(BaseModel):
     _lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
     _frozen_aggregate_mm: ContentSize | None = PrivateAttr(default=None)
     _held_aggregate_mm: ContentSize | None = PrivateAttr(default=None)
-    # What a page's geometry was worked out from, and the parameters that left.
     _geometry_sources: dict[PageId, tuple[object, Params]] = PrivateAttr(
         default_factory=dict
     )
+    """What a page's geometry was worked out from, and the parameters that left."""
     _geometry_updates: int = PrivateAttr(default=0)
     _guides: tuple[Guide, ...] = PrivateAttr(default=())
     _middle_rect_shown: bool = PrivateAttr(default=True)
@@ -214,7 +211,8 @@ class Settings(BaseModel):
         """Hold the aggregate at a size saved earlier, or release it.
 
         Args:
-            size: The size from ``get_frozen_aggregate_hard_size_mm``; None releases.
+            size: The size from :meth:`get_frozen_aggregate_hard_size_mm`; None
+                releases.
         """
         with self._lock:
             self._frozen_aggregate_mm = size
@@ -360,7 +358,7 @@ class Settings(BaseModel):
 
         Args:
             page_id (PageId): The page to look up.
-            source (object): As for ``recording_geometry_source``.
+            source (object): As for :meth:`recording_geometry_source`.
 
         Returns:
             bool: True if the source is the recorded one and the page's

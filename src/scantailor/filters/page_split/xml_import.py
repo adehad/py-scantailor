@@ -35,15 +35,12 @@ _PAGE_LAYOUT_TYPES = {
 
 @dataclass(frozen=True)
 class PageSplitImport:
-    """What a ``<page-split>`` element holds.
-
-    Attributes:
-        default_layout_type (LayoutType): Layout type of images without a record.
-        entries (list[StageParamsEntry]): Stored parameters, one per image.
-    """
+    """What a ``<page-split>`` element holds."""
 
     default_layout_type: LayoutType
+    """Layout type of images without a record."""
     entries: list[StageParamsEntry]
+    """Stored parameters, one per image."""
 
 
 def layout_type_from_string(text: str) -> LayoutType:

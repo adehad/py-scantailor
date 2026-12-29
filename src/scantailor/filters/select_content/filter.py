@@ -60,17 +60,14 @@ def _content_within_page(params: Params) -> bool:
 
 
 class Settled(NamedTuple):
-    """What ``Filter.settle`` left the page with.
-
-    Attributes:
-        params (Params): The page's parameters.
-        page_detected (bool): Whether the page finder ran.
-        content_detected (bool): Whether the content finder ran.
-    """
+    """What :meth:`Filter.settle` left the page with."""
 
     params: Params
+    """The page's parameters."""
     page_detected: bool
+    """Whether the page finder ran."""
     content_detected: bool
+    """Whether the content finder ran."""
 
 
 class Filter:
@@ -267,7 +264,7 @@ class Filter:
     ) -> Params:
         """Detect content and page boundaries where the modes ask for it.
 
-        Takes the arguments of ``settle`` and returns only its parameters.
+        Takes the arguments of :meth:`settle` and returns only its parameters.
 
         Returns:
             Params: The updated parameters.
@@ -301,7 +298,7 @@ class Filter:
         Respects detection modes - only runs auto-detection when mode is AUTO.
         When ``page_outline`` is given, detection also runs only when the
         stored boxes no longer match the outline and modes they were made
-        under (see ``update_needs``); otherwise it runs every time.
+        under (see :meth:`update_needs`); otherwise it runs every time.
         Hand-drawn boxes stay on the content they were drawn around: each is
         worked out from its drawing, so any number of changes of the view (a
         split cutter or the deskew angle moved) and back gives the box that was

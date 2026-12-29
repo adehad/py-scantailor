@@ -33,6 +33,7 @@ class RenderParams:
     """
 
     # Core rendering flags
+
     fill_margins: bool = False
     fill_offcut: bool = False
     fill_outside_page_box: bool = False

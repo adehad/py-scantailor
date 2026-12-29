@@ -21,21 +21,18 @@ class AutoManualMode(Enum):
 
 
 class Params(BaseModel):
-    """Parameters for page split filter.
-
-    Attributes:
-        layout_type: The requested layout type for splitting.
-        page_layout: The detected or manually set page layout.
-        split_line_mode: Whether the split line was auto-detected or manually set.
-        dependencies: What the page layout was computed from; null if unknown.
-    """
+    """Parameters for page split filter."""
 
     model_config = ConfigDict(frozen=True)
 
     layout_type: LayoutType = LayoutType.AUTO_LAYOUT_TYPE
+    """The requested layout type for splitting."""
     page_layout: PageLayout | None = None
+    """The detected or manually set page layout."""
     split_line_mode: AutoManualMode = AutoManualMode.AUTO
+    """Whether the split line was auto-detected or manually set."""
     dependencies: Dependencies = Dependencies()
+    """What the page layout was computed from; null if unknown."""
 
     def with_layout_type(self, layout_type: LayoutType) -> Params:
         """Create a copy with a different layout type."""

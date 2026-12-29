@@ -23,13 +23,10 @@ from .page_layout_estimator import estimate_page_layout
 
 @dataclass(frozen=True)
 class SplitResult:
-    """Result of split detection.
-
-    Attributes:
-        layout (PageLayout): The detected layout, in the pixels of the image given.
-    """
+    """Result of split detection."""
 
     layout: PageLayout
+    """The detected layout, in the pixels of the image given."""
 
 
 def detect_split(
@@ -45,8 +42,9 @@ def detect_split(
     Args:
         image (numpy.ndarray of numpy.uint8):
             (H, W) gray or (H, W, 3 or 4) BGR(A) image.
-        layout_type (LayoutType): Requested layout; ``AUTO_LAYOUT_TYPE`` lets the
-            detector choose.
+        layout_type (LayoutType): Requested layout;
+            :attr:`~scantailor.filters.page_split.layout_type.LayoutType.AUTO_LAYOUT_TYPE`
+            lets the detector choose.
         dpi (Dpi | float): Resolution of the image; a number means the same on
             both axes. The estimator needs square pixels, so an image whose
             axes differ is analysed resampled to the smaller resolution.

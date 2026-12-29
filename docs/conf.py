@@ -62,6 +62,7 @@ nitpick_ignore_regex = [
     (r"py:.*", r"(?!numpy\.)(.*\.)?_\w+(\..*)?"),
     # These modules have no page in the reference.
     (r"py:.*", r"scantailor\.core\.(project_migrations|stage_params)(\..*)?"),
+    (r"py:.*", r"scantailor\.filters\.(deskew\.filter|output\.raster)(\..*)?"),
 ]
 nitpick_ignore = [
     # Classes without a page that annotations name through a TYPE_CHECKING import, which

@@ -17,20 +17,16 @@ from numpy.typing import NDArray
 
 @dataclass(frozen=True)
 class Squeezed:
-    """A mask with each run of equal rows, and of equal columns, held once.
-
-    Attributes:
-        mask (numpy.ndarray of numpy.bool): One row for each run of equal rows
-            and one column for each run of equal columns.
-        row_edges (numpy.ndarray of numpy.int64): First row of each run, then
-            the number of rows of the full mask.
-        column_edges (numpy.ndarray of numpy.int64): First column of each run,
-            then the number of columns of the full mask.
-    """
+    """A mask with each run of equal rows, and of equal columns, held once."""
 
     mask: NDArray[np.bool_]
+    """One row for each run of equal rows and one column for each run of
+    equal columns.
+    """
     row_edges: NDArray[np.intp]
+    """First row of each run, then the number of rows of the full mask."""
     column_edges: NDArray[np.intp]
+    """First column of each run, then the number of columns of the full mask."""
 
 
 def squeeze(mask: NDArray[np.bool_]) -> Squeezed:

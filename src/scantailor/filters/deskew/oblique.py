@@ -29,61 +29,126 @@ from numpy.typing import NDArray
 from scantailor.filters.deskew.params import MAX_OBLIQUE_DEG
 from scantailor.imageproc.skew_finder import pixel_height
 
-# A line end a pixel off at 100 dpi turns a 6 inch column by 0.1 degrees.
 _WORK_DPI = 100
-# A small pixel this light still holds a thin stroke, a sixth of its area.
+"""Resolution the margins are measured at.
+
+At it, a line end one pixel off turns a 6 inch column by 0.1 degrees.
+"""
+
 _INK_BELOW = 215
+"""Gray level below which a pixel of the shrunk page counts as ink.
+
+A small pixel this light still holds a thin stroke, a sixth of its area.
+"""
+
 _HALF_WAY = 127
 
-# Taller marks are rules, drawings and scanner bands, not lines of text.
 _TALLEST_MARK_INCH = 1.3
-# Joins the words of a line, so that letters, which lean in italics, drop out.
-_WORD_GAP_INCH = 0.25
-# The shadow in a book's gutter leaves thin marks that do not stand upright.
-_SHORTEST_LINE_INCH = 0.5
+"""Height above which a mark is no text.
 
-# The ends of a few lines spread over a page line up at some angle by chance.
+Taller marks are rules, drawings and scanner bands.
+"""
+
+_WORD_GAP_INCH = 0.25
+"""Gap that is closed between the words of a line.
+
+Letters, which lean in italics, then drop out.
+"""
+
+_SHORTEST_LINE_INCH = 0.5
+"""Length below which a mark is no line of text.
+
+The shadow in a book's gutter leaves thin marks that do not stand upright.
+"""
+
 _FEWEST_LINES = 8
+"""Fewest lines of text that an angle is measured on.
+
+The ends of a few lines spread over a page line up at some angle by chance.
+"""
 
 _COARSE_STEP = 0.25
 _FINE_STEP = 0.025
-# Angles nearer to the best one than this score high because of it.
 _OTHER_ANGLE = 0.75
-# Line ends in no order also have a best angle, but it hardly beats the others.
-# Fixed-pitch letters put even ragged line ends in some order.
-_BEST_OVER_OTHER_ANGLES = 2.4
-# The middles of centred lines and the level of a page are off by up to this much.
-_MIN_DEGREES = 0.3
+"""Least distance in degrees from the best angle to one it is compared with.
 
-# The strokes of upright body type read up to 0.4 degrees off. That is two thirds
-# of this lean, the least that passes for it. From 24 point up the widening stems of
-# some fonts read further off.
+A nearer angle scores high because of the best one.
+"""
+
+_BEST_OVER_OTHER_ANGLES = 2.4
+"""How many times the score of the other angles the best one must reach.
+
+Line ends in no order also have a best angle, but it hardly beats the others.
+Fixed-pitch letters put even ragged line ends in some order.
+"""
+
+_MIN_DEGREES = 0.3
+"""Least lean, in degrees, that counts.
+
+The middles of centred lines and the level of a page are off by up to this much.
+"""
+
 _LEAST_LEAN_OF_STROKES = 0.6
-# Below this the strokes of body type are too short to read. It is a little under
-# 300, since the size of a scan in metres can put it at 299.
+"""Least lean of the strokes, in degrees, that counts.
+
+The strokes of upright body type read up to 0.4 degrees off, which is two thirds of it.
+From 24 point up the widening stems of some fonts read further off.
+"""
+
 _STROKES_DPI = 295
-# The heights in pixels below hold for this resolution, so a finer page is reduced
-# to it.
+"""Least resolution at which the strokes of body type are tall enough to read.
+
+It is a little under 300, since the size of a scan in metres can put it at 299.
+"""
+
 _FINEST_STROKES_DPI = 300
-# Serifs and the joins of a letter bend the ends of a stroke side, and a bend of
-# one pixel shows over five.
+"""Resolution a finer page is reduced to before its strokes are read.
+
+The stroke heights in pixels hold for it.
+"""
+
 _STROKE_END_PIXELS = 5
-# Fewer rows than this do not tell a lean of a few degrees from none.
+"""Pixels left out at each end of a stroke side.
+
+Serifs and the joins of a letter bend the ends, and a bend of one pixel shows over five.
+"""
+
 _SHORTEST_STROKE_PIXELS = 9
-# Taller sides belong to rules, hatching and table cells. Up to 24 point type has
-# small letters under this height.
+"""Fewest rows of a stroke side that is read.
+
+A shorter one does not tell a lean of a few degrees from none.
+"""
+
 _TALLEST_STROKE_INCH = 0.2
-# Bounds the labels held at once.
+"""Height above which a side belongs to no letter.
+
+Taller sides belong to rules, hatching and table cells. Up to 24 point type has small
+letters under this height.
+"""
+
 _STROKE_BAND_INCH = 0.75
-# A side that leans by another angle than the rest is off by more than this
-# over its height. Whole pixels cost a side that leans alike up to one pixel.
+"""Height of the bands that are labelled one at a time, which bounds the labels held."""
+
 _STROKE_SLACK_PIXELS = 1.5
-# Fewer sides than this are a few marks, not the letters of a page.
+"""How far a side may be off the common lean over its height.
+
+A side that leans by another angle is off by more. Whole pixels cost a side that leans
+alike up to one pixel.
+"""
+
 _FEWEST_STROKE_SIDES = 200
-# The mean of the sides near upright moves the choice of sides, which moves the
-# mean. Letters settle in a few rounds. Handwriting may not, and one round short
-# its mean passes for a lean that the page does not have.
+"""Fewest sides that stand for the letters of a page.
+
+Fewer than this are a few marks.
+"""
+
 _MOST_STROKE_ROUNDS = 20
+"""Most rounds in which the choice of sides is settled.
+
+The mean of the sides near upright moves the choice of sides, which moves the mean.
+Letters settle in a few rounds. Handwriting may not, and one round short its mean passes
+for a lean that the page does not have.
+"""
 
 
 def find_oblique(binary: NDArray[np.uint8], rotation: float, dpi: int) -> float:
@@ -97,8 +162,9 @@ def find_oblique(binary: NDArray[np.uint8], rotation: float, dpi: int) -> float:
 
     Returns:
         float: Lean of the levelled page in degrees, positive when it drifts right
-            going down, as ``ImageTransformation.set_post_oblique`` takes it.
-            Zero when the page is upright or shows too little to tell.
+            going down, as
+            :meth:`~scantailor.core.transformation.ImageTransformation.set_post_oblique`
+            takes it. Zero when the page is upright or shows too little to tell.
     """
     factor = max(1, round(dpi / _WORK_DPI))
     if min(binary.shape) < factor:
@@ -240,7 +306,7 @@ def _lean_of_middles(
             of the page.
 
     Returns:
-        float | None: As ``_lean_of`` returns it.
+        float | None: As :func:`_lean_of` returns it.
     """
     rows, first, runs = np.unique(heights, return_index=True, return_counts=True)
     return _lean_of(0.5 * (starts[first] + stops[first + runs - 1]), rows)

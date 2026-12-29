@@ -29,9 +29,11 @@ from .picture_shape import PictureShape, PictureShapeOptions
 from .splitting_options import SplittingOptions
 
 _MIN_CURVE_POINTS = 2
-# Upstream's Change DPI dialog refuses resolutions outside this range.
 MIN_OUTPUT_DPI = 72
+"""Least resolution that upstream's Change DPI dialog accepts."""
+
 MAX_OUTPUT_DPI = 1200
+"""Greatest resolution that upstream's Change DPI dialog accepts."""
 
 
 class ApplyGroup(Enum):
@@ -47,8 +49,6 @@ class ApplyGroup(Enum):
     PROCESSING = "processing"
 
 
-# Zones, the manual distortion model and every other per-page geometry are
-# deliberately in no group: they only make sense for the page they were drawn on.
 _GROUP_FIELDS: dict[ApplyGroup, tuple[str, ...]] = {
     ApplyGroup.DPI: ("output_dpi",),
     ApplyGroup.COLOR_MODE: (
@@ -63,20 +63,22 @@ _GROUP_FIELDS: dict[ApplyGroup, tuple[str, ...]] = {
     ApplyGroup.DEPTH_PERCEPTION: ("depth_perception",),
     ApplyGroup.PROCESSING: ("black_on_white",),
 }
+"""Fields of :class:`Params` that each group of the "Apply to..." dialog copies.
+
+Zones, the manual distortion model and every other per-page geometry are deliberately in
+no group: they only make sense for the page they were drawn on.
+"""
 
 
 class ZoneOutline(BaseModel):
-    """Vertices of a zone boundary.
-
-    Attributes:
-        points: Control points as (x, y) pairs.
-        is_smooth: True when the boundary is interpolated between the points.
-    """
+    """Vertices of a zone boundary."""
 
     model_config = ConfigDict(frozen=True)
 
     points: tuple[tuple[float, float], ...] = ()
+    """Control points as (x, y) pairs."""
     is_smooth: bool = False
+    """True when the boundary is interpolated between the points."""
 
     def to_spline(self) -> ZoneSpline:
         """Return the boundary as a ZoneSpline."""
@@ -86,13 +88,10 @@ class ZoneOutline(BaseModel):
 
 
 class PictureZoneSpec(ZoneOutline):
-    """A manual picture zone for mixed output.
-
-    Attributes:
-        properties: Which layer of the mixed output the zone edits.
-    """
+    """A manual picture zone for mixed output."""
 
     properties: PictureZoneProperties = Field(default_factory=PictureZoneProperties)
+    """Which layer of the mixed output the zone edits."""
 
     def to_zone(self) -> Zone:
         """Return the zone with the properties it was defined with."""
@@ -100,29 +99,27 @@ class PictureZoneSpec(ZoneOutline):
 
 
 class AutoPictureZones(BaseModel):
-    """What a mixed render settled about a page's auto picture zones.
-
-    Attributes:
-        zones: Zones from rectangular picture detection, in the coordinates of
-            ``Params.picture_zones``; empty when the page has none.
-        picture_shape: The picture shape options of the render. The zones are
-            stored only while the page still has these options.
-    """
+    """What a mixed render settled about a page's auto picture zones."""
 
     model_config = ConfigDict(frozen=True)
 
     zones: tuple[PictureZoneSpec, ...] = ()
+    """Zones from rectangular picture detection; empty when the page has none.
+
+    They are in the coordinates of :attr:`Params.picture_zones`.
+    """
     picture_shape: PictureShapeOptions = Field(default_factory=PictureShapeOptions)
+    """The picture shape options of the render.
+
+    The zones are stored only while the page still has these options.
+    """
 
 
 class FillZoneSpec(ZoneOutline):
-    """A zone painted with a fixed colour.
-
-    Attributes:
-        properties: The colour to paint.
-    """
+    """A zone painted with a fixed colour."""
 
     properties: FillZoneProperties = Field(default_factory=FillZoneProperties)
+    """The colour to paint."""
 
     def to_zone(self) -> Zone:
         """Return the zone with the properties it was defined with."""
@@ -130,17 +127,14 @@ class FillZoneSpec(ZoneOutline):
 
 
 class DistortionModelSpec(BaseModel):
-    """Page curvature given by the page's top and bottom edges.
-
-    Attributes:
-        top: Polyline along the top edge, left to right, as (x, y) pairs.
-        bottom: Polyline along the bottom edge, left to right.
-    """
+    """Page curvature given by the page's top and bottom edges."""
 
     model_config = ConfigDict(frozen=True)
 
     top: tuple[tuple[float, float], ...] = ()
+    """Polyline along the top edge, left to right, as (x, y) pairs."""
     bottom: tuple[tuple[float, float], ...] = ()
+    """Polyline along the bottom edge, left to right."""
 
     def is_defined(self) -> bool:
         """Return True when both edges have at least two points."""
@@ -152,38 +146,6 @@ class DistortionModelSpec(BaseModel):
 class Params(BaseModel):
     """Parameters for output filter.
 
-    Attributes:
-        output_dpi: Resolution for the output image.
-        color_mode: Color mode (B&W, grayscale, or mixed).
-        binarization: Binarization options for B&W conversion.
-        despeckle_level: Noise removal level as the options widget's named
-            step; the nearest step when ``despeckle_factor`` is set.
-        despeckle_factor: Noise removal strength as C++ stores it, 0 for off
-            and 0.5 to 3.5 otherwise; None when the named level says it.
-        black_on_white: True for dark content on a light background. Output
-            inverts a page set to False before processing it and inverts the
-            result back.
-        black_on_white_set_manually: True once the user chose
-            ``black_on_white`` for the page, here or with "Apply to...";
-            detection at Output then no longer changes it.
-        dewarping: Dewarping options for curved page correction.
-        dewarp_min_span_percent: Automatic dewarping refuses a model whose
-            top and bottom curves lie closer together than this share of the
-            content height, in percent, and leaves the page as it is.
-        color_common: Options shared by the grayscale and colour output paths.
-        picture_shape: Automatic picture detection for mixed output.
-        depth_perception: Distance from the camera to the plane through the
-            page's outer edges, from 1 to 3; used by dewarping.
-        distortion_model: Page edges for manual dewarping.
-        picture_zones: Picture zones for mixed output. Zones of the auto
-            category come from rectangular picture detection; editing one makes
-            it manual.
-        auto_picture_zones_shape: The picture shape options the page's auto
-            zones were detected with; None when the page has none. A mixed
-            render detects them again when this differs from ``picture_shape``.
-        fill_zones: Zones painted with a fixed colour.
-        splitting: Saving mixed output as separate layers.
-
     Zones and the distortion model are in the coordinates of the page image
     after orientation fixing, before any crop, rotation or scaling, so they stay
     valid when margins or the output DPI change.
@@ -192,24 +154,64 @@ class Params(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     output_dpi: Dpi = Field(default_factory=lambda: Dpi.uniform(600))
+    """Resolution for the output image."""
     color_mode: ColorMode = ColorMode.BLACK_AND_WHITE
+    """Color mode (B&W, grayscale, or mixed)."""
     binarization: BinarizationOptions = Field(default_factory=BinarizationOptions)
+    """Binarization options for B&W conversion."""
     despeckle_level: DespeckleLevel = DespeckleLevel.CAUTIOUS
+    """Noise removal level as the options widget's named step; the nearest step when
+    :attr:`despeckle_factor` is set.
+    """
     despeckle_factor: float | None = Field(
         default=None, ge=0.0, le=MAX_DESPECKLE_FACTOR
     )
+    """Noise removal strength as C++ stores it, 0 for off and 0.5 to 3.5 otherwise; None
+    when the named level says it.
+    """
     black_on_white: bool = True
+    """True for dark content on a light background.
+
+    Output inverts a page set to False before processing it and inverts the result back.
+    """
     black_on_white_set_manually: bool = False
+    """True once the user chose :attr:`black_on_white` for the page.
+
+    They choose it here or with "Apply to..."; detection at Output then leaves it as it
+    is.
+    """
     dewarping: DewarpingOptions = Field(default_factory=DewarpingOptions)
+    """Dewarping options for curved page correction."""
     dewarp_min_span_percent: int = Field(default=DEFAULT_MIN_SPAN_PERCENT, ge=0, le=100)
+    """Automatic dewarping refuses a model whose top and bottom curves lie closer
+    together than this share of the content height, in percent, and leaves the page as
+    it is.
+    """
     color_common: ColorCommonOptions = Field(default_factory=ColorCommonOptions)
+    """Options shared by the grayscale and colour output paths."""
     picture_shape: PictureShapeOptions = Field(default_factory=PictureShapeOptions)
+    """Automatic picture detection for mixed output."""
     depth_perception: float = Field(default=2.0, ge=1.0, le=3.0)
+    """Distance from the camera to the plane through the page's outer edges, from 1 to
+    3; used by dewarping.
+    """
     distortion_model: DistortionModelSpec = Field(default_factory=DistortionModelSpec)
+    """Page edges for manual dewarping."""
     picture_zones: tuple[PictureZoneSpec, ...] = ()
+    """Picture zones for mixed output.
+
+    Zones of the auto category come from rectangular picture detection; editing one
+    makes it manual.
+    """
     auto_picture_zones_shape: PictureShapeOptions | None = None
+    """The picture shape options the page's auto zones were detected with; None when the
+    page has none. A mixed render detects them again when this differs from
+    :attr:`picture_shape`.
+    """
     fill_zones: tuple[FillZoneSpec, ...] = ()
+    """Zones painted with a fixed colour."""
     splitting: SplittingOptions = Field(default_factory=SplittingOptions)
+    """Saving mixed output as separate layers."""
 
     def with_output_dpi(self, dpi: Dpi) -> Self:
         """Create a copy with different output DPI.

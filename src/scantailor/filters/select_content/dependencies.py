@@ -5,8 +5,8 @@ from pydantic import BaseModel
 
 from .detection import ContentDetectionMode, PageDetectionMode
 
-# Outline coordinates are pixels; anything below this is float noise.
 _OUTLINE_TOLERANCE_PX = 1e-3
+"""Difference in pixels between outline coordinates that counts as float noise."""
 
 
 class Dependencies(BaseModel):
@@ -14,7 +14,7 @@ class Dependencies(BaseModel):
 
     When any of these change, the cached results need to be recomputed.
 
-    ``view_transform`` is not a dependency: it is the 3x3 matrix from the
+    :attr:`view_transform` is not a dependency: it is the 3x3 matrix from the
     source image's pixels to the view the boxes are expressed in, kept so that
     a hand-drawn box can be carried into a changed view. Empty when unknown.
     """

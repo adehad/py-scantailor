@@ -36,8 +36,9 @@ def read_rotations(
 
     Returns:
         list[StageParamsEntry]: One entry per image with a stored rotation or an
-            enabled trim, shaped as ``Settings.dump_params`` writes it; malformed
-            ones are logged and left out.
+            enabled trim, shaped as
+            :meth:`~scantailor.filters.fix_orientation.settings.Settings.dump_params`
+            writes it; malformed ones are logged and left out.
     """
     trims = read_trims(filter_element, context)
     entries: list[StageParamsEntry] = []

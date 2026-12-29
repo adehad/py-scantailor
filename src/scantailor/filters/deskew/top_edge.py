@@ -11,8 +11,9 @@ _MIN_SIDE_PX = 10
 _MAX_SEARCH_ROWS = 200
 _SAMPLE_COLUMNS = 80
 _WINDOW_ROWS = 3
-# A window with this many ink pixels or fewer is light; any other is dark.
 _LIGHT_WINDOW_MAX_INK = 1
+"""Most ink pixels in a window that counts as light; any other is dark."""
+
 _MIN_EDGE_POINTS = 10
 
 

@@ -31,13 +31,15 @@ from .content_finder import paint_outside_darkest
 
 _DETECTION_DPI = 150.0
 _MM_PER_INCH = 25.4
-# A line counts as background when at least this share of it is black.
 _BACKGROUND_SHARE = 0.95
-# An edge stops after more than this many lines in a row that are not
-# background, so that specks of paper-coloured dust on the bed are crossed.
-_MAX_GAP = 10
+"""Least share of black pixels in a line that counts as background."""
 
-# Upstream's debug labels of the binarisations ``_binarisations`` returns, in order.
+_MAX_GAP = 10
+"""Most lines in a row without background that an edge crosses.
+
+It crosses specks of paper-coloured dust on the bed that way.
+"""
+
 _BINARISATION_LABELS = (
     "peakThreshold",
     "OtsuThreshold",
@@ -45,10 +47,13 @@ _BINARISATION_LABELS = (
     "SauvolaThreshold",
     "WolfThreshold",
 )
+"""Upstream's debug labels of what :func:`_binarisations` returns, in order."""
 
-# The C++ defaults of these binarisations, which differ from the Python ones.
 _SAUVOLA_K = 0.34
+"""The C++ default of Sauvola's coefficient, which differs from the Python one."""
+
 _WOLF_K = 0.3
+"""The C++ default of Wolf's coefficient, which differs from the Python one."""
 
 
 def find_page_box(
@@ -63,7 +68,7 @@ def find_page_box(
 ) -> PageBox | None:
     """Find the paper in a scan that shows background around it.
 
-    Without an expected size one adaptive binarisation is used. With one, five
+    Without an expected size one adaptive binarisation is used. With one, several
     binarisations are tried and, separately for the width and the height, the
     one whose result comes closest to the expected size is kept. When that
     leaves the whole image, as on a light background, the box is taken from
@@ -214,7 +219,7 @@ def _closest_to_size(
 def detect_borders(background: NDArray[np.bool_]) -> Rect:
     """Move each side of the image inward across background lines.
 
-    A side stops on the last background line before more than ``_MAX_GAP``
+    A side stops on the last background line before more than :data:`_MAX_GAP`
     lines that are not. The bottom side stops at the top one at the latest.
 
     Args:
@@ -258,9 +263,12 @@ def _last_background_line(
     return edge
 
 
-# Corners as (index of x, index of y, step of x, step of y) into
-# [left, top, right, bottom]; the opposite corner is at (2 - x, 4 - y).
 _CORNERS = ((0, 1, 1, 1), (2, 1, -1, 1), (0, 3, 1, -1), (2, 3, -1, -1))
+"""Corners as (index of x, index of y, step of x, step of y).
+
+The indexes are into [left, top, right, bottom]; the opposite corner is at (2 - x, 4 -
+y).
+"""
 
 
 def fine_tune_corners(
@@ -277,7 +285,7 @@ def fine_tune_corners(
     Args:
         background (numpy.ndarray of numpy.bool): True for black pixels.
         rect (~scantailor.filters.select_content.content_box_finder.Rect): Box
-            found by ``detect_borders``.
+            found by :func:`detect_borders`.
         expected (tuple[int, int] | None): Expected page width and height in
             pixels of ``background``, or None when unknown.
         tolerance (float): A corner stops once the box would be narrower or

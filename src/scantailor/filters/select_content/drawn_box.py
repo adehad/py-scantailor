@@ -8,21 +8,19 @@ from pydantic import BaseModel
 
 from .content_box import ContentBox
 
-# Corners that move by less than this many pixels moved by float noise alone.
 _SAME_PLACE_PX = 1e-3
+"""Distance in pixels below which corners moved by float noise alone."""
 
 
 class DrawnBox(BaseModel):
-    """What the user drew, kept in the view it was drawn in.
-
-    Attributes:
-        box (ContentBox): The content box or page box as drawn, never clipped.
-        view_transform (list[list[float]]): 3x3 matrix from the source image's
-            pixels to the view ``box`` is in; empty when unknown.
-    """
+    """What the user drew, kept in the view it was drawn in."""
 
     box: ContentBox
+    """The content box or page box as drawn, never clipped."""
     view_transform: list[list[float]] = []
+    """3x3 matrix from the source image's pixels to the view :attr:`box` is in; empty
+    when unknown.
+    """
 
     def placed_in(self, view: list[list[float]]) -> Self:
         """Return the drawing with ``view`` recorded, unless it has a view already.
@@ -42,7 +40,7 @@ class DrawnBox(BaseModel):
                 or None when unknown.
 
         Returns:
-            ContentBox: ``box`` itself when it is empty, when either view is
+            ContentBox: :attr:`box` itself when it is empty, when either view is
             unknown or unusable, or when the two views put it in the same place.
         """
         if self.box.is_empty() or not self.view_transform or view is None:

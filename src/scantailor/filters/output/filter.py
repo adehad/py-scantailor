@@ -117,7 +117,7 @@ class Filter:
 
         Stored models are what a switch to manual dewarping starts from and what
         a saved project keeps. A page whose mode has meanwhile changed is left
-        alone, as its model is no longer the one that was generated.
+        alone, as its model is not the one that was generated.
 
         Args:
             page_id (PageId): The page the model was generated for.
