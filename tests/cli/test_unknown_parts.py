@@ -49,3 +49,60 @@ def test_a_saving_command_refuses_until_it_is_forced(
     saved = newer_project.read_text("utf-8")
     assert "bookmarks" not in saved
     assert "sepia" not in saved
+
+
+def _list_stages(project_path: Path, *ids: str) -> None:
+    data = json.loads(project_path.read_text("utf-8"))
+    data["stages"] = [{"id": stage, "version": 1} for stage in ids]
+    project_path.write_text(json.dumps(data), "utf-8")
+
+
+@pytest.mark.parametrize(
+    ("ids", "reason"),
+    [
+        (("st-deskew", "st-split-pages"), "Move Deskew below Split Pages"),
+        (("st-page-numbers",), 'does not have the stage "page numbers"'),
+        ((), "The stage list is empty"),
+    ],
+    ids=["impossible order", "unknown stage", "empty"],
+)
+def test_a_stage_list_that_cannot_run_opens_and_a_run_says_why(
+    ids, reason, project_path, capsys
+):
+    _list_stages(project_path, *ids)
+    before = project_path.read_bytes()
+
+    assert main(["status", str(project_path)]) == ExitCode.OK
+    capsys.readouterr()
+    code = main(["run", str(project_path), "--workers", "1"])
+
+    assert code == ExitCode.PROJECT
+    error = capsys.readouterr().err
+    assert reason in error
+    assert "Traceback" not in error
+    assert project_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("stages", ["broken", [{"id": "st-output"}, {"id": 5}]])
+def test_a_forced_run_stops_at_a_stage_list_it_cannot_read(
+    stages, project_path, capsys
+):
+    data = json.loads(project_path.read_text("utf-8")) | {"stages": stages}
+    project_path.write_text(json.dumps(data), "utf-8")
+    before = project_path.read_bytes()
+
+    code = main(["run", str(project_path), "--workers", "1", "--force"])
+
+    assert code == ExitCode.PROJECT
+    assert "cannot read the stage list" in capsys.readouterr().err
+    assert project_path.read_bytes() == before
+
+
+def test_a_saving_command_needs_no_force_when_it_keeps_the_unknown_stage(project_path):
+    _list_stages(project_path, "st-page-numbers")
+
+    command = ["options", "set", str(project_path), "output_color_mode", "mixed"]
+
+    assert main(command) == ExitCode.OK
+    stages = json.loads(project_path.read_text("utf-8"))["stages"]
+    assert stages == [{"id": "st-page-numbers", "version": 1}]

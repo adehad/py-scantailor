@@ -569,6 +569,8 @@ def plan(order: Sequence[Stage], turned_scans: int = 0) -> Plan:
     Returns:
         Plan: The refusals and the warnings.
     """
+    if not order:
+        return Plan((Finding("The stage list is empty", ()),), ())
     refusals = [*_repeats(order), *_unmet_reads(order)]
     for index, stage in enumerate(order):
         below = order[index + 1 :]

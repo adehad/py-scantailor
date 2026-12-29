@@ -13,8 +13,8 @@ class ExitCode(IntEnum):
     USAGE = 2
     """The command line could not be parsed (argparse's own code)."""
     PROJECT = 3
-    """The project file is missing, unreadable, would be overwritten or would lose parts
-    this version does not know.
+    """The project file is missing, unreadable, would be overwritten, would lose parts
+    this version does not know, or lists stages that cannot run.
     """
     INPUT = 4
     """The source folder or PDF is missing, unreadable or has no pages."""

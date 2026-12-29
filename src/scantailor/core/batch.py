@@ -1543,7 +1543,7 @@ def run_batch(
         BatchResult: Written, failed and never-started pages.
 
     Raises:
-        ValueError: If :func:`~scantailor.core.stages.plan` refuses
+        StageListError: If :func:`~scantailor.core.stages.plan` refuses
             ``stage_list`` for these pages.
     """
     stage_list = tuple(stage_list)
@@ -1810,6 +1810,9 @@ def _split_images(
     listed = substitute_pages(kept, regrown)
     still_listed = set(listed)
     result.replaced = [page for page in kept if page not in still_listed]
+    for page in result.replaced:
+        # The sheets are sized before the project's page list follows.
+        stages.page_layout_filter.settings.invalidate_content_size(page)
     return listed, detected
 
 

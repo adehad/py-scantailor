@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from scantailor.cli.create import create_project
 from scantailor.cli.operations import project_status, set_option
@@ -18,6 +19,7 @@ from scantailor.core.batch import run_batch
 from scantailor.core.models import SubPage
 from scantailor.core.page_source import dpi_overrides_of
 from scantailor.core.project import Project
+from scantailor.core.project_migrations import SPLIT_PAGES
 
 FIXTURE_SCANS = (
     Path(__file__).parents[1] / "fixtures/xml_projects/split_and_mixed/scans"
@@ -108,6 +110,24 @@ def test_run_writes_one_output_for_a_single_page_scan(
     assert project_status(project_path).page_count == 1
 
 
+def test_a_run_without_split_pages_writes_the_whole_scan(spread_project: Path) -> None:
+    run_project(spread_project, max_workers=1)
+    project, stages = load_project(spread_project)
+    project.stages = [stage for stage in project.stages if stage.id != SPLIT_PAGES]
+    save_project(project, stages, spread_project)
+
+    report = run_project(spread_project, max_workers=1)
+
+    assert (report.written, report.failed) == (1, {})
+    assert (Path(report.output_directory) / "spread.tif").is_file()
+    project, stages = load_project(spread_project)
+    (page,) = project.get_pages()
+    content = stages.select_content_filter.get_params(page).content_box
+    with Image.open(page.image_id.file_path) as scan:
+        assert content.width > 0.9 * scan.width
+    assert project.images[0].num_sub_pages == 2
+
+
 def _run_as_one_page_per_scan(project_path: Path) -> None:
     """Save the outputs and records of a batch that never split a spread."""
     project, stages = load_project(project_path)
@@ -158,6 +178,16 @@ def test_a_rerun_of_an_unsplit_project_leaves_only_the_two_halves(
         if record.page.image_id.file_path.name == "spread.tif"
     }
     assert recorded == {SubPage.LEFT_PAGE, SubPage.RIGHT_PAGE}
+
+
+def test_the_halves_of_a_scan_first_run_unsplit_are_not_sized_by_the_whole_scan(
+    spread_project: Path,
+) -> None:
+    _run_as_one_page_per_scan(spread_project)
+    assert run_project(spread_project, max_workers=1).written == 2
+
+    # A run that loads the project anew works the size out from the halves alone.
+    assert run_project(spread_project, max_workers=1).kept == 2
 
 
 @pytest.mark.slow

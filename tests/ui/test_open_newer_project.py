@@ -133,6 +133,30 @@ def test_parts_are_grouped_by_stage_with_what_happens_to_each(qtbot):
     }
 
 
+def test_a_stage_that_saving_keeps_is_not_announced_as_lost(qtbot):
+    part = UnknownPart(Place.UNKNOWN_STAGE, ("text recognition",), count=2, kept=True)
+    dialog = UnknownPartsDialog("book.ScanTailor", [part], "9.0.0")
+    qtbot.addWidget(dialog)
+
+    row = dialog.findChild(QtWidgets.QTreeWidget).topLevelItem(0)
+    assert row.text(1) == "Unknown stage, kept"
+    texts = " ".join(label.text() for label in dialog.findChildren(QtWidgets.QLabel))
+    assert "stay in the file" in texts
+    assert "for good" not in texts
+
+
+def test_kept_and_lost_parts_have_different_texts_and_icons(qtbot):
+    kept = UnknownPart(Place.UNKNOWN_STAGE, ("text recognition",), count=2, kept=True)
+    dialog = UnknownPartsDialog("book.ScanTailor", [kept, *_BOOKMARKS], "9.0.0")
+    qtbot.addWidget(dialog)
+
+    texts = " ".join(label.text() for label in dialog.findChildren(QtWidgets.QLabel))
+    assert "Saving removes the other parts for good." in texts
+    tree = dialog.findChild(QtWidgets.QTreeWidget)
+    kept_row, lost_row = tree.topLevelItem(0), tree.topLevelItem(1).child(0)
+    assert kept_row.icon(1).name() != lost_row.icon(1).name()
+
+
 def test_tooltips_show_markup_from_the_file_as_text(qtbot):
     markup = "<i>x</i>"
     part = UnknownPart(Place.PROJECT, (markup,), Loss.REJECTED_VALUE, markup)

@@ -10,6 +10,8 @@ from enum import IntEnum
 from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 
 if TYPE_CHECKING:
+    from pydantic import BaseModel
+
     from scantailor.filters.deskew.filter import Filter as DeskewFilter
     from scantailor.filters.fix_orientation.filter import Filter as FixOrientationFilter
     from scantailor.filters.output.filter import Filter as OutputFilter
@@ -82,6 +84,11 @@ class StageSequence:
         >>>
         >>> # Get filter by stage
         >>> filter = sequence.filter_at(FilterStage.DESKEW)
+    """
+
+    new_page_params: dict[FilterStage, BaseModel] = field(default_factory=dict)
+    """What the default profile gave every page of a new scan; see
+    :attr:`~scantailor.core.project.Project.new_page_params`.
     """
 
     # Individual filter instances (lazy initialization supported)

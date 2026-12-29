@@ -64,6 +64,10 @@ class Params(BaseModel):
     auto_margins: bool = False
     """If True, margins follow the content's position in the page."""
 
+    def is_measured(self) -> bool:
+        """Tell whether a processing run recorded the page's geometry."""
+        return not (self.content_size_mm.is_empty() and self.page_rect.is_empty())
+
     def hard_width_mm(self) -> float:
         """Calculate total hard width including margins."""
         return (

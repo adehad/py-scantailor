@@ -57,6 +57,7 @@ from scantailor.core.stages import (
     Skew,
     SplitLine,
     Stage,
+    StageListError,
     StageOutput,
     Transformation,
     Turn,
@@ -1066,14 +1067,14 @@ def checked_stages(
         options (PipelineOptions): The stage list and where the run ends.
 
     Raises:
-        ValueError: If :func:`~scantailor.core.stages.plan` refuses the list
+        StageListError: If :func:`~scantailor.core.stages.plan` refuses the list
             for these pages, or the pipeline cannot run a listed stage.
     """
     orientation = sequence.fix_orientation_filter
     turned = sum(map(orientation.turns_or_trims, {page.image_id for page in pages}))
     refusals = plan(options.stages, turned_scans=turned).refusals
     if refusals:
-        raise ValueError(". ".join(refusal.message for refusal in refusals))
+        raise StageListError(". ".join(refusal.message for refusal in refusals))
     return options.running
 
 
@@ -1866,7 +1867,7 @@ def run_order(stage_list: Sequence[Stage]) -> list[FilterStage]:
         stage_list (Sequence[Stage]): The stages, first to last.
 
     Raises:
-        ValueError: If the list has a stage that is not one of
+        StageListError: If the list has a stage that is not one of
             :data:`DEFAULT_STAGES` as declared there.
             The code that runs is picked by id, so another declaration under a
             built-in id would be checked as one stage and run as another.
@@ -1874,7 +1875,7 @@ def run_order(stage_list: Sequence[Stage]) -> list[FilterStage]:
     unknown = [stage.name for stage in stage_list if stage not in DEFAULT_STAGES]
     if unknown:
         msg = f"the pipeline cannot run {', '.join(unknown)}"
-        raise ValueError(msg)
+        raise StageListError(msg)
     order = [_BUILT_IN[stage.id] for stage in stage_list]
     margins, deskew = FilterStage.PAGE_LAYOUT, FilterStage.DESKEW
     if margins in order and deskew in order[order.index(margins) :]:

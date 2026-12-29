@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from scantailor.core.known_values import read_known_values
 from scantailor.core.models import Dpi, ImageId, PageId
 from scantailor.core.project import StageParamsEntry
+from scantailor.core.project_migrations import STAGE_PARAMS_KEYS
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.output.despeckle import DespeckleLevel
@@ -20,14 +21,9 @@ from scantailor.filters.page_layout.guide import Guide
 from scantailor.filters.page_layout.params import ContentSize
 from scantailor.filters.page_split.layout_type import LayoutType
 
-STAGE_KEYS: dict[FilterStage, str] = {
-    FilterStage.FIX_ORIENTATION: "fix_orientation",
-    FilterStage.PAGE_SPLIT: "page_split",
-    FilterStage.DESKEW: "deskew",
-    FilterStage.SELECT_CONTENT: "select_content",
-    FilterStage.PAGE_LAYOUT: "page_layout",
-    FilterStage.OUTPUT: "output",
-}
+STAGE_KEYS: dict[FilterStage, str] = dict(
+    zip(FilterStage, STAGE_PARAMS_KEYS.values(), strict=True)
+)
 
 STAGE_DEFAULT_CHOICES: dict[str, tuple[str | bool, ...]] = {
     "page_split_layout_type": tuple(layout.value for layout in LayoutType),

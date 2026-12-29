@@ -12,11 +12,6 @@ from loguru import logger
 from scantailor.__about__ import APP_NAME
 from scantailor.cli.errors import CliError, ExitCode
 from scantailor.core.project import LoadedProject, Project
-from scantailor.core.stage_params import (
-    collect_stage_defaults,
-    collect_stage_params,
-    restore_stages,
-)
 from scantailor.core.stage_sequence import StageSequence
 
 
@@ -67,7 +62,7 @@ def read_project(project_path: Path) -> LoadedProject:
 def warn_of_unknown_parts(
     loaded: LoadedProject, project_path: Path, *, refuse_unknown: bool
 ) -> None:
-    """Log what a project holds that saving it with this version would lose.
+    """Log what a project holds that this version does not know.
 
     Args:
         loaded (LoadedProject): The project from :func:`read_project`.
@@ -76,7 +71,7 @@ def warn_of_unknown_parts(
             would save the project.
 
     Raises:
-        CliError: With ExitCode.PROJECT when there is such a part and
+        CliError: With ExitCode.PROJECT when saving would lose such a part and
             ``refuse_unknown`` is set.
     """
     from scantailor.core.unknown_parts import find_unknown_parts
@@ -91,7 +86,7 @@ def warn_of_unknown_parts(
         f"{APP_NAME} {writer}" if writer else "another version",
         "".join(f"\n  {part}" for part in parts),
     )
-    if refuse_unknown:
+    if refuse_unknown and any(not part.kept for part in parts):
         msg = (
             f"saving {project_path} would lose what this version does not know; "
             "use the version that wrote it, or back it up and pass --force"
@@ -113,8 +108,11 @@ def restore_project_stages(project: Project, project_path: Path) -> StageSequenc
         CliError: With ExitCode.PROJECT when a stored value is broken and has no
             default.
     """
+    # This loads NumPy, which ``run`` must not do before its workers start.
+    from scantailor.core.stage_list import restore_settings
+
     try:
-        return restore_stages(project.stage_defaults, project.stage_params)
+        return restore_settings(project)
     except ValueError as error:
         msg = f"project {project_path} holds invalid settings: {error}"
         raise CliError(ExitCode.PROJECT, msg) from error
@@ -128,8 +126,10 @@ def save_project(project: Project, stages: StageSequence, project_path: Path) ->
         stages (StageSequence): The settings to store.
         project_path (pathlib.Path): Destination JSON file.
     """
-    project.stage_params = collect_stage_params(stages, project.get_pages())
-    project.stage_defaults = collect_stage_defaults(stages)
+    # As in restore_project_stages.
+    from scantailor.core.stage_list import store_settings
+
+    store_settings(project, stages)
     project.save(project_path)
 
 

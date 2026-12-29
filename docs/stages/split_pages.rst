@@ -26,6 +26,9 @@ The label under the buttons reads **Auto detected** while ScanTailor chooses the
 layout. Pressing a layout button, or choosing one in **Change ...**, makes it
 **Set manually**.
 
+**Single page** keeps the settings of the two halves in the project. They return when
+you choose **Two pages** again.
+
 Auto detection looks for the spine or the white gap between two pages. Check
 these pages by hand, since they can fool it:
 

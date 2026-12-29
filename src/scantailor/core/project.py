@@ -15,15 +15,19 @@ from pathlib import Path
 from typing import Any, Literal
 
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from scantailor.__about__ import __version__
-from scantailor.core.known_values import LostPart, read_known_values
+from scantailor.core.known_values import Loss, LostPart, read_known_values
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.pdf_source import PdfSource
 from scantailor.core.project_migrations import (
     PROJECT_FORMAT,
+    SPLIT_PAGES,
+    STAGE_PARAMS_KEYS,
+    default_stage_list,
     migrate_project_data,
+    version_for_1_0_0,
 )
 from scantailor.dewarping.metrics import DewarpMetrics
 
@@ -179,6 +183,21 @@ class PageInfo(BaseModel):
     """Information about the source image."""
 
 
+class StageListEntry(BaseModel):
+    """One stage of a project's stage list."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    """The stage's name in a stage list, :attr:`~scantailor.core.stages.Stage.id`."""
+    version: int = 1
+    """The :attr:`~scantailor.core.stages.Stage.version` its values were saved by."""
+
+
+def _default_stages() -> list[StageListEntry]:
+    return [StageListEntry(**entry) for entry in default_stage_list()]
+
+
 class StageParamsEntry(BaseModel):
     """Serialised parameters of one filter stage for one page."""
 
@@ -309,8 +328,6 @@ def assign_output_file_labels(
 class Project(BaseModel):
     """A ScanTailor project."""
 
-    version: Literal[1] = 1
-    """Always 1, for 1.0.0, which opens a file only with an integer here."""
     format: int = Field(default=PROJECT_FORMAT, strict=True)
     """Project file format, see :mod:`scantailor.core.project_migrations`."""
     written_by: str | None = None
@@ -323,9 +340,27 @@ class Project(BaseModel):
     """List of images in the project."""
     selected_page: PageId | None = None
     """Currently selected page."""
+    stages: list[StageListEntry] = Field(default_factory=_default_stages)
+    """The stages the project runs, first to last.
+
+    It can hold stages this version cannot run, see
+    :func:`~scantailor.core.stage_list.kept_stages`.
+    """
     stage_params: dict[str, list[StageParamsEntry]] = Field(default_factory=dict)
-    """Explicitly set per-page parameters, keyed by stage key (see
-    :mod:`scantailor.core.stage_params`).
+    """Explicitly set parameters of the pages in the page list, keyed by stage key (see
+    :data:`~scantailor.core.project_migrations.STAGE_PARAMS_KEYS`).
+    """
+    unlisted_params: dict[str, list[StageParamsEntry]] = Field(default_factory=dict)
+    """The parameters of :meth:`get_unlisted_pages`, keyed like :attr:`stage_params`.
+
+    They wait here until the page returns. 1.0.0 ignores this field, and would count
+    the pages in :attr:`stage_params` when it works out the size the pages share.
+    A page that still has exactly :attr:`new_page_params` is left out.
+    """
+    new_page_params: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    """The parameters the default profile gave every page of a new scan, by stage key.
+
+    A stage the profile leaves at the built-in defaults is not among them.
     """
     stage_defaults: dict[str, Any] = Field(default_factory=dict)
     """Stage-wide values that unset pages fall back to (see
@@ -377,8 +412,27 @@ class Project(BaseModel):
         """
         return [self.pages_of_image(info)[0] for info in self.images]
 
+    def get_unlisted_pages(self) -> list[PageId]:
+        """Get the whole scans and halves that can return to the page list.
+
+        A half is out of it while its scan counts as one page, and a whole scan while
+        it is split. A removed half is not among them, since its settings are gone.
+        """
+        listed = set(self.get_pages())
+        return [
+            page
+            for info in self.images
+            for sub_page in SubPage
+            if not (sub_page is SubPage.LEFT_PAGE and info.left_half_removed)
+            and not (sub_page is SubPage.RIGHT_PAGE and info.right_half_removed)
+            and (page := PageId(image_id=info.id, sub_page=sub_page)) not in listed
+        ]
+
     def pages_of_image(self, image_info: ImageInfo) -> list[PageId]:
         """List the pages one image contributes, in display order.
+
+        Without Split Pages in :attr:`stages` that is the whole image, whatever the
+        image's page count and removed half, which stay for when the stage returns.
 
         Args:
             image_info (ImageInfo): The image; it need not be in the project,
@@ -387,6 +441,8 @@ class Project(BaseModel):
         Returns:
             list[PageId]: One page, or the two halves in reading order.
         """
+        if all(stage.id != SPLIT_PAGES for stage in self.stages):
+            return [PageId(image_id=image_info.id)]
         if image_info.num_sub_pages == 1:
             if image_info.left_half_removed:
                 sub_page = SubPage.RIGHT_PAGE
@@ -551,6 +607,17 @@ class Project(BaseModel):
                         entry.page.sub_page == SubPage.SINGLE_PAGE
                         and entry.page.image_id in surviving_images
                     )
+                ]
+            )
+        }
+        self.unlisted_params = {
+            stage: kept_entries
+            for stage, entries in self.unlisted_params.items()
+            if (
+                kept_entries := [
+                    entry
+                    for entry in entries
+                    if entry.page.image_id in surviving_images
                 ]
             )
         }
@@ -735,13 +802,16 @@ class Project(BaseModel):
             entry.model_copy(update={"page": remap_page(entry.page)})
             for entry in self.output_records
         ]
-        self.stage_params = {
-            stage: [
-                StageParamsEntry(page=remap_page(entry.page), params=entry.params)
-                for entry in entries
-            ]
-            for stage, entries in self.stage_params.items()
-        }
+        self.stage_params, self.unlisted_params = (
+            {
+                stage: [
+                    StageParamsEntry(page=remap_page(entry.page), params=entry.params)
+                    for entry in entries
+                ]
+                for stage, entries in params.items()
+            }
+            for params in (self.stage_params, self.unlisted_params)
+        )
 
     def save(self, path: Path) -> None:
         """Save the project to a JSON file.
@@ -756,6 +826,7 @@ class Project(BaseModel):
         self.format = PROJECT_FORMAT
         self.written_by = __version__
         data = self.model_dump(mode="json")
+        data = {"version": version_for_1_0_0(data["stages"]), **data}
         base = path.resolve().parent
         _map_paths(data, lambda stored: _to_stored_path(Path(stored), base))
         path.write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -777,7 +848,6 @@ class Project(BaseModel):
             ValueError: If the file format is not recognized, or a broken value
                 has no usable default.
         """
-        from scantailor.core.stage_params import STAGE_KEYS
         from scantailor.core.xml_reader import decode_project_bytes
 
         content = decode_project_bytes(path.read_bytes())
@@ -791,15 +861,11 @@ class Project(BaseModel):
                 msg = f"Nested too deeply for a project file: {path}"
                 raise ValueError(msg) from error
             migrate_project_data(data)
-            stages = data.get("stage_params")
-            unknown = {}
-            if isinstance(stages, dict):
-                for key in [key for key in stages if key not in STAGE_KEYS.values()]:
-                    unknown[key] = stages.pop(key)
+            unreadable = _take_unreadable_stages(data)
             base = path.resolve().parent
             _map_paths(data, lambda stored: _from_stored_path(stored, base))
             known = read_known_values(cls, data, required={"images"})
-            return LoadedProject(known.model, known.lost, unknown)
+            return LoadedProject(known.model, known.lost, unreadable)
         if stripped.startswith("<?xml") or stripped.startswith("<project"):
             return LoadedProject(cls._load_xml(path, content))
 
@@ -834,8 +900,40 @@ class LoadedProject:
     """What was left out, except in the settings of the known stages, which the project
     keeps as stored.
     """
-    unknown_stages: dict[str, Any] = field(default_factory=dict)
-    """What was stored per stage this version does not have."""
+    unreadable_stages: dict[str, Any] = field(default_factory=dict)
+    """What was stored for each stage 1.0.0 does not have, when that is no list of
+    :class:`StageParamsEntry`, which the project would keep.
+    """
+
+    @property
+    def stage_list_is_broken(self) -> bool:
+        """Whether :attr:`Project.stages` differs from the stored list."""
+        return any(
+            part.path[0] == "stages" and part.loss is not Loss.UNKNOWN_NAME
+            for part in self.lost
+        )
+
+
+_STAGE_PARAMS_FIELDS = ("stage_params", "unlisted_params")
+_ENTRIES = TypeAdapter(list[StageParamsEntry])
+
+
+def _take_unreadable_stages(data: dict[str, Any]) -> dict[str, Any]:
+    """Take the values :attr:`LoadedProject.unreadable_stages` describes out of data.
+
+    Validation would refuse the whole project over a broken page in one of them.
+    """
+    taken: dict[str, Any] = {}
+    for name in _STAGE_PARAMS_FIELDS:
+        stages = data.get(name)
+        if not isinstance(stages, dict):
+            continue
+        for key in [key for key in stages if key not in STAGE_PARAMS_KEYS.values()]:
+            try:
+                _ENTRIES.validate_python(stages[key], extra="forbid")
+            except ValidationError:
+                taken[key] = stages.pop(key)
+    return taken
 
 
 def _is_drive_less_rooted(path: Path) -> bool:
@@ -903,10 +1001,11 @@ def _path_holders(data: dict[str, Any]) -> Iterator[tuple[dict[str, Any], str]]:
     for source in _dicts(data.get("pdf_sources")):
         yield source, "pdf_path"
         yield source, "pages_dir"
-    stage_params = data.get("stage_params")
-    if isinstance(stage_params, dict):
-        for entries in stage_params.values():
-            pages.extend(entry.get("page") for entry in _dicts(entries))
+    for key in _STAGE_PARAMS_FIELDS:
+        stage_params = data.get(key)
+        if isinstance(stage_params, dict):
+            for entries in stage_params.values():
+                pages.extend(entry.get("page") for entry in _dicts(entries))
     image_ids.extend(page.get("image_id") for page in pages if isinstance(page, dict))
     for image_id in image_ids:
         if isinstance(image_id, dict):

@@ -1,4 +1,4 @@
-"""Finds what a project file holds that this version would lose on saving.
+"""Finds what a project file holds that this version does not know.
 
 The stored data is compared with the models it loads into, so a new field,
 value or stage is known as soon as its model has it.
@@ -9,11 +9,13 @@ from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from enum import Enum
+from itertools import chain
 from typing import Any
 
 from scantailor.core.known_values import Loss, LostPart, read_known_values
-from scantailor.core.project import LoadedProject, StageParamsEntry
+from scantailor.core.project import LoadedProject, Project
 from scantailor.core.project_migrations import PROJECT_FORMAT
+from scantailor.core.stage_list import kept_stages
 from scantailor.core.stage_params import (
     STAGE_KEYS,
     StageDefaults,
@@ -30,12 +32,12 @@ class Place(Enum):
     FILE_FORMAT = "the number of the file format"
     PROJECT = "the data of the project"
     ALL_PAGES = "the settings that hold for all pages"
-    UNKNOWN_STAGE = "a stage that this version does not have"
+    UNKNOWN_STAGE = "a stage that this version cannot run"
 
 
 @dataclass(frozen=True)
 class UnknownPart:
-    """Something in a project file that this version leaves out.
+    """Something in a project file that this version does not use.
 
     ``str`` gives a line of text about it.
     """
@@ -55,6 +57,8 @@ class UnknownPart:
     """How many pages have it, or how many places in the data of the project; None where
     that says nothing.
     """
+    kept: bool = False
+    """Whether saving the project writes the part back as it was stored."""
 
     def __str__(self) -> str:
         """Describe the part in one line."""
@@ -75,7 +79,8 @@ class UnknownPart:
                     if self.count is None
                     else f", with settings for {self._counted('page')}"
                 )
-                return f"The stage {self._what}{pages}"
+                kept = ", kept when saving" if self.kept else ""
+                return f"The stage {self._what}{pages}{kept}"
             case stage:
                 name = StageSequence().stage_name(stage)
                 return f"{name}: the setting {self._what} on {self._counted('page')}"
@@ -103,14 +108,16 @@ def find_unknown_parts(loaded: LoadedProject) -> list[UnknownPart]:
 
     Returns:
         list[UnknownPart]: Each unknown part or value once; empty for a project
-            that this version keeps whole.
+            that this version knows whole.
     """
     project = loaded.project
     return [
         *_newer_format(project.format),
         *_unknown_project_parts(loaded.lost),
-        *_unknown_stages(loaded.unknown_stages),
-        *_unknown_stage_settings(project.stage_params),
+        *_kept_stages(project),
+        *_unreadable_stages(loaded.unreadable_stages),
+        *_unknown_stage_settings(project),
+        *_unknown_new_page_params(project),
         *_unknown_stage_defaults(project.stage_defaults),
     ]
 
@@ -132,29 +139,47 @@ def _can_repeat(part: LostPart) -> bool:
     return len(part.path) > 1 or part.loss is Loss.REJECTED_ENTRY
 
 
-def _unknown_stages(stages: dict[str, Any]) -> Iterator[UnknownPart]:
-    for key, entries in stages.items():
-        per_page = isinstance(entries, list) and all(
-            isinstance(entry, dict) and "page" in entry for entry in entries
-        )
+def _kept_stages(project: Project) -> Iterator[UnknownPart]:
+    for key, name in kept_stages(project).items():
+        entries = project.stage_params.get(key)
         yield UnknownPart(
             Place.UNKNOWN_STAGE,
-            (_as_words(key),),
-            count=len(entries) if per_page else None,
+            (_as_words(name),),
+            count=len(entries) if entries else None,
+            kept=True,
         )
 
 
-def _unknown_stage_settings(
-    stage_params: dict[str, list[StageParamsEntry]],
-) -> Iterator[UnknownPart]:
+def _unreadable_stages(stages: dict[str, Any]) -> Iterator[UnknownPart]:
+    for key in stages:
+        yield UnknownPart(Place.UNKNOWN_STAGE, (_as_words(key),))
+
+
+def _unknown_stage_settings(project: Project) -> Iterator[UnknownPart]:
+    kept = kept_stages(project)
     for stage, key in STAGE_KEYS.items():
+        if key in kept:
+            continue
         model = params_type(stage)
         pages_with: Counter[UnknownPart] = Counter()
-        for entry in stage_params.get(key, []):
+        for entry in chain(
+            project.stage_params.get(key, ()), project.unlisted_params.get(key, ())
+        ):
             lost = read_known_values(model, entry.params).lost
             pages_with.update({_unknown(stage, part) for part in lost})
         for part, count in pages_with.items():
             yield replace(part, count=count)
+
+
+def _unknown_new_page_params(project: Project) -> Iterator[UnknownPart]:
+    kept = kept_stages(project)
+    for stage, key in STAGE_KEYS.items():
+        if key in kept:
+            continue
+        values = project.new_page_params.get(key, {})
+        for part in read_known_values(params_type(stage), values).lost:
+            path = ("new_page_params", key, *part.path)
+            yield _unknown(Place.ALL_PAGES, replace(part, path=path))
 
 
 def _unknown_stage_defaults(defaults: dict[str, Any]) -> Iterator[UnknownPart]:
