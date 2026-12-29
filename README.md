@@ -84,7 +84,7 @@ pdm run docs                  # the user guide, into dist/docs
 
 [AGENTS.md](AGENTS.md) describes the project layout and code rules, and [TESTING.md](TESTING.md) explains how the tests are organised.
 
-`pdm run exe` builds the standalone program for the platform you run it on, with PyInstaller and [`app.spec`](app.spec). Pushing a tag that starts with `v`, such as `v1.0.0`, makes [`.github/workflows/release.yml`](.github/workflows/release.yml) build, smoke-test and publish every platform to GitHub Releases. Tags containing `-rc`, `-alpha` or `-beta` become pre-releases.
+`pdm run exe` builds the standalone program for the platform you run it on, with PyInstaller and [`app.spec`](app.spec). Pushing a tag that starts with `v`, such as `v1.0.0`, makes [`.github/workflows/release.yml`](.github/workflows/release.yml) build, smoke-test and publish every platform to GitHub Releases. Tags containing `-rc`, `-alpha` or `-beta` become pre-releases. The workflow then pushes the same tag to [book-scan-samples](https://github.com/adehad/book-scan-samples), where Read the Docs [compares the release with earlier ones](https://book-scan-samples.readthedocs.io).
 
 Release notes are drafted from merged pull requests and grouped by label, so label each pull request (`enhancement`, `bug`, `translations` and so on). A branch named `fix/...`, `feat/...`, `docs/...`, `perf/...` or `refactor/...` is labelled automatically. A `breaking` label raises the next major version; `skip-changelog` leaves a pull request out of the notes.
 

@@ -1,6 +1,7 @@
 # Release: on a pushed v* tag, freeze with PyInstaller on Windows, Linux and
 # macOS, wrap the Linux build as an AppImage, smoke-test each build and publish
 # them all as a GitHub Release, using the notes Release Drafter has collected.
+# Then tag adehad/book-scan-samples, whose site runs the release over real scans.
 # A manual run (workflow_dispatch) builds and smoke-tests without publishing.
 name: Release
 
@@ -188,7 +189,7 @@ jobs:
   release:
     name: Create GitHub Release
     needs: [windows, linux, macos]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -229,3 +230,26 @@ jobs:
           gh api --method PATCH "repos/$GH_REPO/releases/$draft_id" -f tag_name="$TAG" -f name="$TAG" -F prerelease="$PRERELEASE" > /dev/null
           gh release upload "$TAG" release/* --clobber
           gh release edit "$TAG" --draft=false
+
+  samples:
+    name: Tag the sample scans
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # GITHUB_TOKEN can't write to another repository, so this uses a deploy key.
+      - uses: actions/checkout@v5
+        with:
+          repository: adehad/book-scan-samples
+          ssh-key: ${{ secrets.BOOK_SCAN_SAMPLES_DEPLOY_KEY }}
+
+      - name: Push the release's tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if git ls-remote --exit-code origin "refs/tags/$TAG"; then
+            echo "$TAG is already there"
+            exit 0
+          fi
+          git tag "$TAG"
+          git push origin "refs/tags/$TAG"
