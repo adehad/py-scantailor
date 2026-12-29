@@ -443,31 +443,47 @@ class Filter:
             params = self.get_params(page_id)
         return Settled(params, page_detected, content_detected)
 
-    def set_manual_content(self, page_id: PageId, content_box: ContentBox) -> Params:
+    def set_manual_content(
+        self,
+        page_id: PageId,
+        content_box: ContentBox,
+        view: list[list[float]] | None = None,
+    ) -> Params:
         """Set content box manually.
 
         Args:
             page_id: Page identifier.
             content_box: Manual content box.
+            view (list[list[float]] | None): 3x3 matrix from the source image's
+                pixels to the view the box was drawn in; None for the view the
+                page's boxes are stored in.
 
         Returns:
             Updated parameters.
         """
-        params = self.get_params(page_id).with_manual_content(content_box)
+        params = self.get_params(page_id).with_manual_content(content_box, view)
         self.set_params(page_id, params)
         return params
 
-    def set_manual_page(self, page_id: PageId, page_box: PageBox) -> Params:
+    def set_manual_page(
+        self,
+        page_id: PageId,
+        page_box: PageBox,
+        view: list[list[float]] | None = None,
+    ) -> Params:
         """Set page box manually.
 
         Args:
             page_id: Page identifier.
             page_box: Manual page box.
+            view (list[list[float]] | None): 3x3 matrix from the source image's
+                pixels to the view the box was drawn in; None for the view the
+                page's boxes are stored in.
 
         Returns:
             Updated parameters.
         """
-        params = self.get_params(page_id).with_manual_page(page_box)
+        params = self.get_params(page_id).with_manual_page(page_box, view)
         self.set_params(page_id, params)
         return params
 

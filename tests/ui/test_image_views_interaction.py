@@ -27,7 +27,7 @@ from scantailor.core.stage_sequence import FilterStage
 from scantailor.core.zones import PictureLayer
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.page_split.layout_type import LayoutType
-from scantailor.filters.select_content.content_box import ContentBox
+from scantailor.filters.select_content.content_box import ContentBox, PageBox
 from tests.ui.conftest import RENDER_TIMEOUT_MS, settle
 
 PAGE_WIDTH = 600
@@ -692,6 +692,33 @@ def test_content_box_follows_the_page_after_a_page_switch(
         lambda: view.content_rect == QtCore.QRectF(50, 60, 200, 250),
         timeout=RENDER_TIMEOUT_MS,
     )
+
+
+@pytest.mark.parametrize("kind", ["content", "page"])
+def test_a_box_drawn_before_the_next_render_stays_where_it_was_drawn(
+    qtbot: QtBot, project_window: MainWindowManager, monkeypatch, kind
+):
+    window = project_window
+    page = window.current_page
+    _pin_geometry(window, page)
+    selection = window.stages.select_content_filter
+    selection.set_manual_page(page, PageBox(x=20, y=20, width=700, height=800))
+    _open_stage(qtbot, window, FilterStage.SELECT_CONTENT)
+    monkeypatch.setattr(window.renderer, "request", lambda *_args, **_kwargs: None)
+    window.stages.deskew_filter.set_manual_angle(page, 5.0)
+    window._panels._refresh_geometry()
+    drawn = QtCore.QRectF(150, 160, 300, 400)
+
+    getattr(window._panels, f"_on_{kind}_rect_set")(drawn)
+    monkeypatch.undo()
+    with qtbot.waitSignal(window.renderer.render_done, timeout=RENDER_TIMEOUT_MS):
+        window._request_render()
+
+    params = selection.get_params(page)
+    box = params.content_drawing if kind == "content" else params.page_drawing
+    seen = params.content_box if kind == "content" else params.page_box
+    assert box.box == ContentBox(x=150, y=160, width=300, height=400)
+    assert seen.to_tuple() == pytest.approx((150, 160, 300, 400))
 
 
 def test_the_previous_pages_content_box_is_cleared_while_the_next_page_loads(

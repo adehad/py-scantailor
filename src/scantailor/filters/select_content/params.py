@@ -1,7 +1,8 @@
 """Parameters for Select Content filter."""
 
-from typing import Self
+from typing import Any, Self
 
+import numpy as np
 from pydantic import BaseModel, Field
 
 from .content_box import ContentBox, PageBox, PhysicalSize
@@ -93,14 +94,62 @@ class Params(BaseModel):
             }
         )
 
-    def with_manual_content(self, box: ContentBox) -> Self:
-        """Return new params with a content box drawn in the stored view."""
-        params = self.with_content_box(box, ContentDetectionMode.MANUAL)
+    def in_view(self, view: list[list[float]]) -> Self:
+        """Return the same boxes in another view of the scan.
+
+        A drawing stays as it is, and its box is the smallest upright one around
+        it. Boxes without a recorded view count as being in ``view`` already.
+        When the view changes, the outline of the last run is dropped, so a run
+        finds automatic boxes again.
+
+        Args:
+            view (list[list[float]]): 3x3 matrix from the source image's pixels to
+                the view; nothing changes when it is empty.
+        """
+        stored = self.dependencies.view_transform
+        if not view or stored == view:
+            return self
+        content, page = (
+            drawn.placed_in(view) for drawn in (self.drawn_content(), self.drawn_page())
+        )
+        moved: dict[str, Any] = {"view_transform": view}
+        update: dict[str, Any] = {
+            "content_drawing": content if self.is_content_manual() else None,
+            "page_drawing": page if self.is_page_manual() else None,
+        }
+        if stored:
+            moved["rotated_page_outline"] = []
+            matrix = np.asarray(view, dtype=np.float64)
+            update["content_box"] = content.seen_in(matrix)
+            update["page_box"] = PageBox(**page.seen_in(matrix).model_dump())
+        update["dependencies"] = self.dependencies.model_copy(update=moved)
+        return self.model_copy(update=update)
+
+    def with_manual_content(
+        self, box: ContentBox, view: list[list[float]] | None = None
+    ) -> Self:
+        """Return new params with a content box the user drew.
+
+        Args:
+            box (ContentBox): The box as drawn.
+            view (list[list[float]] | None): The view it was drawn in, as for
+                :meth:`in_view`; None for the stored one.
+        """
+        params = self.in_view(view or []).with_content_box(
+            box, ContentDetectionMode.MANUAL
+        )
         return params.model_copy(update={"content_drawing": params.drawn_content()})
 
-    def with_manual_page(self, box: PageBox) -> Self:
-        """Return new params with a page box drawn in the stored view."""
-        params = self.with_page_box(box, PageDetectionMode.MANUAL)
+    def with_manual_page(
+        self, box: PageBox, view: list[list[float]] | None = None
+    ) -> Self:
+        """Return new params with a page box the user drew.
+
+        Args:
+            box (PageBox): The box as drawn.
+            view (list[list[float]] | None): As for :meth:`with_manual_content`.
+        """
+        params = self.in_view(view or []).with_page_box(box, PageDetectionMode.MANUAL)
         return params.model_copy(update={"page_drawing": params.drawn_page()})
 
     def drawn_content(self) -> DrawnBox:
