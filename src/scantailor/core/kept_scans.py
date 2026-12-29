@@ -1,4 +1,4 @@
-"""Gray scans a batch keeps in temporary files between its two passes.
+"""Gray scans a batch keeps in temporary files between its passes.
 
 The first pass writes the gray of each scan it decodes in full, and the second
 reads it back in place of another decode. A scan that was not kept is decoded
@@ -31,11 +31,16 @@ from scantailor.core.system_memory import total_ram_bytes
 if sys.platform != "win32":
     import fcntl
 
-# Least the kept scans leave free on the disk of the temporary folder.
 FREE_DISK_BYTES: Final = 10 << 30
-# Most they take together, as a share of physical memory: the system can then
-# hold them in its file cache, and a slow disk does not hold up the second pass.
+"""Least the kept scans leave free on the disk of the temporary folder."""
+
 RAM_SHARE: Final = 0.25
+"""Most the kept scans take together, as a share of physical memory.
+
+The system can then hold them in its file cache, and a slow disk does not hold up the
+second pass.
+"""
+
 _PREFIX: Final = "scantailor-scans-"
 _SUFFIX: Final = ".gray"
 
@@ -44,7 +49,7 @@ def scan_path(folder: Path, image_id: ImageId) -> Path:
     """Name an image's scan after its file as it is now, so an edited one has none.
 
     Args:
-        folder (pathlib.Path): The folder ``scan_folder`` gave.
+        folder (pathlib.Path): The folder :func:`scan_folder` gave.
         image_id (ImageId): File and page.
 
     Returns:
@@ -60,7 +65,7 @@ def write_scan(path: Path, gray: NDArray[np.uint8]) -> None:
     A scan is only safe to read once every worker is done writing.
 
     Args:
-        path (pathlib.Path): From ``scan_path``, before the image was decoded.
+        path (pathlib.Path): From :func:`scan_path`, before the image was decoded.
         gray (numpy.ndarray of numpy.uint8): ``(H, W)`` gray at full size.
     """
     try:
@@ -85,7 +90,7 @@ def read_scan(path: Path, size: tuple[int, int]) -> NDArray[np.uint8] | None:
     """Read a scan back.
 
     Args:
-        path (pathlib.Path): From ``scan_path``.
+        path (pathlib.Path): From :func:`scan_path`.
         size (tuple[int, int]): Width and height of the image.
 
     Returns:
@@ -105,7 +110,7 @@ def scan_folder() -> Iterator[Path | None]:
     """Give a batch a folder for its scans, closed to other users.
 
     The folder is deleted with its scans on leaving. What a worker still has
-    open then is left to ``delete_abandoned_scans``.
+    open then is left to :func:`delete_abandoned_scans`.
 
     Yields:
         pathlib.Path | None: The folder in the temporary folder, or None when

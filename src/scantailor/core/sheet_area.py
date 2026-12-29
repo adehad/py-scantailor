@@ -11,17 +11,14 @@ from numpy.typing import NDArray
 
 @dataclass(frozen=True)
 class SheetArea:
-    """A rectangle of whole pixels on a sheet.
-
-    Attributes:
-        sheet: (height, width) of the sheet.
-        rows: Rows of the sheet it covers.
-        columns: Columns of the sheet it covers.
-    """
+    """A rectangle of whole pixels on a sheet."""
 
     sheet: tuple[int, int]
+    """(height, width) of the sheet."""
     rows: slice
+    """Rows of the sheet it covers."""
     columns: slice
+    """Columns of the sheet it covers."""
 
     @classmethod
     def around(
@@ -97,13 +94,11 @@ class SheetArea:
 
 @dataclass(frozen=True)
 class SheetCut:
-    """What is known of a sheet when only the pixels of one area were rendered.
-
-    Attributes:
-        area: The area.
-        small_sheet: Gray of the whole sheet, shrunk to the size at which its
-            illumination is estimated.
-    """
+    """What is known of a sheet when only the pixels of one area were rendered."""
 
     area: SheetArea
+    """The area."""
     small_sheet: NDArray[np.uint8]
+    """Gray of the whole sheet, shrunk to the size at which its illumination is
+    estimated.
+    """

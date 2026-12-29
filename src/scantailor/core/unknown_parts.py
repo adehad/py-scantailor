@@ -38,22 +38,23 @@ class UnknownPart:
     """Something in a project file that this version leaves out.
 
     ``str`` gives a line of text about it.
-
-    Attributes:
-        place: Where it is stored. A stage stands for its settings per page.
-        names: Names that lead to it, outermost first, as words to show. For an
-            unknown stage that is the name of the stage.
-        loss: Why it is left out.
-        value: The rejected value as JSON, if it is short enough to show.
-        count: How many pages have it, or how many places in the data of the
-            project; None where that says nothing.
     """
 
     place: Place | FilterStage
+    """Where it is stored. A stage stands for its settings per page."""
     names: tuple[str, ...]
+    """Names that lead to it, outermost first, as words to show.
+
+    For an unknown stage that is the name of the stage.
+    """
     loss: Loss = Loss.UNKNOWN_NAME
+    """Why it is left out."""
     value: str | None = None
+    """The rejected value as JSON, if it is short enough to show."""
     count: int | None = None
+    """How many pages have it, or how many places in the data of the project; None where
+    that says nothing.
+    """
 
     def __str__(self) -> str:
         """Describe the part in one line."""

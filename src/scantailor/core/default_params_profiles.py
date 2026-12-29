@@ -25,11 +25,18 @@ CUSTOM_PROFILE = "Custom"
 RESERVED_PROFILE_NAMES = (DEFAULT_PROFILE, SOURCE_PROFILE, CUSTOM_PROFILE)
 
 _MAX_NAME_LENGTH = 64
-# Characters that Windows rejects in file names; rejecting them everywhere keeps a
-# profile folder usable when it is copied between systems.
 _FORBIDDEN_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-# Windows treats these as devices whatever the extension, so "con.json" is not a file.
+"""Characters that Windows rejects in file names.
+
+Rejecting them everywhere keeps a profile folder usable when it is copied between
+systems.
+"""
+
 _DEVICE_NAME = re.compile(r"(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?", re.IGNORECASE)
+"""File names Windows treats as devices.
+
+The extension makes no difference, so "con.json" is not a file.
+"""
 
 
 class ProfileError(Exception):

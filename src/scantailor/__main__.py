@@ -1,7 +1,7 @@
 """Entry point of the window application.
 
 A worker process of an installed program imports the program's entry point
-again, so nothing is imported here before ``main`` runs. No relative imports,
+again, so nothing is imported here before :func:`main` runs. No relative imports,
 so PyInstaller doesn't get confused.
 """
 

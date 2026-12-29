@@ -15,7 +15,6 @@ _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 
 class _MemoryStatusEx(ctypes.Structure):
-    # MEMORYSTATUSEX; ctypes matches fields by order, not name.
     _fields_ = (
         ("length", ctypes.c_ulong),
         ("memory_load", ctypes.c_ulong),
@@ -27,6 +26,7 @@ class _MemoryStatusEx(ctypes.Structure):
         ("available_virtual", ctypes.c_ulonglong),
         ("available_extended_virtual", ctypes.c_ulonglong),
     )
+    """The layout of MEMORYSTATUSEX. ctypes matches fields by order, not name."""
 
 
 class _ProcessMemoryCounters(ctypes.Structure):

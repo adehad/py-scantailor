@@ -14,8 +14,11 @@ from scantailor.cli.parser import build_parser
 from scantailor.cli.reports import BatchReport
 from scantailor.core import diagnostics
 
-# Commands that process pages, where a failure is worth a log file by default.
 _COMMANDS_WITH_A_LOG_FILE: Final = frozenset({"run", "export"})
+"""Commands that write a log file by default.
+
+They process pages, where a failure is worth one.
+"""
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -33,9 +33,12 @@ _MM_PER_INCH = 25.4
 _MIN_RELIABLE_DPI = 150
 _MAX_DPI = 9999
 _MAX_PHYSICAL_SIZE_MM = 500
-# A2, the size of a two-page A3 spread, plus 2% for rounding. A larger page more
-# often comes from a wrong DPI than from large paper.
 _MAX_USUAL_AREA_MM2 = 420 * 594 * 1.02
+"""Area above which a page's size is taken for a wrong DPI, in square millimetres.
+
+It is A2, the size of a two-page A3 spread, plus 2% for rounding. A larger page more
+often comes from a wrong DPI than from large paper.
+"""
 
 
 class DpiStatus(IntEnum):
@@ -49,20 +52,18 @@ class DpiStatus(IntEnum):
 
 
 class ImageMetadata(BaseModel):
-    """Metadata for an image file.
-
-    Args:
-        width (int): Image width in pixels.
-        height (int): Image height in pixels.
-        dpi (Dpi): Resolution of the image.
-        size_confirmed (bool): Whether the user said an oversized page really is
-            as large as ``dpi`` makes it.
-    """
+    """Metadata for an image file."""
 
     width: int = Field(default=0, ge=0)
+    """Image width in pixels."""
     height: int = Field(default=0, ge=0)
+    """Image height in pixels."""
     dpi: Dpi = Field(default_factory=Dpi)
+    """Resolution of the image."""
     size_confirmed: bool = False
+    """Whether the user said an oversized page really is as large as :attr:`dpi` makes
+    it.
+    """
 
     def with_dpi(self, dpi: Dpi) -> ImageMetadata:
         """Return the metadata with another DPI, whose page size is unconfirmed.
@@ -155,76 +156,67 @@ class ImageMetadata(BaseModel):
 
 
 class ImageInfo(BaseModel):
-    """Information about an image in the project.
-
-    Args:
-        id (ImageId): Identifier for the image.
-        metadata (ImageMetadata): Image dimensions and DPI.
-        num_sub_pages (int): Number of logical pages (1 or 2).
-        left_half_removed (bool): Whether left half was removed.
-        right_half_removed (bool): Whether right half was removed.
-    """
+    """Information about an image in the project."""
 
     id: ImageId
+    """Identifier for the image."""
     metadata: ImageMetadata = Field(default_factory=ImageMetadata)
+    """Image dimensions and DPI."""
     num_sub_pages: int = Field(default=1, ge=1, le=2)
+    """Number of logical pages (1 or 2)."""
     left_half_removed: bool = False
+    """Whether left half was removed."""
     right_half_removed: bool = False
+    """Whether right half was removed."""
 
 
 class PageInfo(BaseModel):
-    """Information about a logical page.
-
-    Args:
-        page_id (PageId): Identifier for the page.
-        image_info (ImageInfo): Information about the source image.
-    """
+    """Information about a logical page."""
 
     page_id: PageId
+    """Identifier for the page."""
     image_info: ImageInfo
+    """Information about the source image."""
 
 
 class StageParamsEntry(BaseModel):
-    """Serialised parameters of one filter stage for one page.
-
-    Args:
-        page (PageId): The page the parameters belong to. Stages that store
-            parameters per image use the image's single-page id.
-        params (dict[str, Any]): The stage's Params model dumped as JSON data.
-    """
+    """Serialised parameters of one filter stage for one page."""
 
     page: PageId
+    """The page the parameters belong to.
+
+    Stages that store parameters per image use the image's single-page id.
+    """
     params: dict[str, Any]
+    """The stage's Params model dumped as JSON data."""
 
 
 class PageTextGeometry(BaseModel):
-    """How one output page relates to its source page, for carrying text over.
-
-    Args:
-        page (PageId): The page.
-        geometry (dict[str, Any]): A ``text_geometry.TextGeometry`` dumped as JSON
-            data; kept as data so that loading a project needs no PDF library.
-        params_hash (str | None): ``PageOutputRecord.params_hash`` of the output
-            it describes. None when it comes from a version that did not note it.
-    """
+    """How one output page relates to its source page, for carrying text over."""
 
     page: PageId
+    """The page."""
     geometry: dict[str, Any]
+    """A :class:`~scantailor.core.text_geometry.TextGeometry` dumped as JSON data.
+
+    It is kept as data so that loading a project needs no PDF library.
+    """
     params_hash: str | None = None
+    """:attr:`PageOutputRecord.params_hash` of the output it describes.
+
+    None when it comes from an older project file, which did not note it.
+    """
 
 
 class FileStamp(BaseModel):
-    """Size and modification time that tell whether a file was replaced or edited.
-
-    Args:
-        size (int): File size in bytes.
-        mtime_ns (int): Modification time in nanoseconds since the epoch.
-    """
+    """Size and modification time that tell whether a file was replaced or edited."""
 
     model_config = ConfigDict(frozen=True)
 
     size: int = Field(ge=0)
+    """File size in bytes."""
     mtime_ns: int
+    """Modification time in nanoseconds since the epoch."""
 
     @classmethod
     def of(cls, path: Path) -> FileStamp | None:
@@ -246,27 +238,29 @@ class FileStamp(BaseModel):
 
 
 class PageOutputRecord(BaseModel):
-    """What a page's output files were rendered from, so a batch can reuse them.
-
-    Args:
-        page (PageId): The page.
-        params_hash (str): Digest of everything that decides the page's output
-            pixels and encoding; see ``core.output_reuse.output_params_hash``.
-        source (FileStamp): The source image file as it was rendered.
-        files (dict[str, FileStamp]): Every file written for the page, keyed by
-            its POSIX path relative to the output folder, as written.
-        dewarp_metrics (DewarpMetrics | None): What automatic dewarping found on
-            the page; None when it did not run or had nothing to work on.
-        dewarp_metrics_noted (bool): False when the record comes from a version
-            that did not note ``dewarp_metrics``, so that None says nothing.
-    """
+    """What a page's output files were rendered from, so a batch can reuse them."""
 
     page: PageId
+    """The page."""
     params_hash: str
+    """Digest of everything that decides the page's output pixels and encoding; see
+    :func:`~scantailor.core.output_reuse.output_params_hash`.
+    """
     source: FileStamp
+    """The source image file as it was rendered."""
     files: dict[str, FileStamp]
+    """Every file written for the page, keyed by its POSIX path relative to the output
+    folder, as written.
+    """
     dewarp_metrics: DewarpMetrics | None = None
+    """What automatic dewarping found on the page; None when it did not run or had
+    nothing to work on.
+    """
     dewarp_metrics_noted: bool = False
+    """Whether :attr:`dewarp_metrics` was noted.
+
+    An older project file did not note it, so None there says nothing.
+    """
 
 
 class OutputFileLabel(BaseModel):
@@ -275,14 +269,12 @@ class OutputFileLabel(BaseModel):
     It appears in the output file name as ``name(label).tif``. The labels
     outlive the images: removing a page keeps its file's label, so the other
     outputs keep their names.
-
-    Args:
-        file_path (pathlib.Path): The source file.
-        label (int): Zero for the first file of a name, then counting up.
     """
 
     file_path: Path
+    """The source file."""
     label: int = Field(ge=0)
+    """Zero for the first file of a name, then counting up."""
 
 
 def assign_output_file_labels(
@@ -315,46 +307,44 @@ def assign_output_file_labels(
 
 
 class Project(BaseModel):
-    """A ScanTailor project.
-
-    Args:
-        version (int): Always 1, for 1.0.0, which opens a file only with an
-            integer here.
-        format (int): Project file format, see ``project_migrations``.
-        written_by (str | None): The ScanTailor version that last saved the file;
-            None when it did not say.
-        output_directory (pathlib.Path): Directory for output files.
-        layout_direction (str): Text layout direction (LTR or RTL).
-        images (list[ImageInfo]): List of images in the project.
-        selected_page (PageId | None): Currently selected page.
-        stage_params (dict[str, list[StageParamsEntry]]): Explicitly set per-page
-            parameters, keyed by stage key (see ``core.stage_params``).
-        stage_defaults (dict[str, Any]): Stage-wide values that unset pages fall
-            back to (see ``core.stage_params.collect_stage_defaults``).
-        output_file_labels (list[OutputFileLabel]): Labels that keep output file
-            names stable; see ``batch.output_file_names``.
-        pdf_sources (list[PdfSource]): The PDFs the pages were rendered from.
-        text_geometry (list[PageTextGeometry]): Geometry of pages written by a
-            batch, so that their source text can be carried over in a later
-            session.
-        output_records (list[PageOutputRecord]): What each page's output files
-            were rendered from, so a later batch skips pages that would come
-            out the same.
-    """
+    """A ScanTailor project."""
 
     version: Literal[1] = 1
+    """Always 1, for 1.0.0, which opens a file only with an integer here."""
     format: int = Field(default=PROJECT_FORMAT, strict=True)
+    """Project file format, see :mod:`scantailor.core.project_migrations`."""
     written_by: str | None = None
+    """The ScanTailor version that last saved the file; None when it did not say."""
     output_directory: Path = Field(default_factory=lambda: Path("out"))
+    """Directory for output files."""
     layout_direction: LayoutDirection = "LTR"
+    """Text layout direction (LTR or RTL)."""
     images: list[ImageInfo] = Field(default_factory=list)
+    """List of images in the project."""
     selected_page: PageId | None = None
+    """Currently selected page."""
     stage_params: dict[str, list[StageParamsEntry]] = Field(default_factory=dict)
+    """Explicitly set per-page parameters, keyed by stage key (see
+    :mod:`scantailor.core.stage_params`).
+    """
     stage_defaults: dict[str, Any] = Field(default_factory=dict)
+    """Stage-wide values that unset pages fall back to (see
+    :func:`~scantailor.core.stage_params.collect_stage_defaults`).
+    """
     output_file_labels: list[OutputFileLabel] = Field(default_factory=list)
+    """Labels that keep output file names stable; see
+    :func:`~scantailor.core.batch.output_file_names`.
+    """
     pdf_sources: list[PdfSource] = Field(default_factory=list)
+    """The PDFs the pages were rendered from."""
     text_geometry: list[PageTextGeometry] = Field(default_factory=list)
+    """Geometry of pages written by a batch, so that their source text can be carried
+    over in a later session.
+    """
     output_records: list[PageOutputRecord] = Field(default_factory=list)
+    """What each page's output files were rendered from, so a later batch skips pages
+    that would come out the same.
+    """
 
     def source_of(self, image_file: Path) -> PdfSource | None:
         """Return the source PDF that rendered an image file, if any.
@@ -485,7 +475,7 @@ class Project(BaseModel):
             image_infos (Sequence[ImageInfo]): Images in the order they should
                 appear, such as the pages of a multi-page TIFF.
             existing (ImageId | None): The image to insert beside; see
-                ``insert_image``.
+                :meth:`insert_image`.
             before (bool): Insert the block before ``existing`` rather than after.
 
         Returns:
@@ -638,7 +628,9 @@ class Project(BaseModel):
 
         Args:
             page (PageId): The page.
-            geometry (dict[str, Any]): A ``TextGeometry`` dumped as JSON data.
+            geometry (dict[str, Any]): A
+                :class:`~scantailor.core.text_geometry.TextGeometry` dumped as JSON
+                data.
             params_hash (str | None): Digest in the output record it belongs to.
         """
         kept = [entry for entry in self.text_geometry if entry.page != page]
@@ -661,7 +653,7 @@ class Project(BaseModel):
 
         Args:
             records (Mapping[PageId, PageOutputRecord]): Records by page, such as
-                ``BatchResult.output_records``.
+                :attr:`~scantailor.core.batch.BatchResult.output_records`.
         """
         kept = [entry for entry in self.output_records if entry.page not in records]
         self.output_records = [*kept, *records.values()]
@@ -671,7 +663,7 @@ class Project(BaseModel):
 
         Args:
             pages (Iterable[PageId]): Pages whose records go, such as
-                ``BatchResult.replaced``.
+                :attr:`~scantailor.core.batch.BatchResult.replaced`.
         """
         gone = set(pages)
         self.output_records = [
@@ -834,18 +826,16 @@ class Project(BaseModel):
 
 @dataclass(frozen=True)
 class LoadedProject:
-    """A project from a file, and what this version left out of it.
-
-    Attributes:
-        project: The project, with defaults for the values that were left out.
-        lost: What was left out, except in the settings of the known stages,
-            which the project keeps as stored.
-        unknown_stages: What was stored per stage this version does not have.
-    """
+    """A project from a file, and what this version left out of it."""
 
     project: Project
+    """The project, with defaults for the values that were left out."""
     lost: tuple[LostPart, ...] = ()
+    """What was left out, except in the settings of the known stages, which the project
+    keeps as stored.
+    """
     unknown_stages: dict[str, Any] = field(default_factory=dict)
+    """What was stored per stage this version does not have."""
 
 
 def _is_drive_less_rooted(path: Path) -> bool:

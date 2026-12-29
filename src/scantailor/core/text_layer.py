@@ -41,56 +41,74 @@ from scantailor.dewarping.point_mapper import DewarpingPointMapper
 
 _POINTS_PER_INCH: Final = 72.0
 _INVISIBLE_RENDER_MODE: Final = 3
-# Text state operators that persist in the graphics state outside BT..ET.
 _TEXT_STATE_OPERATORS: Final = frozenset({"Tc", "Tw", "Tz", "TL", "Tf", "Ts"})
+"""Text state operators that persist in the graphics state outside BT..ET."""
+
 _MIN_DETERMINANT: Final = 1e-12
 _DIRECT_OBJECT: Final = (0, 0)
 _MAX_FORM_DEPTH: Final = 12
 _SHOWS_TEXT: Final = frozenset({"Tj", "TJ", "'", '"'})
-# pdfium extracts no text from codes below 0x21, so the codes of a generated
-# font start there.
 _FIRST_CODE: Final = 0x21
+"""First character code of a generated font.
+
+pdfium extracts no text from codes below 0x21.
+"""
+
 _CODES_PER_FONT: Final = 256 - _FIRST_CODE
 _GENERATED_FONT_PREFIX: Final = "/STU"
-# What pdfium reports for a hyphen that ends a line.
 _LINE_END_HYPHEN: Final = 0x02
-# Greatest height of the characters beside a line break, as a part of the distance
-# between the two lines.
+"""What pdfium reports for a hyphen that ends a line."""
+
 _LINE_BREAK_HEIGHT: Final = 0.9
-# Width of a plain glyph of a generated font, which the font's matrix makes one em.
-# Poppler takes the size of a Type 3 font to be twice the width of its first glyph
-# times the vertical scale of its matrix, and joins words that are closer than a tenth
-# of that size. Every generated font starts with a plain glyph, so the size is right.
-# Poppler prefers a glyph named "m", or else any with a one-letter name, to the first
-# one, so glyph names must have more than one letter.
+"""Greatest height of the characters beside a line break.
+
+It is a part of the distance between the lines.
+"""
+
 _GLYPH_WIDTH: Final = 500
-# Other widths are rounded to this, so that few glyphs of a page need their own code.
+"""Width of a plain glyph of a generated font, which the font's matrix makes one em.
+
+Poppler takes the size of a Type 3 font to be twice the width of its first glyph times
+the vertical scale of its matrix, and joins words that are closer than a tenth of that
+size. Every generated font starts with a plain glyph, so the size is right. Poppler
+prefers a glyph named "m", or else any with a one-letter name, to the first one, so
+glyph names must have more than one letter.
+"""
+
 _GLYPH_WIDTH_STEP: Final = 50
+"""Step that other glyph widths are rounded to.
+
+Few glyphs of a page then need their own code.
+"""
 
 _PointMapper = Callable[[NDArray[np.float64]], NDArray[np.float64]]
 
 ObjectGen = tuple[int, int]
-# A Unicode code point and the width of its glyph.
 GeneratedGlyph = tuple[int, int]
-# An object number, and where to find the object from the page's resources when
-# it is written directly in a resource dictionary and has no number.
+"""A Unicode code point and the width of its glyph."""
+
 FontRef = tuple[ObjectGen, tuple[str, ...]]
+"""An object number, and where to find the object from the page's resources.
+
+The path is for an object that is written directly in a resource dictionary and has no
+number.
+"""
 
 
 @dataclass
 class TextLayer:
-    """Invisible text for one output page.
-
-    Attributes:
-        content (bytes): Content stream operators to append to the output page,
-            in output PDF user space (points, origin bottom-left).
-        resources (dict[str, pikepdf.Object]): Page resources the content needs,
-            fonts under ``"/Font"``. The objects live in a private PDF kept alive
-            by this layer; a writer must ``copy_foreign`` them into its document.
-    """
+    """Invisible text for one output page."""
 
     content: bytes
+    """Content stream operators to append to the output page, in output PDF user space
+    (points, origin bottom-left).
+    """
     resources: dict[str, Any] = field(default_factory=dict)
+    """Page resources the content needs, fonts under ``"/Font"``.
+
+    The objects live in a private PDF kept alive by this layer; a writer must
+    ``copy_foreign`` them into its document.
+    """
     _owner: pikepdf.Pdf | None = field(default=None, repr=False, compare=False)
 
 
@@ -334,22 +352,20 @@ def _source_points_matrix(page: pikepdf.Page, job: TextLayerJob) -> NDArray[np.f
 
 @dataclass(frozen=True)
 class TextLayerData:
-    """What a worker returns for one text layer.
-
-    Attributes:
-        content (bytes): Content stream of the layer.
-        fonts (dict[str, tuple[tuple[int, int], tuple[str, ...]]]):
-            Object number and generation, in the source
-            PDF, of each font the content selects, and the path to it from the
-            page's resources for a font written directly in a dictionary.
-        generated_fonts (dict[str, tuple[tuple[int, int], ...]]): Fonts the layer
-            defines itself, by name: the Unicode code point and the glyph width of
-            each code, from the first.
-    """
+    """What a worker returns for one text layer."""
 
     content: bytes
+    """Content stream of the layer."""
     fonts: dict[str, FontRef]
+    """Object number and generation, in the source PDF, of each font the content
+    selects, and the path to it from the page's resources for a font written directly in
+    a dictionary.
+    """
     generated_fonts: dict[str, tuple[GeneratedGlyph, ...]] = field(default_factory=dict)
+    """Fonts the layer defines itself, by name.
+
+    Each is the Unicode code point and the glyph width of each code, from the first.
+    """
 
 
 def _font_at(source: pikepdf.Pdf, page_index: int, reference: FontRef) -> Any:
@@ -485,27 +501,24 @@ def _dewarp_mapper(
 
 @dataclass(frozen=True)
 class _SourceChar:
-    """A character in PDF user space.
-
-    Attributes:
-        codepoint: Its Unicode code point.
-        left: Left edge of its box, which spans the font's ascent and descent.
-        bottom: Bottom edge of that box.
-        right: Right edge of that box.
-        top: Top edge of that box.
-        quarter_turns: Clockwise from upright.
-        line: Number of the text line it is on.
-        ink: Centre of its outline; None when pdfium gives it none.
-    """
+    """A character in PDF user space."""
 
     codepoint: int
+    """Its Unicode code point."""
     left: float
+    """Left edge of its box, which spans the font's ascent and descent."""
     bottom: float
+    """Bottom edge of its box."""
     right: float
+    """Right edge of its box."""
     top: float
+    """Top edge of its box."""
     quarter_turns: int = 0
+    """Clockwise from upright."""
     line: int = 0
+    """Number of the text line it is on."""
     ink: tuple[float, float] | None = None
+    """Centre of its outline; None when pdfium gives it none."""
 
     def draws_nothing(self) -> bool:
         character = chr(self.codepoint)
@@ -660,8 +673,8 @@ def _separate_lines(corners: NDArray[np.float64], lines: NDArray[np.int64]) -> N
     distance between two lines.
 
     Args:
-        corners (numpy.ndarray of numpy.float64): The ``frame`` of each character
-            in output points, shape (n, 3, 2). Changed in place.
+        corners (numpy.ndarray of numpy.float64): The :meth:`~_SourceChar.frame` of each
+            character in output points, shape (n, 3, 2). Changed in place.
         lines (numpy.ndarray of numpy.int64): The line of each character.
     """
     last = np.flatnonzero(np.diff(lines))
@@ -691,9 +704,10 @@ def _pair(
     narrow columns leave more of the page's width empty than of its height.
 
     Args:
-        first (numpy.ndarray of numpy.float64): ``frame`` of the first one, in
-            output points.
-        second (numpy.ndarray of numpy.float64): ``frame`` of the second one.
+        first (numpy.ndarray of numpy.float64): :meth:`~_SourceChar.frame` of the first
+            one, in output points.
+        second (numpy.ndarray of numpy.float64): :meth:`~_SourceChar.frame` of the
+            second one.
 
     Returns:
         tuple[numpy.ndarray, int, float] | None: The height both share, the glyph
@@ -937,7 +951,7 @@ def build_text_layer(
         dewarp (DewarpSpec | None): How the page was dewarped. A dewarped page
             has a text layer only when this is given.
         kept_areas (tuple[tuple[tuple[float, float], ...], ...]): As in
-            ``TextGeometry``.
+            :class:`~scantailor.core.text_geometry.TextGeometry`.
 
     Returns:
         scantailor.core.text_layer.TextLayer | None:
@@ -982,7 +996,7 @@ def build_text_layers(
     Args:
         jobs (Sequence[TextLayerJob]): One per output page.
         executor (concurrent.futures.ProcessPoolExecutor | None):
-            A pool from ``spawn_pool``; the
+            A pool from :func:`~scantailor.core.worker_pool.spawn_pool`; the
             layers are built in this process when None.
         max_workers (int | None): Size of ``executor``.
 

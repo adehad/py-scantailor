@@ -17,39 +17,64 @@ from scantailor.imageproc.polynomial_line import fit_polynomial_lines
 from scantailor.imageproc.polynomial_surface import PolynomialSurface
 from scantailor.imageproc.reconstruction import reconstruction
 
-# Longest side of the working image. Fitting at this size is cheap.
 _WORKING_SIZE = 300
-# A large page is averaged down by this whole factor on its way to the working
-# size, which OpenCV does many times faster than by a fraction.
+"""Longest side of the working image. Fitting at this size is cheap."""
+
 _FIRST_SHRINK = 8
-# Shortest side that is shrunk this way. OpenCV rounds the size it shrinks to,
-# which can leave out half a block, too much of a narrower page.
+"""Whole factor a large page is averaged down by on its way to the working size.
+
+OpenCV shrinks by a whole factor many times faster than by a fraction.
+"""
+
 _FIRST_SHRINK_MIN_SIDE = 512
-# Height of the vertical opening that removes letter remnants. Chosen for the
-# working size above.
+"""Shortest side of a page that is shrunk by :data:`_FIRST_SHRINK` first.
+
+OpenCV rounds the size it shrinks to, which can leave out half a block, too much of a
+narrower page.
+"""
+
 _LETTER_REMNANT_OPENING = 20
-# Share of pixels that may differ from the shadow model before the page is
-# assumed to hold a picture rather than a shadow.
+"""Height of the vertical opening that removes letter remnants.
+
+Chosen for :data:`_WORKING_SIZE`.
+"""
+
 _PICTURE_PIXEL_FRACTION = 0.01
+"""Share of pixels that may differ from the shadow model before the page is assumed to
+hold a picture rather than a shadow.
+"""
+
 _PICTURE_DIFFERENCE = 10
-# A pixel this much darker than its fitted line is background; lighter pixels
-# on the line are rejected as outliers.
 _LINE_OUTLIER_MARGIN = 30
-# Rows and columns with fewer accepted pixels than 1/4 are dropped entirely.
+"""A pixel this much darker than its fitted line is background; lighter pixels on the
+line are rejected as outliers.
+"""
+
 _MIN_LINE_COVERAGE_DIVISOR = 4
+"""Rows and columns with less than 1 / this of their pixels accepted are dropped."""
 
 SURFACE_HOR_DEGREE = 8
 SURFACE_VERT_DEGREE = 5
 
-# The background is evaluated at the centre of square blocks of at most this
-# many pixels a side, and interpolated between them.
 _LARGEST_BLOCK = 8
-# Least blocks along the shorter side. The surface is so smooth that
-# interpolating between this many leaves it within about a level.
+"""Most pixels along a side of the blocks the background is evaluated at.
+
+It is evaluated at the centre of each square block and interpolated between them.
+"""
+
 _MIN_BLOCKS = 64
-# Rows of blocks interpolated and applied together. The two around them are
-# interpolated twice, and more rows no longer fit in a core's L2 cache.
+"""Least blocks along the shorter side.
+
+The surface is so smooth that interpolating between this many leaves it within about a
+level.
+"""
+
 _BAND_BLOCKS = 8
+"""Rows of blocks interpolated and applied together.
+
+The rows of blocks just above and below a band are interpolated twice, and more rows
+do not fit in a core's L2 cache.
+"""
 
 
 def _fill_dark_holes(image: NDArray[np.uint8]) -> NDArray[np.uint8]:
@@ -86,12 +111,12 @@ def _open_vertical(image: NDArray[np.uint8], height: int) -> NDArray[np.uint8]:
 def _suppress_text_and_shadow(
     small: NDArray[np.uint8], dbg: DebugImages | None = None
 ) -> NDArray[np.uint8]:
-    """Remove text from a downscaled page, choosing between two strategies.
+    """Remove text from a downscaled page, by the strategy that suits it.
 
     Hole filling followed by a vertical opening copes with shadows that touch a
     side edge. Vertical filling copes with pictures lying partly in a spine
-    shadow. The first is used unless the difference between the two is not
-    explained by a smooth shadow.
+    shadow. Hole filling is used unless a smooth shadow does not explain how
+    the results differ.
 
     Args:
         small (NDArray[np.uint8]): Downscaled grayscale page.
@@ -240,7 +265,7 @@ def estimate_background(
 ) -> tuple[PolynomialSurface, NDArray[np.uint8]]:
     """Estimate the paper background of a page as a polynomial surface.
 
-    The page is scaled to ``_WORKING_SIZE`` on its longer side, text and
+    The page is scaled to :data:`_WORKING_SIZE` on its longer side, text and
     shadows are suppressed morphologically, outlying pixels are rejected, and a
     degree (8, 5) surface is fitted by least squares to what remains.
 
@@ -303,11 +328,14 @@ def estimate_background(
     return surface, background
 
 
-# cv2.divide rounds exact halves to even; the normalised level rounds them up.
-# Scaling by a little over 255 lifts every exact half just above it. Any other
-# quotient gray * 255 / background is at least 1 / (2 * 255) away from a half,
-# far more than the at most 255 * 1e-6 this adds, so no other result changes.
 _SCALE_ROUNDING_HALVES_UP = 255 * (1 + 1e-6)
+"""Scale that makes ``cv2.divide`` round an exact half up.
+
+``cv2.divide`` rounds exact halves to even; the normalised level rounds them up. Scaling
+by a little over 255 lifts every exact half just above it. Any other quotient gray * 255
+/ background is at least 1 / (2 * 255) away from a half, far more than the at most 255 *
+1e-6 this adds, so no other result changes.
+"""
 
 
 def _divide_by_background(
@@ -439,7 +467,7 @@ def _background_levels(
     dbg: DebugImages | None,
     cut: SheetCut | None,
 ) -> _Levels:
-    """Estimate the background as ``normalize_illumination_gray`` describes."""
+    """Estimate the background as :func:`normalize_illumination_gray` describes."""
     fitted, seen_there = _levels_of_page(gray, area_to_consider, dbg)
     if cut is None:
         return fitted
@@ -530,7 +558,7 @@ def normalize_illumination_gray(
     Args:
         gray (NDArray[np.uint8]): 2-D grayscale page. Not modified.
         area_to_consider (Sequence[tuple[float, float]] | None): Polygon limiting
-            where the background is sampled; see ``estimate_background``.
+            where the background is sampled; see :func:`estimate_background`.
         dbg (DebugImages | None): Receives the page, the estimation's images,
             the background it is divided by and the normalised page.
         cut (SheetCut | None): The sheet ``gray`` was cut from; None when

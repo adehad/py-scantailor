@@ -32,23 +32,24 @@ from scantailor.core.worker_pool import pool_size, spawn_pool
 
 @dataclass
 class BookResult:
-    """Outcome of ``rebuild_pdf``.
-
-    Attributes:
-        out_path: The written PDF.
-        pages_exported: Number of pages in it.
-        failed: Error text per source page index that could not be processed
-            and is missing from the output.
-        text_pages: Number of output pages that carry a text layer.
-        seconds: Wall time per phase: ``import``, ``detect`` (includes worker
-            start-up), ``render``, ``text`` and ``export``.
-    """
+    """Outcome of :func:`rebuild_pdf`."""
 
     out_path: Path
+    """The written PDF."""
     pages_exported: int = 0
+    """Number of pages in the written PDF."""
     failed: dict[int, str] = field(default_factory=dict)
+    """Error text per source page index that could not be processed and is missing from
+    the output.
+    """
     text_pages: int = 0
+    """Number of output pages that carry a text layer."""
     seconds: dict[str, float] = field(default_factory=dict)
+    """Wall time per phase.
+
+    The phases are ``import``, ``detect`` (includes worker start-up), ``render``,
+    ``text`` and ``export``.
+    """
 
 
 def rebuild_pdf(

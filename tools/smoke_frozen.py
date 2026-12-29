@@ -24,8 +24,12 @@ import pikepdf
 from PIL import Image
 from sample_book import SAMPLE_DPI, render_sample_page
 
-# Single pages only, so page split leaves the count unchanged.
 SMOKE_PAGES: Final = ("01_single_page.png", "05_skewed.tif", "08_pictures.jpg")
+"""Sample pages the smoke test processes.
+
+They are single pages only, so page split leaves the count unchanged.
+"""
+
 FROZEN_BANNER: Final = "frozen (PyInstaller)"
 SESSION_ENDED: Final = "| session ended"
 _COMMAND_TIMEOUT_SECONDS: Final = 600

@@ -4,26 +4,24 @@ from enum import IntEnum
 
 
 class ExitCode(IntEnum):
-    """Process exit status of every command.
-
-    Attributes:
-        OK: The command completed.
-        FAILED: The command ran but some pages failed to process.
-        USAGE: The command line could not be parsed (argparse's own code).
-        PROJECT: The project file is missing, unreadable, would be overwritten or
-            would lose parts this version does not know.
-        INPUT: The source folder or PDF is missing, unreadable or has no pages.
-        OPTION: A stage option name or value was rejected.
-        NOTHING_TO_EXPORT: No processed output exists to export.
-    """
+    """Process exit status of every command."""
 
     OK = 0
+    """The command completed."""
     FAILED = 1
+    """The command ran but some pages failed to process."""
     USAGE = 2
+    """The command line could not be parsed (argparse's own code)."""
     PROJECT = 3
+    """The project file is missing, unreadable, would be overwritten or would lose parts
+    this version does not know.
+    """
     INPUT = 4
+    """The source folder or PDF is missing, unreadable or has no pages."""
     OPTION = 5
+    """A stage option name or value was rejected."""
     NOTHING_TO_EXPORT = 6
+    """No processed output exists to export."""
 
 
 class CliError(Exception):

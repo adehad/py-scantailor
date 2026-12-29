@@ -47,7 +47,7 @@ def map_pool_progress[Job, Result](
         function (Callable[[Any], Any]): Picklable module-level callable.
         jobs (Sequence[Any]): Picklable job arguments.
         executor (concurrent.futures.ProcessPoolExecutor):
-            A pool from ``spawn_pool``; left running.
+            A pool from :func:`~scantailor.core.worker_pool.spawn_pool`; left running.
         max_workers (int | None): The pool's size.
         cancel (threading.Event | None): Stops further jobs from being scheduled.
         on_done (Callable[[int, Any, Any], None] | None): Called from this

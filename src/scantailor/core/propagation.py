@@ -1,6 +1,6 @@
 """Carrying a page's settings to other pages, and between stages.
 
-Two propagators run when the user leaves a stage: page orientations flow from
+Propagators run when the user leaves a stage: page orientations flow from
 Fix Orientation into the page counts that Page Split works with, and content
 boxes flow from Select Content into the Page Layout sizes that Output needs.
 The ``apply_*`` functions implement "Apply to..." for each stage.
@@ -55,10 +55,10 @@ def select_pages(
 ) -> list[PageId]:
     """Resolve an apply scope to concrete pages.
 
-    ``EVERY_OTHER_SELECTED`` deliberately differs from the C++ application:
-    it starts from the current page when that page is selected, as the Split
-    mode dialog hint promises, whereas C++ always starts from the first
-    selected page.
+    :attr:`ApplyScope.EVERY_OTHER_SELECTED` deliberately differs from the C++
+    application: it starts from the current page when that page is selected, as the
+    Split mode dialog hint promises, whereas C++ always starts from the first selected
+    page.
 
     Args:
         scope (ApplyScope): The requested scope.
@@ -252,7 +252,7 @@ def pages_after_split(
 ) -> list[PageId]:
     """List the pages a batch carries past Page Split, from the stored layouts.
 
-    This is the page list ``adopt_stored_page_counts`` would give, worked out
+    This is the page list :func:`adopt_stored_page_counts` would give, worked out
     without changing the project, so a batch thread can call it while the
     project belongs to the GUI thread. An image whose page count changes is
     replaced, where it first appears in ``pages``, by all of its new pages;
@@ -317,15 +317,12 @@ def split_is_settled(
 
 @dataclass(frozen=True)
 class ProjectPageLister:
-    """Answers a batch's Page Split questions from a project, without changing it.
-
-    Attributes:
-        project: The project the batch's pages belong to.
-        stages: The project's stages, which the batch updates.
-    """
+    """Answers a batch's Page Split questions from a project, without changing it."""
 
     project: Project
+    """The project the batch's pages belong to."""
     stages: StageSequence
+    """The project's stages, which the batch updates."""
 
     def is_settled(self, image_id: ImageId) -> bool:
         """Whether the image can skip the batch's Page Split pass.
@@ -334,7 +331,7 @@ class ProjectPageLister:
             image_id (ImageId): The image to check.
 
         Returns:
-            bool: As ``split_is_settled``.
+            bool: As :func:`split_is_settled`.
         """
         return split_is_settled(self.project, self.stages, image_id)
 
@@ -345,7 +342,7 @@ class ProjectPageLister:
             pages (Sequence[PageId]): The batch's pages, in order.
 
         Returns:
-            list[PageId]: As ``pages_after_split``.
+            list[PageId]: As :func:`pages_after_split`.
         """
         return pages_after_split(self.project, self.stages, pages)
 
@@ -516,7 +513,8 @@ def apply_page_split(
     """Give the targets a layout type, and optionally the source's cutters.
 
     Cutters are adapted to each target's own outline instead of being copied as
-    coordinates; see ``Filter.apply_layout_type``.
+    coordinates; see
+    :meth:`~scantailor.filters.page_split.filter.Filter.apply_layout_type`.
 
     Args:
         stages (StageSequence): The stages whose settings are updated.

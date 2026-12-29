@@ -5,15 +5,18 @@ import unicodedata
 from collections.abc import Iterable
 from pathlib import Path
 
-# Digits sort before any other character at the same position.
 _DIGIT_RUN = 0
+"""Token kind of a run of digits, which sorts before any other character."""
+
 _OTHER_CHAR = 1
 
-# C++ SmartFilenameOrdering never compares two non-digit characters: its check for
-# them sits inside a loop that has already ruled them out, so it steps over them in
-# lockstep. Matching that keeps page order identical for projects made in C++, so
-# every non-digit character is the same token.
 _ANY_OTHER_CHAR = (_OTHER_CHAR, 0)
+"""The token of every character that is not a digit.
+
+C++ SmartFilenameOrdering never compares two non-digit characters: its check for them
+sits inside a loop that has already ruled them out, so it steps over them in lockstep.
+Matching that keeps page order identical for projects made in C++.
+"""
 
 type _Token = tuple[int, int]
 type SmartFilenameKey = tuple[str, tuple[_Token, ...], str]

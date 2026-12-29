@@ -101,20 +101,23 @@ class MQDecoder:
         return bit
 
 
-# T.88 Figure 3 (GBTEMPLATE 0), most significant context bit first, with the
-# nominal AT pixels A4, A3, A2, A1 in their places.
 _TEMPLATE0 = (
     (-2, -2), (-1, -2), (0, -2), (1, -2), (2, -2),
     (-3, -1), (-2, -1), (-1, -1), (0, -1), (1, -1), (2, -1), (3, -1),
     (-4, 0), (-3, 0), (-2, 0), (-1, 0),
 )  # fmt: skip
+"""Context pixels of GBTEMPLATE 0, most significant context bit first.
+
+From T.88 Figure 3, with the nominal AT pixels A4, A3, A2 and A1 in their places.
+"""
 
 
 def decode_generic(data: bytes, width: int, height: int, *, tpgdon: bool) -> np.ndarray:
     """Decode GBTEMPLATE 0 generic region data (T.88 6.2.5).
 
     Args:
-        data (bytes): Arithmetic-coded data from ``encode_generic``.
+        data (bytes): Arithmetic-coded data from
+            :func:`~jbig2.generic_region.encode_generic`.
         width (int): Region width in pixels.
         height (int): Region height in pixels.
         tpgdon (bool): Whether the data was coded with typical prediction.

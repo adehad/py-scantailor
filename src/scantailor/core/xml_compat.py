@@ -47,39 +47,40 @@ from scantailor.filters.select_content.xml_import import read_select_content
 if TYPE_CHECKING:
     from scantailor.core.stage_sequence import StageSequence
 
-# The newest project format the C++ application reads and writes.
 NEWEST_PROJECT_VERSION = 4
+"""The newest project format the C++ application reads and writes."""
 
 _WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
 
 
 @dataclass(frozen=True)
 class XmlStageDefaults:
-    """Stage-wide values a C++ project stores outside any page.
-
-    Attributes:
-        page_split_layout_type (LayoutType): Layout type of images that were never
-            given one.
-        page_detection_box (tuple[float, float]): Width and height in millimetres
-            of the box Select Content's page detection looks for.
-        page_detection_tolerance (float): How far a detected page may deviate
-            from that box, as a fraction.
-        deskew_content_based (bool): False when Deskew finds the skew from the
-            top page edge rather than from the content.
-        page_layout_middle_rect_shown (bool): Whether Page Layout shows the hard
-            margins rectangle.
-        page_layout_guides (tuple[Guide, ...]): Page Layout's alignment guides.
-    """
+    """Stage-wide values a C++ project stores outside any page."""
 
     page_split_layout_type: LayoutType = LayoutType.AUTO_LAYOUT_TYPE
+    """Layout type of images that were never given one."""
     page_detection_box: tuple[float, float] = (0.0, 0.0)
+    """Width and height in millimetres of the box Select Content's page detection looks
+    for.
+    """
     page_detection_tolerance: float = 0.1
+    """How far a detected page may deviate from :attr:`page_detection_box`, as a
+    fraction.
+    """
     deskew_content_based: bool = True
+    """False when Deskew finds the skew from the top page edge rather than from the
+    content.
+    """
     page_layout_middle_rect_shown: bool = True
+    """Whether Page Layout shows the hard margins rectangle."""
     page_layout_guides: tuple[Guide, ...] = ()
+    """Page Layout's alignment guides."""
 
     def as_project_defaults(self) -> dict[str, object]:
-        """Return the values in the form ``Project.stage_defaults`` stores."""
+        """Return the values in the form a project stores.
+
+        See :attr:`~scantailor.core.project.Project.stage_defaults`.
+        """
         return {
             "page_split_layout_type": self.page_split_layout_type.value,
             "page_detection_box": list(self.page_detection_box),
@@ -94,21 +95,19 @@ class XmlStageDefaults:
 
 @dataclass(frozen=True)
 class XmlProjectImport:
-    """Everything read from a C++ project file.
-
-    Attributes:
-        project (Project): Images, pages and per-page stage parameters.
-        stage_defaults (XmlStageDefaults): Stage-wide values, to install into the
-            stages with :func:`apply_xml_stage_defaults`.
-        output_file_labels (dict[Path, int]): The number C++ gave each source
-            file whose name another source file shares; it appears in the
-            output file name as ``name(label).tif``. Files absent from the
-            mapping have label 0.
-    """
+    """Everything read from a C++ project file."""
 
     project: Project
+    """Images, pages and per-page stage parameters."""
     stage_defaults: XmlStageDefaults = field(default_factory=XmlStageDefaults)
+    """Stage-wide values, to install into the stages with
+    :func:`apply_xml_stage_defaults`.
+    """
     output_file_labels: dict[Path, int] = field(default_factory=dict)
+    """The number C++ gave each source file whose name another source file shares; it
+    appears in the output file name as ``name(label).tif``. Files absent from the
+    mapping have label 0.
+    """
 
 
 def parse_xml_project(path: Path, content: str) -> Project:
@@ -120,7 +119,7 @@ def parse_xml_project(path: Path, content: str) -> Project:
 
     Returns:
         Project: The parsed project, with the filter settings in
-            ``stage_params``.
+            :attr:`~scantailor.core.project.Project.stage_params`.
 
     Raises:
         ValueError: If the XML is invalid, is not a project, or was written by

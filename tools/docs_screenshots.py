@@ -1,9 +1,9 @@
 """Entry point for the documentation screenshots.
 
 The screenshots are taken by the pytest tests marked ``docs_screenshot`` in
-``tests/docs``. The Sphinx build reads ``SCHEMES`` and ``SHOT_NAMES`` from this file
-to decide which images are missing. ``main`` runs the tests and writes the PNGs to
-``--out``.
+``tests/docs``. The Sphinx build reads :data:`SCHEMES` and :data:`SHOT_NAMES` from this
+file to decide which images are missing. :func:`main` runs the tests and writes the PNGs
+to ``--out``.
 
 Usage:
     python tools/docs_screenshots.py [--out DIR]

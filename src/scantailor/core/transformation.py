@@ -223,28 +223,29 @@ class ImageTransformation:
 
     Each step builds on the previous ones. Setting an earlier step
     resets all subsequent steps.
-
-    Attributes:
-        orig_rect: Original image rectangle.
-        orig_dpi: Original image DPI.
     """
 
     orig_rect: Rect
+    """Original image rectangle."""
     orig_dpi: Dpi
+    """Original image DPI."""
 
     # Step 1: Pre-scale
+
     _pre_scale_xform: NDArray[np.float64] = field(
         default_factory=_identity_matrix, repr=False
     )
     _pre_scaled_dpi: Dpi = field(default_factory=Dpi)
 
     # Step 2: Pre-rotate
+
     _pre_rotation: OrthogonalRotation = field(default_factory=OrthogonalRotation)
     _pre_rotate_xform: NDArray[np.float64] = field(
         default_factory=_identity_matrix, repr=False
     )
 
     # Step 3: Pre-crop
+
     _pre_crop_area: NDArray[np.float64] = field(
         default_factory=lambda: np.array([], dtype=np.float64).reshape(0, 2), repr=False
     )
@@ -253,6 +254,7 @@ class ImageTransformation:
     )
 
     # Step 4: Post-rotate
+
     _post_rotation: float = 0.0
     _post_oblique: float = 0.0
     _post_rotate_xform: NDArray[np.float64] = field(
@@ -260,6 +262,7 @@ class ImageTransformation:
     )
 
     # Step 5: Post-crop
+
     _post_crop_area: NDArray[np.float64] = field(
         default_factory=lambda: np.array([], dtype=np.float64).reshape(0, 2), repr=False
     )
@@ -268,12 +271,14 @@ class ImageTransformation:
     )
 
     # Step 6: Post-scale
+
     _post_scaled_dpi: Dpi = field(default_factory=Dpi)
     _post_scale_xform: NDArray[np.float64] = field(
         default_factory=_identity_matrix, repr=False
     )
 
     # Computed transforms
+
     _transform: NDArray[np.float64] = field(
         default_factory=_identity_matrix, repr=False
     )
@@ -282,6 +287,7 @@ class ImageTransformation:
     )
 
     # Computed areas
+
     _resulting_rect: Rect = field(default_factory=Rect)
     _resulting_pre_crop_area: NDArray[np.float64] = field(
         default_factory=lambda: np.array([], dtype=np.float64).reshape(0, 2), repr=False
@@ -473,7 +479,7 @@ class ImageTransformation:
         Returns:
             numpy.ndarray of numpy.float64:
                 Its four corners after pre-scale and pre-rotate,
-            shape (4, 2); the coordinates ``set_pre_crop_area`` takes.
+            shape (4, 2); the coordinates :meth:`set_pre_crop_area` takes.
         """
         return self.orig_polygon_to_pre_crop_space(_rect_to_polygon(rect))
 
@@ -488,7 +494,7 @@ class ImageTransformation:
 
         Returns:
             numpy.ndarray of numpy.float64: The points after pre-scale and
-            pre-rotate; the coordinates ``set_pre_crop_area`` takes.
+            pre-rotate; the coordinates :meth:`set_pre_crop_area` takes.
         """
         return _transform_polygon(
             np.asarray(polygon, dtype=np.float64),
@@ -622,7 +628,7 @@ class ImageTransformation:
         """Calculate the post-scale that brings the result to ``target_dpi``.
 
         A unit step along each result axis is measured after the pre-scale,
-        where pixels are square at ``pre_scaled_dpi``, so the length is in the
+        where pixels are square at :attr:`pre_scaled_dpi`, so the length is in the
         same units whatever the rotations in between. In the original pixels
         of an image with unequal resolutions, a step that a rotation turns onto
         the other axis would be divided by the wrong axis's resolution.
@@ -716,12 +722,19 @@ class ImageTransformation:
 _WHITE = 255
 _INTEGER_SHIFT_TOLERANCE = 1e-6
 _FILL_SHIFT_BITS = 4
-# Temporaries of _mean_of_fours: the bordered rows and two 16-bit sums.
 _SUM_BYTES_PER_SAMPLE = 5
+"""Bytes per sample of the temporaries of :func:`_mean_of_fours`.
+
+They are the bordered rows and a pair of 16-bit sums.
+"""
+
 _SUM_BAND_BYTES = 2 << 20
-# cv2.addWeighted rounds exact halves to even; added to its sum, this rounds them
-# up as cv2.warpAffine does. It is far less than a blend's least step, 1/32.
 _HALVES_UP = 1e-3
+"""Added to a sum of ``cv2.addWeighted`` so that exact halves round up.
+
+``cv2.addWeighted`` rounds them to even and ``cv2.warpAffine`` rounds them up. It is far
+less than a blend's least step, 1/32.
+"""
 
 
 def render_transformed(
@@ -737,7 +750,7 @@ def render_transformed(
 
     Every step of ImageTransformation is affine, so one warp covers pre-crop,
     deskew rotation, post-crop and the scale to output DPI; see
-    ``warp_area_averaged`` for how a reduction averages source pixels. Areas of
+    :func:`warp_area_averaged` for how a reduction averages source pixels. Areas of
     the result with no source pixels, or outside the pre-crop area, are white.
     Translation-only transforms by whole pixels are served by slicing, which
     keeps pixel values exact.
@@ -827,7 +840,7 @@ def warp_area_averaged(
     This is upstream's transformGeneric in two steps. A separable filter
     sized to the source area of one output pixel runs over the part of the
     source the warp reads, then one bilinear ``cv2.warpAffine`` samples the
-    filtered image. ``_box_taps`` sizes the filter so the two steps together
+    filtered image. :func:`_box_taps` sizes the filter so the two steps together
     average as much as upstream's box does.
 
     An output pixel that covers at most one source pixel along both axes skips
@@ -874,7 +887,7 @@ class _BoxTaps:
     """One axis of a box filter sampled on the pixel grid.
 
     Filtered pixel ``j`` holds the box centred on source position
-    ``j + centre``; ``anchor`` is the index of the tap at offset zero.
+    ``j + centre``; :attr:`anchor` is the index of the tap at offset zero.
     """
 
     weights: NDArray[np.float32]
@@ -945,8 +958,12 @@ def _mean_of_fours(image: NDArray[np.uint8], invert: bool) -> NDArray[np.uint8]:
 
 
 _SINGLE_TAP = _BoxTaps(np.ones(1, dtype=np.float32), 0, 0.0)
-# Upstream measures the box in 1/32 pixel units and rounds it to a whole unit.
 _BOX_UNITS_PER_PIXEL = 32
+"""Units per pixel that the box of a reduction is measured in.
+
+Upstream measures the box in 1/32 pixel units and rounds it to a whole unit.
+"""
+
 _NEGLIGIBLE_WEIGHT = 1e-9
 
 

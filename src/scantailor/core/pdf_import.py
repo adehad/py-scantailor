@@ -30,9 +30,12 @@ from scantailor.core.worker_pool import pool_size
 from scantailor.imageproc.filters import qgray
 
 _POINTS_PER_INCH: Final = 72.0
-# Largest per-pixel channel spread, in grey levels, still treated as neutral;
-# anti-aliasing and JPEG noise on a grayscale page stay below this.
 _COLOUR_SPREAD_THRESHOLD: Final = 12
+"""Largest per-pixel channel spread, in grey levels, still treated as neutral.
+
+Anti-aliasing and JPEG noise on a grayscale page stay below this.
+"""
+
 _MAX_PAGES_PER_JOB: Final = 16
 _RENDERED_NAME: Final = re.compile(r"page_\d{4,}\.png")
 
@@ -239,7 +242,7 @@ def import_pdf(
             ``out_dir`` just before the new ones are moved in, so a shorter range
             leaves no stale pages. Other files are kept.
         executor (concurrent.futures.ProcessPoolExecutor | None):
-            A pool from ``spawn_pool`` that
+            A pool from :func:`~scantailor.core.worker_pool.spawn_pool` that
             renders page runs in its workers, each opening the PDF itself
             because pypdfium2 documents cannot be shared across processes.
             Pages render in this process when None.

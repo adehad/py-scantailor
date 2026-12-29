@@ -85,6 +85,7 @@ class StageSequence:
     """
 
     # Individual filter instances (lazy initialization supported)
+
     _fix_orientation_filter: FixOrientationFilter | None = field(default=None)
     _page_split_filter: PageSplitFilter | None = field(default=None)
     _deskew_filter: DeskewFilter | None = field(default=None)

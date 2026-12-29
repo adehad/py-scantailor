@@ -8,11 +8,11 @@ Pixel conventions shared with the rest of the port:
   0 (black) / 255 (white).
 * Colour images are ``(H, W, 3)`` ``uint8`` arrays in BGR order, as cv2 expects.
 * Deeper samples (16-bit) are scaled to 8-bit. Alpha channels are discarded
-  on load; ``write_image`` stores a ``(H, W, 4)`` BGRA array with its alpha.
+  on load; :func:`write_image` stores a ``(H, W, 4)`` BGRA array with its alpha.
 
-A missing or unusable DPI is reported as the null ``Dpi`` (0, 0), exactly as the
-C++ metadata loaders do; callers decide how to prompt for a fallback using
-``ImageMetadata.is_dpi_ok()``.
+A missing or unusable DPI is reported as the null :class:`~scantailor.core.models.Dpi`
+(0, 0), exactly as the C++ metadata loaders do; callers decide how to prompt for a
+fallback using :meth:`~scantailor.core.project.ImageMetadata.is_dpi_ok`.
 """
 
 import io
@@ -38,9 +38,13 @@ from scantailor.core.project import ImageMetadata
 from scantailor.core.settings import TiffCompression, TiffCompressions
 from scantailor.imageproc.posterizer import to_indexed
 
-# Scans routinely exceed Pillow's default decompression-bomb threshold of about
-# 89 megapixels. Pillow warns above this limit and refuses above twice it.
 MAX_IMAGE_PIXELS: Final = 500_000_000
+"""Pixels of an image above which Pillow warns; above twice as many it refuses.
+
+Scans routinely exceed Pillow's default decompression-bomb threshold of about 89
+megapixels.
+"""
+
 Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 
 _MAX_SAMPLE_16: Final = 65535
@@ -58,8 +62,6 @@ _RESUNIT_CENTIMETER: Final = 3
 _CM_PER_INCH: Final = 2.54
 _JFIF_UNIT_INCH: Final = 1
 _JFIF_UNIT_CENTIMETER: Final = 2
-# Pillow's names for the libtiff methods; Adobe deflate is libtiff's
-# COMPRESSION_DEFLATE (8), the older zip variant has another tag value.
 _PILLOW_COMPRESSION: Final = {
     TiffCompression.NONE: "raw",
     TiffCompression.LZW: "tiff_lzw",
@@ -67,6 +69,12 @@ _PILLOW_COMPRESSION: Final = {
     TiffCompression.JPEG: "jpeg",
     TiffCompression.CCITT_FAX4: "group4",
 }
+"""Pillow's names for the libtiff methods.
+
+Adobe deflate is libtiff's COMPRESSION_DEFLATE (8); the older zip variant has another
+tag value.
+"""
+
 _default_compressions: ContextVar[TiffCompressions] = ContextVar(
     "tiff_compressions", default=TiffCompressions()
 )
@@ -151,7 +159,6 @@ def _transverse(pixels: NDArray[np.uint8]) -> NDArray[np.uint8]:
     return np.asarray(cv2.flip(turned, -1, dst=turned), dtype=np.uint8)
 
 
-# EXIF orientation value to the turn that makes the stored pixels upright.
 _ORIENTATION_TURN: Final[dict[int, Callable[[NDArray[np.uint8]], NDArray]]] = {
     2: lambda pixels: cv2.flip(pixels, 1),
     3: lambda pixels: cv2.rotate(pixels, cv2.ROTATE_180),
@@ -161,24 +168,31 @@ _ORIENTATION_TURN: Final[dict[int, Callable[[NDArray[np.uint8]], NDArray]]] = {
     7: _transverse,
     8: lambda pixels: cv2.rotate(pixels, cv2.ROTATE_90_COUNTERCLOCKWISE),
 }
+"""The turn that makes the stored pixels upright, by EXIF orientation value."""
+
 _AXIS_SWAPPING_ORIENTATIONS: Final = frozenset({5, 6, 7, 8})
 
 
-# Orientation of each frame, set on an opened image when the scan of its file
-# found them.
 _ORIENTATIONS_ATTRIBUTE: Final = "_scantailor_orientations"
-# Pillow holds a pixel in at most four bytes, which is what it takes for RGB.
+"""Name of the attribute that holds the orientation of each frame.
+
+It is set on an opened image when the scan of its file found them.
+"""
+
 _PILLOW_BYTES_PER_PIXEL: Final = 4
-# Pillow's pixels of one strip that is converted at a time.
+"""Most bytes Pillow holds a pixel in, which is what it takes for RGB."""
+
 _CONVERTED_STRIP_BYTES: Final = 1 << 20
+"""Bytes of Pillow's pixels in one strip, which is converted at a time."""
+
 _TIFF_MAX_IFDS: Final = 1_000_000
 _PNG_SIGNATURE: Final = b"\x89PNG\r\n\x1a\n"
 _PNG_TEXT_CHUNKS: Final = frozenset({b"tEXt", b"zTXt", b"iTXt"})
 _PNG_CRC_SIZE: Final = 4
-# Keywords of the PNG texts Pillow looks for an orientation in.
 _PNG_ORIENTATION_KEYWORDS: Final = frozenset(
     {b"exif", b"Raw profile type exif", b"XML:com.adobe.xmp", b"xmp"}
 )
+"""Keywords of the PNG texts Pillow looks for an orientation in."""
 
 
 class _OrientationMaskedFile(io.RawIOBase):
@@ -338,7 +352,11 @@ def _metadata_of(image: Image.Image) -> ImageMetadata:
 
 @contextmanager
 def _open(path: Path) -> Iterator[Image.Image]:
-    """Open an image with its pixels as stored, leaving EXIF orientation alone."""
+    """Open an image with its pixels as stored, leaving EXIF orientation alone.
+
+    Yields:
+        Image.Image: The image, which closes on leaving the context.
+    """
     try:
         file = path.open("rb")
     except FileNotFoundError:
@@ -368,9 +386,11 @@ def _open(path: Path) -> Iterator[Image.Image]:
             yield image
 
 
-# What Pillow raises on a damaged file, besides DecompressionBombError. A
-# truncated TIFF directory surfaces as a TypeError.
 _DAMAGED_FILE_ERRORS: Final = (OSError, SyntaxError, EOFError, ValueError, TypeError)
+"""What Pillow raises on a damaged file, besides ``DecompressionBombError``.
+
+A truncated TIFF directory surfaces as a :class:`TypeError`.
+"""
 
 
 def _frame_count(image: Image.Image, path: Path) -> int:
@@ -408,19 +428,18 @@ def _select_page(image: Image.Image, path: Path, zero_based_page: int) -> None:
 
 
 class PageSource(NamedTuple):
-    """One page of an image file, as its headers describe it.
-
-    Attributes:
-        image_id (ImageId): File and page; multi-page TIFFs have 1-based page
-            numbers and any other file is page 0.
-        metadata (ImageMetadata): Size and resolution of the page, upright.
-        decoding_bytes (float): Most a process takes while ``load_image``
-            decodes the page at full size, besides what it held before.
-    """
+    """One page of an image file, as its headers describe it."""
 
     image_id: ImageId
+    """File and page; multi-page TIFFs have 1-based page numbers and any other file is
+    page 0.
+    """
     metadata: ImageMetadata
+    """Size and resolution of the page, upright."""
     decoding_bytes: float
+    """Most a process takes while :func:`load_image` decodes the page at full size,
+    besides what it held before.
+    """
 
 
 def list_page_sources(path: Path) -> list[PageSource]:
@@ -461,7 +480,8 @@ def list_image_pages(path: Path) -> list[tuple[ImageId, ImageMetadata]]:
     """List the pages of an image file with metadata, without decoding pixels.
 
     Multi-page TIFFs yield 1-based page numbers; every other file yields a
-    single entry with page 0 (the ``ImageId`` convention for single-page files).
+    single entry with page 0 (the :class:`~scantailor.core.models.ImageId` convention
+    for single-page files).
 
     Args:
         path (Path): Image file to inspect.
@@ -477,21 +497,36 @@ def list_image_pages(path: Path) -> list[tuple[ImageId, ImageMetadata]]:
     return [(page.image_id, page.metadata) for page in list_page_sources(path)]
 
 
-# What a process takes at most while ``load_image`` decodes a page, in bytes
-# per pixel of the page, read off resident memory on Windows and Linux for
-# colour pages: Pillow's own four bytes and the three of the pixels made from
-# them. On top comes what the decoder holds of the file; see
-# ``_compressed_bytes_held``.
 _DECODING_BYTES_PER_PIXEL: Final = 9.25
-# libjpeg holds the coefficients of a progressive JPEG until its last scan.
+"""Most a process takes while :func:`load_image` decodes a page, per pixel of the page.
+
+Read off resident memory on Windows and Linux for colour pages: Pillow's own four bytes
+and the three of the pixels made from them. On top comes what the decoder holds of the
+file; see :func:`_compressed_bytes_held`.
+"""
+
 _PROGRESSIVE_JPEG_BYTES_PER_SAMPLE: Final = 1.25
-# OpenJPEG decodes every sample into a 32-bit number.
+"""Bytes per sample that decoding a progressive JPEG takes.
+
+libjpeg holds the coefficients until the last scan of the file.
+"""
+
 _JPEG_2000_BYTES_PER_SAMPLE: Final = 4.5
-# libwebp decodes a lossless page into 32-bit pixels and hands Pillow a copy.
+"""Bytes per sample that decoding a JPEG 2000 page takes.
+
+OpenJPEG decodes every sample into a 32-bit number.
+"""
+
 _WEBP_DECODING_BYTES_PER_PIXEL: Final = 18.5
+"""Bytes per pixel that decoding a WebP page takes.
+
+libwebp decodes a lossless page into 32-bit pixels and hands Pillow a copy.
+"""
+
 _JPEG_FORMATS: Final = frozenset({"JPEG", "MPO"})
-# These decoders are handed the whole file.
 _FORMATS_READ_WHOLE: Final = frozenset({"WEBP", "JPEG2000"})
+"""Formats whose decoders are handed the whole file."""
+
 _TAG_STRIP_BYTE_COUNTS: Final = 279
 _TAG_TILE_BYTE_COUNTS: Final = 325
 
@@ -585,7 +620,7 @@ def _float_to_gray(
 
     Args:
         samples (NDArray[np.float32]): 2-D grey samples, overwritten.
-        low (float): Sample that becomes black; see ``_float_range``.
+        low (float): Sample that becomes black; see :func:`_float_range`.
         high (float): Sample that becomes white.
 
     Returns:
@@ -665,13 +700,13 @@ def _select_and_describe(
 
 
 def read_image_metadata(image_id: ImageId, dpi: Dpi | None = None) -> ImageMetadata:
-    """Read the metadata ``load_image`` returns, without decoding pixels.
+    """Read the metadata :func:`load_image` returns, without decoding pixels.
 
     Damage past the header goes unnoticed.
 
     Args:
-        image_id (ImageId): File and page, as for ``load_image``.
-        dpi (Dpi | None): As for ``load_image``.
+        image_id (ImageId): File and page, as for :func:`load_image`.
+        dpi (Dpi | None): As for :func:`load_image`.
 
     Returns:
         ImageMetadata: Size and DPI of the full-size upright image.
@@ -752,7 +787,7 @@ def load_image(
 
 
 def decode_written_page(data: bytes) -> NDArray[np.uint8] | None:
-    """Decode a TIFF from ``write_image`` that holds the exact pixels written.
+    """Decode a TIFF from :func:`write_image` that holds the exact pixels written.
 
     The decoder overlooks some damage, above all in CCITT G4 and uncompressed
     files, so the caller must know by other means that the file is as it was
@@ -783,7 +818,7 @@ def shrink_factor(dpi: Dpi, min_dpi: float | None, unknown_dpi: float) -> int:
         unknown_dpi (float): Resolution assumed when ``dpi`` is null.
 
     Returns:
-        int: The factor ``load_image`` shrinks by, 1 for none.
+        int: The factor :func:`load_image` shrinks by, 1 for none.
     """
     if min_dpi is None:
         return 1
@@ -809,11 +844,11 @@ def _draft(image: Image.Image, factor: int) -> int:
 
 
 def decodes_shrunk(image_id: ImageId) -> bool:
-    """Tell whether ``load_image`` shrinks this file in the decoder, not after it.
+    """Tell whether :func:`load_image` shrinks this file in the decoder, not after it.
 
     Only the header is read. A JPEG decodes straight at a power-of-two
     fraction of its size; every other format is decoded in full first, so its
-    shrunk pixels are ``shrink_decoded`` of the full decode.
+    shrunk pixels are :func:`shrink_decoded` of the full decode.
 
     Args:
         image_id (ImageId): File and page.
@@ -830,7 +865,7 @@ def decodes_shrunk(image_id: ImageId) -> bool:
 
 
 def shrink_decoded(pixels: NDArray[np.uint8], factor: int) -> NDArray[np.uint8]:
-    """Average decoded pixels down by a whole factor, as ``load_image`` does.
+    """Average decoded pixels down by a whole factor, as :func:`load_image` does.
 
     Every pixel of the result averages a whole ``factor`` by ``factor`` block.
     A side that does not divide by the factor rounds up, as a JPEG decoder
@@ -893,7 +928,7 @@ def _average_blocks(pixels: NDArray[np.uint8], factor: int) -> NDArray[np.uint8]
 
 @contextmanager
 def tiff_compressions_in_use(compressions: TiffCompressions) -> Iterator[None]:
-    """Make ``write_image`` calls inside the block default to these methods.
+    """Make :func:`write_image` calls inside the block default to these methods.
 
     For callers that write through helpers which do not take a compression
     argument. The choice is local to the current thread or task.
@@ -953,8 +988,9 @@ def write_packed_page(
 ) -> None:
     """Write a black and white page held as bits to a CCITT G4 TIFF.
 
-    An earlier file at ``path`` survives a failure, as with ``write_image``.
-    ``save_g4_tiff`` defines the rows it takes and the errors it raises.
+    An earlier file at ``path`` survives a failure, as with :func:`write_image`.
+    :func:`~scantailor.core.g4_tiff.save_g4_tiff` defines the rows it takes and the
+    errors it raises.
 
     Args:
         path (Path): Destination.
@@ -993,7 +1029,7 @@ def write_image(
             modified.
         dpi (Dpi | None): Resolution tags to store; omitted when None or null.
         compressions (TiffCompressions | None): TIFF methods; the ones set by
-            ``tiff_compressions_in_use``, else the defaults, when None. PNG ignores
+            :func:`tiff_compressions_in_use`, else the defaults, when None. PNG ignores
             them.
 
     Raises:

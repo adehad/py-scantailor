@@ -44,28 +44,24 @@ from scantailor.filters.select_content.params import Params as SelectContentPara
 
 
 class FixOrientationDefaults(BaseModel):
-    """Default parameters for the Fix Orientation filter.
-
-    Attributes:
-        image_rotation: Default rotation to apply (0, 90, 180, 270 degrees).
-    """
+    """Default parameters for the Fix Orientation filter."""
 
     image_rotation: OrthogonalRotation = Field(default_factory=OrthogonalRotation)
+    """Default rotation to apply (0, 90, 180, 270 degrees)."""
 
 
 class DeskewDefaults(BaseModel):
-    """Default parameters for the Deskew filter.
-
-    Attributes:
-        deskew_angle_deg: Default deskew angle in degrees.
-        mode: Default mode (AUTO or MANUAL).
-        auto_oblique: Whether pages detect their oblique (shear) correction.
-            Off leaves new pages unsheared.
-    """
+    """Default parameters for the Deskew filter."""
 
     deskew_angle_deg: float = Field(default=0.0, ge=-45.0, le=45.0)
+    """Default deskew angle in degrees."""
     mode: DeskewMode = DeskewMode.AUTO
+    """Default mode (AUTO or MANUAL)."""
     auto_oblique: bool = False
+    """Whether pages detect their oblique (shear) correction.
+
+    Off leaves new pages unsheared.
+    """
 
     def to_params(self) -> DeskewParams:
         """Convert to filter Params instance."""
@@ -78,13 +74,10 @@ class DeskewDefaults(BaseModel):
 
 
 class PageSplitDefaults(BaseModel):
-    """Default parameters for the Page Split filter.
-
-    Attributes:
-        layout_type: Default layout type for page splitting.
-    """
+    """Default parameters for the Page Split filter."""
 
     layout_type: LayoutType = LayoutType.AUTO_LAYOUT_TYPE
+    """Default layout type for page splitting."""
 
     def to_params(self) -> PageSplitParams:
         """Convert to filter Params instance."""
@@ -92,21 +85,18 @@ class PageSplitDefaults(BaseModel):
 
 
 class SelectContentDefaults(BaseModel):
-    """Default parameters for the Select Content filter.
-
-    Attributes:
-        page_rect_size_mm: Default page size in millimeters (A4 by default).
-        content_detection_mode: Default content detection mode.
-        page_detection_mode: Default page detection mode.
-        fine_tune_corners: Whether to enable corner fine-tuning.
-    """
+    """Default parameters for the Select Content filter."""
 
     page_rect_size_mm: PhysicalSize = Field(
         default_factory=lambda: PhysicalSize(width_mm=210.0, height_mm=297.0)  # A4
     )
+    """Default page size in millimeters (A4 by default)."""
     content_detection_mode: ContentDetectionMode = ContentDetectionMode.AUTO
+    """Default content detection mode."""
     page_detection_mode: PageDetectionMode = PageDetectionMode.DISABLED
+    """Default page detection mode."""
     fine_tune_corners: bool = False
+    """Whether to enable corner fine-tuning."""
 
     def to_params(self) -> SelectContentParams:
         """Convert to filter Params instance."""
@@ -118,19 +108,16 @@ class SelectContentDefaults(BaseModel):
 
 
 class PageLayoutDefaults(BaseModel):
-    """Default parameters for the Page Layout filter.
-
-    Attributes:
-        hard_margins_mm: Default margins in millimeters.
-        alignment: Default content alignment.
-        auto_margins: Whether to auto-calculate margins.
-    """
+    """Default parameters for the Page Layout filter."""
 
     hard_margins_mm: Margins = Field(
         default_factory=lambda: Margins(left=10.0, right=10.0, top=5.0, bottom=5.0)
     )
+    """Default margins in millimeters."""
     alignment: Alignment = Field(default_factory=Alignment.centered)
+    """Default content alignment."""
     auto_margins: bool = False
+    """Whether to auto-calculate margins."""
 
     def to_params(self) -> PageLayoutParams:
         """Convert to filter Params instance."""
@@ -142,34 +129,32 @@ class PageLayoutDefaults(BaseModel):
 
 
 class OutputDefaults(BaseModel):
-    """Default parameters for the Output filter.
-
-    Attributes:
-        dpi: Default output resolution.
-        color_mode: Default color mode.
-        binarization: Default binarization options.
-        despeckle_level: Default despeckling level.
-        black_on_white: Default text polarity.
-        color_common: Default options of the grayscale and colour paths.
-        picture_shape: Default automatic picture detection.
-        splitting: Default layer splitting of mixed output.
-        dewarping: Default dewarping options.
-        dewarp_min_span_percent: Default minimum span, as a percentage of the
-            content height, below which automatic dewarping refuses a model.
-        depth_perception: Default dewarping depth perception, 1 to 3.
-    """
+    """Default parameters for the Output filter."""
 
     dpi: Dpi = Field(default_factory=lambda: Dpi.uniform(600))
+    """Default output resolution."""
     color_mode: ColorMode = ColorMode.BLACK_AND_WHITE
+    """Default color mode."""
     binarization: BinarizationOptions = Field(default_factory=BinarizationOptions)
+    """Default binarization options."""
     despeckle_level: DespeckleLevel = DespeckleLevel.CAUTIOUS
+    """Default despeckling level."""
     black_on_white: bool = True
+    """Default text polarity."""
     color_common: ColorCommonOptions = Field(default_factory=ColorCommonOptions)
+    """Default options of the grayscale and colour paths."""
     picture_shape: PictureShapeOptions = Field(default_factory=PictureShapeOptions)
+    """Default automatic picture detection."""
     splitting: SplittingOptions = Field(default_factory=SplittingOptions)
+    """Default layer splitting of mixed output."""
     dewarping: DewarpingOptions = Field(default_factory=DewarpingOptions)
+    """Default dewarping options."""
     dewarp_min_span_percent: int = Field(default=DEFAULT_MIN_SPAN_PERCENT, ge=0, le=100)
+    """Default minimum span, as a percentage of the content height, below which
+    automatic dewarping refuses a model.
+    """
     depth_perception: float = Field(default=2.0, ge=1.0, le=3.0)
+    """Default dewarping depth perception, 1 to 3."""
 
     def to_params(self) -> OutputParams:
         """Convert to filter Params instance."""
@@ -202,26 +187,24 @@ class DefaultParams(BaseModel):
         Dpi(horizontal=600, vertical=600)
         >>> defaults.deskew.mode
         <AutoManualMode.AUTO: 'auto'>
-
-    Attributes:
-        fix_orientation: Default Fix Orientation parameters.
-        deskew: Default Deskew parameters.
-        page_split: Default Page Split parameters.
-        select_content: Default Select Content parameters.
-        page_layout: Default Page Layout parameters.
-        output: Default Output parameters.
-        units: Measurement units for display.
     """
 
     fix_orientation: FixOrientationDefaults = Field(
         default_factory=FixOrientationDefaults
     )
+    """Default Fix Orientation parameters."""
     deskew: DeskewDefaults = Field(default_factory=DeskewDefaults)
+    """Default Deskew parameters."""
     page_split: PageSplitDefaults = Field(default_factory=PageSplitDefaults)
+    """Default Page Split parameters."""
     select_content: SelectContentDefaults = Field(default_factory=SelectContentDefaults)
+    """Default Select Content parameters."""
     page_layout: PageLayoutDefaults = Field(default_factory=PageLayoutDefaults)
+    """Default Page Layout parameters."""
     output: OutputDefaults = Field(default_factory=OutputDefaults)
+    """Default Output parameters."""
     units: Units = Units.MILLIMETERS
+    """Measurement units for display."""
 
     @classmethod
     def source(cls) -> Self:

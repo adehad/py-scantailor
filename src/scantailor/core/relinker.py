@@ -32,7 +32,7 @@ class Relinker:
         """Forget the mapping of ``old``, if any.
 
         Args:
-            old (pathlib.Path): A path previously passed to ``relink``.
+            old (pathlib.Path): A path previously passed to :meth:`relink`.
         """
         self._mapping.pop(old, None)
 
@@ -40,7 +40,7 @@ class Relinker:
         """Return what ``old`` itself was relinked to, ignoring its ancestors.
 
         Args:
-            old (pathlib.Path): A path previously passed to ``relink``.
+            old (pathlib.Path): A path previously passed to :meth:`relink`.
 
         Returns:
             pathlib.Path | None: The new location, or None when ``old`` is not mapped.

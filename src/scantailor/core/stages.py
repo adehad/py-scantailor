@@ -250,25 +250,20 @@ class OutputPage(Pixels):
 
 @dataclass(kw_only=True)
 class PageRun:
-    """One run of one stage on one page, as the stage's function sees it.
-
-    Attributes:
-        page_id: The page.
-        settings: The project's stage settings, which the stage reads and
-            stores its own in.
-        options: The options of the run.
-        detect: Whether the stage may detect what is not stored yet.
-        geometry: The page's geometry as the stages above placed it.
-        metadata: What the stage settled on, for the caller and the log. The
-            stage fills it.
-    """
+    """One run of one stage on one page, as the stage's function sees it."""
 
     page_id: PageId
+    """The page."""
     settings: StageSequence
+    """The project's stage settings, which the stage reads and stores its own in."""
     options: PipelineOptions
+    """The options of the run."""
     detect: bool
+    """Whether the stage may detect what is not stored yet."""
     geometry: PageGeometry
+    """The page's geometry as the stages above placed it."""
     metadata: dict[str, object] = field(default_factory=dict)
+    """What the stage settled on, for the caller and the log. The stage fills it."""
 
 
 @dataclass(frozen=True)
@@ -277,43 +272,37 @@ class From:
 
     It goes in the annotation, as ``Annotated[ContentArea, From(other)]``. A
     parameter without it reads from the nearest stage above that writes the type.
-
-    Attributes:
-        stage: The stage to read from.
     """
 
     stage: Stage
+    """The stage to read from."""
 
 
 @dataclass(frozen=True)
 class Read:
-    """One output a stage reads, as its signature says.
-
-    Attributes:
-        output: The type of the output. A stage that writes a subclass
-            satisfies the read.
-        optional: The annotation allows None, so the stage also runs when no
-            stage in the list writes the output.
-        source: The stage to read it from. None reads it from the nearest stage
-            above that writes it.
-    """
+    """One output a stage reads, as its signature says."""
 
     output: type[StageOutput]
+    """The type of the output. A stage that writes a subclass satisfies the read."""
     optional: bool = False
+    """The annotation allows None, so the stage also runs when no stage in the list
+    writes the output.
+    """
     source: Stage | None = None
+    """The stage to read it from.
+
+    None reads it from the nearest stage above that writes it.
+    """
 
 
 @dataclass(frozen=True)
 class Prefers:
-    """A stage that gives a better result when it runs above the declaring one.
-
-    Attributes:
-        stage: The stage that should come first.
-        reason: What the user gets when it does not, as a sentence.
-    """
+    """A stage that gives a better result when it runs above the declaring one."""
 
     stage: Stage
+    """The stage that should come first."""
     reason: str
+    """What the user gets when the stage does not come first, as a sentence."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -321,25 +310,24 @@ class Stage:
     """A stage: what :func:`stage` makes of a function.
 
     Calling it calls the function.
-
-    Attributes:
-        id: Its name in a stage list. Built-in ids start with ``st-``.
-        name: What the user calls it.
-        scope: Whether it runs once per scanned image or once per page.
-        run: The function.
-        parameters: The function's parameters in order, each with the read it
-            stands for, or None for the :class:`PageRun`.
-        writes: The outputs the function returns.
-        prefers: Stages it works better below.
     """
 
     id: str
+    """Its name in a stage list. Built-in ids start with ``st-``."""
     name: str
+    """What the user calls it."""
     scope: Scope
+    """Whether it runs once per scanned image or once per page."""
     run: Callable[..., object] = field(repr=False)
+    """The function."""
     parameters: tuple[tuple[str, Read | None], ...] = ()
+    """The function's parameters in order, each with the read it stands for, or None for
+    the :class:`PageRun`.
+    """
     writes: tuple[type[StageOutput], ...] = ()
+    """The outputs the function returns."""
     prefers: tuple[Prefers, ...] = ()
+    """Stages it works better below."""
 
     @property
     def reads(self) -> tuple[Read, ...]:
@@ -529,29 +517,25 @@ def arguments(
 
 @dataclass(frozen=True)
 class Finding:
-    """One thing :func:`plan` has to say about a stage list.
-
-    Attributes:
-        message: What is wrong and which move mends it, for the user.
-        stages: Ids of the stages the message is about. For a move, the stage
-            to move and then the stage it has to pass.
-    """
+    """One thing :func:`plan` has to say about a stage list."""
 
     message: str
+    """What is wrong and which move mends it, for the user."""
     stages: tuple[str, ...]
+    """Ids of the stages the message is about.
+
+    For a move, the stage to move and then the stage it has to pass.
+    """
 
 
 @dataclass(frozen=True)
 class Plan:
-    """What :func:`plan` found out about one stage list.
-
-    Attributes:
-        refusals: Why the list cannot run; empty when it can.
-        warnings: What works in this order but gives a worse result.
-    """
+    """What :func:`plan` found out about one stage list."""
 
     refusals: tuple[Finding, ...]
+    """Why the list cannot run; empty when it can."""
     warnings: tuple[Finding, ...]
+    """What works in this order but gives a worse result."""
 
 
 def plan(order: Sequence[Stage], turned_scans: int = 0) -> Plan:

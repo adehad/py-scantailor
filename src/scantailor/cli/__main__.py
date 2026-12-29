@@ -1,7 +1,7 @@
 """Entry point of ``scantailor-cli`` and of ``python -m scantailor.cli``.
 
 A worker process of an installed program imports the program's entry point
-again, so nothing is imported here before ``main`` runs.
+again, so nothing is imported here before :func:`main` runs.
 """
 
 

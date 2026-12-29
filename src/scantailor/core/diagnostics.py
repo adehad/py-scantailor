@@ -1,12 +1,12 @@
 """Log file, crash records and start-up banner for one ScanTailor process.
 
 The window build has no console, so without a file sink every log line and
-uncaught exception is lost. ``configure_logging`` gives each process its own
+uncaught exception is lost. :func:`configure_logging` gives each process its own
 log file in the log folder, routes uncaught exceptions, unraisable exceptions,
 Python warnings and stdlib ``logging`` records into it, and points
 ``faulthandler`` at a crash file beside it. Pool workers' lines reach the same
-sinks through ``core.worker_log``. ``DiagnosticsSession.end`` writes the
-clean-exit marker that the next start-up looks for.
+sinks through :mod:`scantailor.core.worker_log`. :meth:`DiagnosticsSession.end` writes
+the clean-exit marker that the next start-up looks for.
 """
 
 import copy
@@ -45,21 +45,27 @@ LOG_FORMAT: Final = (
 )
 SESSION_ENDED: Final = "session ended"
 
-# rotation with retention=1 keeps the live file and one rotated file of this
-# session; rotation alone keeps every rotated file and caps nothing.
 _ROTATION: Final = "10 MB"
+"""Size at which the live log file is rotated.
+
+Rotation with retention=1 keeps the live file and one rotated file of this session;
+rotation alone keeps every rotated file and caps nothing.
+"""
+
 _KEEP_PER_KIND: Final = 10
 _FOLDER_BUDGET_BYTES: Final = 100 * 1024 * 1024
-# Crash files of each kind are kept apart, so the empty files of a terminated
-# pool cannot push out the crash dump of the window.
 _PRUNED_KINDS: Final = ("gui", "cli", "crash-gui", "crash-cli", "crash-worker")
+"""Kinds of log files that are pruned, each on its own.
+
+Crash files of each kind are kept apart, so the empty files of a terminated pool cannot
+push out the crash dump of the window.
+"""
+
 _SESSION_FILE: Final = re.compile(
     r"^(?:gui|cli|crash-(?:gui|cli|worker))-\d{8}-\d{6}-(?P<pid>\d+)\.log$"
 )
 _TAIL_BYTES: Final = 4096
 
-# (label, distribution, module, version attribute). A frozen build carries no
-# metadata for its dependencies, so the module attribute is the fallback.
 _LIBRARIES: Final = (
     ("NumPy", "numpy", "numpy", "__version__"),
     ("OpenCV", "opencv-python", "cv2", "__version__"),
@@ -68,6 +74,11 @@ _LIBRARIES: Final = (
     ("pypdfium2", "pypdfium2", "pypdfium2.version", "PYPDFIUM_INFO"),
     ("loguru", "loguru", "loguru", "__version__"),
 )
+"""Label, distribution, module and version attribute of each library.
+
+A frozen build carries no metadata for its dependencies, so the module attribute is the
+fallback.
+"""
 
 
 def log_folder() -> Path:
@@ -308,15 +319,12 @@ def banner_lines(log_file: Path | None) -> list[str]:
 
 @dataclass
 class DiagnosticsSession:
-    """What ``configure_logging`` set up, and how to take it down at a clean exit.
-
-    Attributes:
-        log_file (Path | None): The session log, or None when no file is written.
-        crash_file (Path | None): Where ``faulthandler`` writes a native crash.
-    """
+    """What :func:`configure_logging` set up, and how to end it at a clean exit."""
 
     log_file: Path | None = None
+    """The session log, or None when no file is written."""
     crash_file: Path | None = None
+    """Where ``faulthandler`` writes a native crash."""
     _file_sink: int | None = field(default=None, repr=False)
     _crash_stream: TextIO | None = field(default=None, repr=False)
     _previous_excepthook: ExceptHook | None = field(default=None, repr=False)
@@ -383,7 +391,7 @@ def configure_logging(
             session log in the log folder at all.
 
     Returns:
-        DiagnosticsSession: Call ``end`` on it at a clean exit.
+        DiagnosticsSession: Call :meth:`~DiagnosticsSession.end` on it at a clean exit.
     """
     logger.remove()
     logger.configure(extra=dict(EXTRA_DEFAULTS))

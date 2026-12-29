@@ -18,11 +18,11 @@ import numpy as np
 
 from jbig2.mq_coder import MQEncoder
 
-# T.88 6.2.5.3, nominal AT pixels for GBTEMPLATE 0 as (dx, dy): A1, A2, A3, A4.
 TEMPLATE0_AT_PIXELS: tuple[tuple[int, int], ...] = ((3, -1), (-3, -1), (2, -2), (-2, -2))
+"""Nominal AT pixels A1, A2, A3 and A4 for GBTEMPLATE 0 as (dx, dy), T.88 6.2.5.3."""
 
-# T.88 6.2.5.7, context used to code SLTP for GBTEMPLATE 0.
 _SLTP_CONTEXT_TEMPLATE0 = 0x9B25
+"""Context used to code SLTP for GBTEMPLATE 0, T.88 6.2.5.7."""
 
 
 def _template0_weights() -> np.ndarray:
@@ -42,11 +42,14 @@ def _template0_weights() -> np.ndarray:
 
 
 _TEMPLATE0_WEIGHTS = _template0_weights()
-_TEMPLATE0_ANCHOR = (4, 2)  # (x, y) in the kernel, as OpenCV expects it.
+_TEMPLATE0_ANCHOR = (4, 2)
+"""Position of the coded pixel in the kernel as (x, y), the order OpenCV expects."""
 
-# Rows are coded in bands of about this many pixels, which bounds the memory
-# for contexts and runs on large pages without changing the output.
 _BAND_PIXELS = 1 << 21
+"""About how many pixels are coded at a time, in bands of rows.
+
+It bounds the memory for contexts and runs on large pages without changing the output.
+"""
 
 
 def as_bilevel(image: np.ndarray) -> np.ndarray:
@@ -167,7 +170,7 @@ def encode_generic(image: np.ndarray, *, tpgdon: bool = True) -> bytes:
 
     The result is the coded bitmap only, as it appears after the generic region
     segment data header (7.4.6). It uses GBTEMPLATE 0, the nominal AT pixels in
-    ``TEMPLATE0_AT_PIXELS`` and is terminated by the 0xFF 0xAC marker.
+    :data:`TEMPLATE0_AT_PIXELS` and is terminated by the 0xFF 0xAC marker.
 
     Args:
         image (np.ndarray): 2-D ``bool`` or ``uint8`` array; ``True`` or nonzero is black.

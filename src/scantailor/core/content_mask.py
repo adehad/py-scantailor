@@ -19,8 +19,9 @@ from scantailor.imageproc.filters import bgr_to_gray
 
 MASK_DPI = 150
 _WOLF_WINDOW = 51
-# Darker than this always counts as content, which keeps dim paper texture out.
 _WOLF_LOWER_BOUND = 50
+"""Darker than this always counts as content, which keeps dim paper texture out."""
+
 _WOLF_K = 0.3
 _DESPECKLE_LEVEL = 2.0
 
@@ -29,20 +30,18 @@ _IDENTITY = np.eye(3)
 
 @dataclass(frozen=True, eq=False)
 class ContentMask:
-    """Black-on-white content of a page at 150 dpi.
-
-    Attributes:
-        image: True where the page has content; empty for a null mask.
-        original_to_content: 3x3 matrix, column-vector convention, from the
-            coordinates of the image the mask was computed from to mask pixels.
-    """
+    """Black-on-white content of a page at 150 dpi."""
 
     image: NDArray[np.bool_] = field(
         default_factory=lambda: np.zeros((0, 0), dtype=bool)
     )
+    """True where the page has content; empty for a null mask."""
     original_to_content: NDArray[np.float64] = field(
         default_factory=lambda: _IDENTITY.copy()
     )
+    """3x3 matrix, column-vector convention, from the coordinates of the image the mask
+    was computed from to mask pixels.
+    """
 
     def is_null(self) -> bool:
         """Return True if the mask holds nothing, as when the page is empty."""
@@ -50,7 +49,7 @@ class ContentMask:
 
     @property
     def content_to_original(self) -> NDArray[np.float64]:
-        """The inverse of ``original_to_content``."""
+        """The inverse of :attr:`original_to_content`."""
         return np.asarray(np.linalg.inv(self.original_to_content), dtype=np.float64)
 
     def find_content_in_area(
@@ -117,19 +116,16 @@ def compute_content_mask(
 
 @dataclass(frozen=True, eq=False)
 class LowResolutionPage:
-    """A page resampled to a fixed resolution in gray.
-
-    Attributes:
-        gray: The page; white where it has no source pixel.
-        inside: True where the page lies inside the transformation's pre-crop
-            area.
-        to_page: 3x3 matrix, column-vector convention, from the coordinates of
-            the source image to pixels of ``gray``.
-    """
+    """A page resampled to a fixed resolution in gray."""
 
     gray: NDArray[np.uint8]
+    """The page; white where it has no source pixel."""
     inside: NDArray[np.bool_]
+    """True where the page lies inside the transformation's pre-crop area."""
     to_page: NDArray[np.float64]
+    """3x3 matrix, column-vector convention, from the coordinates of the source image to
+    pixels of :attr:`gray`.
+    """
 
 
 def render_page_at_dpi(
