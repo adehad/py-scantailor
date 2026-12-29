@@ -95,7 +95,8 @@ def output_params_hash(
     when the page is aligned with the others, the resolution it is read at, the
     TIFF compression it is written with and, unless the user chose the page's
     polarity, whether Output measures it. A stage list that runs in another
-    order than the default is part of the digest too, as the order it runs in.
+    order than the default is part of the digest too, as the order it runs in,
+    and so is the version of each listed stage past the first.
 
     Args:
         stages (StageSequence): Settings the page would be rendered with.
@@ -152,6 +153,10 @@ def output_params_hash(
         # The default order is left out because the records of older versions,
         # which name no order, must still match.
         data["stages"] = [STAGE_KEYS[stage] for stage in order]
+    versions = {stage.id: stage.version for stage in stage_list if stage.version != 1}
+    if versions:
+        # Version 1 is left out because those records name no version either.
+        data["stage_versions"] = versions
     encoded = json.dumps(data, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()
 

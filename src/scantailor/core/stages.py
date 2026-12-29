@@ -66,6 +66,10 @@ class Scope(StrEnum):
     """Once for each page, so each half of a spread has its own result."""
 
 
+class StageListError(ValueError):
+    """A stage list that cannot run. The message tells the user why."""
+
+
 class StageOutput(BaseModel):
     """One thing a stage can offer to the stages below it.
 
@@ -318,6 +322,10 @@ class Stage:
     """What the user calls it."""
     scope: Scope
     """Whether it runs once per scanned image or once per page."""
+    version: int = 1
+    """A number that goes up when the stage gives other results for the same
+    settings, or stores settings an earlier one cannot read.
+    """
     run: Callable[..., object] = field(repr=False)
     """The function."""
     parameters: tuple[tuple[str, Read | None], ...] = ()
@@ -352,7 +360,12 @@ def _declared(module: str, name: str) -> Stage:
 
 
 def stage[**P, R: StageOutput | tuple[StageOutput, ...] | None](
-    *, id: str, name: str, scope: Scope, prefers: tuple[Prefers, ...] = ()
+    *,
+    id: str,
+    name: str,
+    scope: Scope,
+    version: int = 1,
+    prefers: tuple[Prefers, ...] = (),
 ) -> Callable[[Callable[P, R]], Stage]:
     """Declare a function as a stage.
 
@@ -369,6 +382,7 @@ def stage[**P, R: StageOutput | tuple[StageOutput, ...] | None](
         id (str): The stage's name in a stage list.
         name (str): What the user calls it.
         scope (Scope): How often it runs.
+        version (int): As for :attr:`Stage.version`.
         prefers (tuple[Prefers, ...]): Stages it works better below.
 
     Returns:
@@ -399,6 +413,7 @@ def stage[**P, R: StageOutput | tuple[StageOutput, ...] | None](
             id=id,
             name=name,
             scope=scope,
+            version=version,
             run=run,
             parameters=tuple(parameters),
             writes=_written(hints["return"], name),
