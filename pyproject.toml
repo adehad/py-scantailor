@@ -130,6 +130,9 @@ target-version = "py314"
 line-length = 88
 
 [tool.ruff.lint]
+# The DOC rules are preview rules. No other preview rule runs unless it is listed.
+preview = true
+explicit-preview-rules = true
 select = [
     "E",   # pycodestyle
     "W",   # pycodestyle
@@ -139,6 +142,10 @@ select = [
     "D",   # docstrings
     "RUF", # ruff
     "TID251", # banned-api
+    "DOC102", # documented parameter that does not exist
+    "DOC202", # documented return without one
+    "DOC402", # yield without a Yields section
+    "DOC403", # Yields section without a yield
 ]
 ignore = []
 

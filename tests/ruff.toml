@@ -2,5 +2,7 @@ extend = "../pyproject.toml"
 [lint]
 ignore = [
     "D", # Allow undocumented test functions
+    # Sections in a test helper's docstring are optional. A preview rule needs its full code.
+    "DOC102", "DOC202", "DOC402", "DOC403",
     "TID251", # Tests may compare against OpenCV's own gray conversion
 ]

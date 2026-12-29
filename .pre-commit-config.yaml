@@ -49,6 +49,17 @@ repos:
         language: python
         entry: python tools/check_numpy_dtypes.py
         files: ^src/scantailor/(imageproc|filters|core|app)/.*\.py$
+      - id: check-docstrings
+        name: check where docstrings put attributes and names
+        language: python
+        entry: python tools/check_docstrings.py
+        files: |
+          (?x)^(
+            (packages|tools|docs/_ext)/.*|
+            src/scantailor/(core|cli|translations)/.*|
+            src/scantailor/[^/]*
+          )\.py$
+        exclude: ^src/scantailor/core/(batch|output_reuse|page_geometry|pipeline)\.py$
       - id: typecheck
         name: typecheck (pyrefly)
         language: system
