@@ -33,18 +33,21 @@ from scantailor.filters.deskew.params import KEPT_DETECTIONS
 from scantailor.filters.page_layout.params import ContentSize
 from scantailor.filters.select_content.params import DRAWING_FIELDS
 
-# Bump when a change to rendering makes earlier output files stale.
 RECORD_FORMAT = 7
+"""Number that goes into every page's digest.
 
-# Held while an output file is read, renamed or deleted: Windows refuses to rename
-# or delete a file that another thread has open.
+Bump it when a change to rendering makes earlier output files stale.
+"""
+
 OUTPUT_FILES_LOCK = threading.Lock()
+"""Held while an output file is read, renamed or deleted.
 
-# Stage-wide values that only steer the interactive view, never a page's pixels.
+Windows refuses to rename or delete a file that another thread has open.
+"""
+
 _VIEW_ONLY_DEFAULTS = frozenset({"page_layout_middle_rect_shown", "page_layout_guides"})
+"""Stage-wide values that only steer the interactive view, never a page's pixels."""
 
-# Stage-wide values that reach a page only through its effective parameters or,
-# for the frozen size, through the aggregate size. The digest has both.
 _DEFAULTS_COUNTED_PER_PAGE = frozenset(
     {
         "page_split_layout_type",
@@ -55,6 +58,11 @@ _DEFAULTS_COUNTED_PER_PAGE = frozenset(
         "page_layout_frozen_aggregate_size",
     }
 )
+"""Stage-wide values that the digest has in another form.
+
+They reach a page only through its effective parameters or, for the frozen size, through
+the aggregate size.
+"""
 
 
 _STAGE_OF_DEFAULT = {
@@ -169,7 +177,7 @@ def build_record(
 
     Args:
         page (PageId): The page.
-        params_hash (str): ``output_params_hash`` of the settings it was
+        params_hash (str): :func:`output_params_hash` of the settings it was
             rendered with.
         output_dir (pathlib.Path): The output folder the files are in.
         written (Iterable[pathlib.Path]): Every file written for the page.
@@ -213,7 +221,7 @@ def is_reusable(
 
     Args:
         record (PageOutputRecord): What the files were rendered from.
-        params_hash (str): ``output_params_hash`` of the current settings.
+        params_hash (str): :func:`output_params_hash` of the current settings.
         output_dir (pathlib.Path): The project's output folder.
         output_name (str): The page's current output file name.
 
@@ -236,11 +244,11 @@ def read_reusable(
     output_dir: Path,
     output_name: str,
 ) -> bytes | None:
-    """Read a page's main output file if ``is_reusable`` accepts the page.
+    """Read a page's main output file if :func:`is_reusable` accepts the page.
 
     Args:
         record (PageOutputRecord): What the files were rendered from.
-        params_hash (str): ``output_params_hash`` of the current settings.
+        params_hash (str): :func:`output_params_hash` of the current settings.
         output_dir (pathlib.Path): The project's output folder.
         output_name (str): The page's current output file name.
 

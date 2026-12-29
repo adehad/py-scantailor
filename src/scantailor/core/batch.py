@@ -144,114 +144,122 @@ StageDefaultsData = dict[str, Any]
 
 @dataclass(frozen=True)
 class PageDetected:
-    """A page's geometry was detected and stored; it is not rendered yet.
-
-    Attributes:
-        page: The measured page.
-        source_size: Width and height of the source image the worker read,
-            before Fix Orientation; None when not reported.
-    """
+    """A page's geometry was detected and stored; it is not rendered yet."""
 
     page: PageId
+    """The measured page."""
     source_size: tuple[int, int] | None = None
+    """Width and height of the source image the worker read.
+
+    They are taken before Fix Orientation. None when not reported.
+    """
 
 
 @dataclass(frozen=True)
 class RenderInfo:
-    """How a written page relates to its source, for carrying text over.
-
-    Attributes:
-        transformation: Source pixels to output pixels.
-        output_dpi: Resolution of the written image.
-        was_dewarped: True when the output was dewarped, which no affine
-            transformation describes.
-        distortion_model: Page edges that automatic or marginal dewarping
-            found, to be stored in the page's parameters; None if none was built.
-        dewarp: How the page was dewarped, for placing its text; None when it
-            was not dewarped or no model is known.
-        post_deskew_angle: The rotation the worker measured after dewarping, to
-            be stored in the page's parameters; None when the page was not
-            dewarped.
-        auto_picture_zones: The auto picture zones the worker settled, to be
-            stored in the page's parameters; None when they stayed.
-        black_on_white: The polarity Output worked in, which the worker may
-            have measured; None when the pipeline did not report it.
-        seconds: Wall time the worker spent loading, rendering and writing
-            the page.
-        source_size: Width and height of the source image the worker decoded,
-            before Fix Orientation; None when not reported.
-        dewarp_metrics: What automatic dewarping found, to be noted in the
-            page's record; None when it did not run or had nothing to work on.
-        kept_areas: ``PipelineResult.kept_areas``, for placing the page's text.
-        rotation_degrees: Clockwise turn Fix Orientation gave the source image.
-            ``transformation``, ``dewarp`` and ``kept_areas`` take its pixels
-            as turned.
-    """
+    """How a written page relates to its source, for carrying text over."""
 
     transformation: ImageTransformation
+    """Source pixels to output pixels."""
     output_dpi: Dpi
+    """Resolution of the written image."""
     was_dewarped: bool
+    """True when the output was dewarped, which no affine transformation describes."""
     distortion_model: DistortionModelSpec | None = None
+    """Page edges that automatic or marginal dewarping found.
+
+    They are to be stored in the page's parameters. None if none was built.
+    """
     dewarp: DewarpSpec | None = None
+    """How the page was dewarped, for placing its text.
+
+    None when it was not dewarped or no model is known.
+    """
     post_deskew_angle: float | None = None
+    """The rotation the worker measured after dewarping.
+
+    It is to be stored in the page's parameters. None when the page was not dewarped.
+    """
     auto_picture_zones: AutoPictureZones | None = None
+    """The auto picture zones the worker settled.
+
+    They are to be stored in the page's parameters. None when they stayed.
+    """
     black_on_white: bool | None = None
+    """The polarity Output worked in, which the worker may have measured.
+
+    None when the pipeline did not report it.
+    """
     seconds: float = 0.0
+    """Wall time the worker spent loading, rendering and writing the page."""
     source_size: tuple[int, int] | None = None
+    """Width and height of the source image the worker decoded.
+
+    They are taken before Fix Orientation. None when not reported.
+    """
     dewarp_metrics: DewarpMetrics | None = None
+    """What automatic dewarping found, to be noted in the page's record.
+
+    None when it did not run or had nothing to work on.
+    """
     kept_areas: tuple[SourceArea, ...] = ()
+    """Areas that bound what the output shows of the source, for placing the text.
+
+    See :attr:`~scantailor.core.pipeline.PipelineResult.kept_areas`.
+    """
     rotation_degrees: OrthogonalDegrees = 0
+    """Clockwise turn Fix Orientation gave the source image.
+
+    :attr:`transformation`, :attr:`dewarp` and :attr:`kept_areas` take its pixels as
+    turned.
+    """
 
 
 @dataclass(frozen=True)
 class PageDone:
-    """A page was rendered and written, or its unchanged output was kept.
-
-    Attributes:
-        page: The finished page.
-        path: Where its output is.
-        info: Geometry of the written page; None when not recorded, and for a
-            page whose output was kept.
-        files: Every file written for the page, the output file first.
-        reused: True when the page's existing output files matched its
-            settings, so nothing was rendered.
-        record: What the files were rendered from; None when they could not be
-            stamped.
-    """
+    """A page was rendered and written, or its unchanged output was kept."""
 
     page: PageId
+    """The finished page."""
     path: Path
+    """Where its output is."""
     info: RenderInfo | None = None
+    """Geometry of the written page.
+
+    None when not recorded, and for a page whose output was kept.
+    """
     files: tuple[Path, ...] = ()
+    """Every file written for the page, the output file first."""
     reused: bool = False
+    """True when the page's existing output files matched its settings.
+
+    Nothing was rendered then.
+    """
     record: PageOutputRecord | None = None
+    """What the files were rendered from; None when they could not be stamped."""
 
 
 @dataclass(frozen=True)
 class PageFailed:
-    """A page could not be processed; the rest of the batch continues.
-
-    Attributes:
-        page: The page that failed.
-        error: Description of the failure.
-    """
+    """A page could not be processed; the rest of the batch continues."""
 
     page: PageId
+    """The page that failed."""
     error: str
+    """Description of the failure."""
 
 
 @dataclass(frozen=True)
 class PagesListed:
-    """Page Split changed which pages the batch carries through later stages.
-
-    Attributes:
-        pages: The pages past Page Split as far as they are known, in order. An
-            image that is not split yet counts as the pages it was given as, so
-            the last event can name pages of an image that then fails or is
-            cancelled, which the batch does not process.
-    """
+    """Page Split changed which pages the batch carries through later stages."""
 
     pages: tuple[PageId, ...]
+    """The pages past Page Split as far as they are known, in order.
+
+    An image that is not split yet counts as the pages it was given as, so the last
+    event can name pages of an image that then fails or is cancelled, which the batch
+    does not process.
+    """
 
 
 class PageLister(Protocol):
@@ -296,40 +304,44 @@ BatchEvent = PageDetected | PagesListed | PageDone | PageFailed
 
 @dataclass
 class BatchResult:
-    """Outcome of a batch run.
-
-    Attributes:
-        detected: Pages whose geometry was measured, in the order they finished.
-        written: Output path of every page that finished, including kept ones.
-        reused: Pages whose existing output was kept instead of rendered.
-        render_info: Geometry of every page rendered in this batch.
-        output_records: What the output of every finished page was rendered
-            from, to store in the project for the next batch.
-        failed: Error text of every page that failed.
-        cancelled: Pages that were never started because of cancellation.
-        replaced: Pages that Page Split replaced with a different number of
-            pages of the same image; their output files were deleted, and
-            their records are for ``Project.forget_output_records``.
-        source_sizes: Width and height each worker read from an image's
-            source, before Fix Orientation, for images whose file may have been
-            replaced since the project recorded its size.
-    """
+    """Outcome of a batch run."""
 
     detected: list[PageId] = field(default_factory=list)
+    """Pages whose geometry was measured, in the order they finished."""
     written: dict[PageId, Path] = field(default_factory=dict)
+    """Output path of every page that finished, including kept ones."""
     reused: list[PageId] = field(default_factory=list)
+    """Pages whose existing output was kept instead of rendered."""
     render_info: dict[PageId, RenderInfo] = field(default_factory=dict)
+    """Geometry of every page rendered in this batch."""
     output_records: dict[PageId, PageOutputRecord] = field(default_factory=dict)
+    """What the output of every finished page was rendered from.
+
+    It is to be stored in the project for the next batch.
+    """
     failed: dict[PageId, str] = field(default_factory=dict)
+    """Error text of every page that failed."""
     cancelled: list[PageId] = field(default_factory=list)
+    """Pages that were never started because of cancellation."""
     replaced: list[PageId] = field(default_factory=list)
+    """Pages that Page Split replaced with a different number of pages of their image.
+
+    Their output files were deleted, and their records are for
+    :meth:`Project.forget_output_records()
+    <scantailor.core.project.Project.forget_output_records>`.
+    """
     source_sizes: dict[ImageId, tuple[int, int]] = field(default_factory=dict)
+    """Width and height each worker read from an image's source, before Fix Orientation.
+
+    They are for images whose file may have been replaced since the project recorded its
+    size.
+    """
 
     def reached_images(self) -> list[ImageId]:
         """List each image with a page the batch measured, wrote or failed.
 
         These are the images whose stored Page Split layout the batch may have
-        changed, for ``propagation.adopt_stored_page_counts``.
+        changed, for :func:`~scantailor.core.propagation.adopt_stored_page_counts`.
 
         Returns:
             list[ImageId]: Each image once, measured ones first.
@@ -355,10 +367,11 @@ def output_file_names(
             which colliding source file gets which label.
         layout_direction (str): Reading direction of the project.
         file_labels (Mapping[pathlib.Path, int] | None): Labels already given to source
-            files, as stored in ``Project.output_file_labels``. They win over the
-            order of ``pages``; a file without one is labelled after the others
-            of its name, as the C++ FileNameDisambiguator does when it registers
-            a file.
+            files, as stored in
+            :attr:`~scantailor.core.project.Project.output_file_labels`. They win
+            over the order of ``pages``; a file without one is labelled after the
+            others of its name, as the C++ FileNameDisambiguator does when it
+            registers a file.
 
     Returns:
         dict[PageId, str]: File name (with ``.tif`` suffix) per page.
@@ -405,7 +418,7 @@ def erase_output_files(
     A removed page may have been written as a single page or as either half of
     a split, so each name it could have had is tried, as in C++. Split layer
     copies in the sub-folders are deleted with them. Only files named by
-    ``output_file_names`` directly in ``output_dir`` (or in the layer
+    :func:`output_file_names` directly in ``output_dir`` (or in the layer
     sub-folders) are touched, never folders, and never a source image.
 
     Args:
@@ -418,7 +431,7 @@ def erase_output_files(
         keep (Iterable[pathlib.Path]): Files that must survive, such as the source
             images when the output folder is also the input folder.
         file_labels (Mapping[pathlib.Path, int] | None): Stored labels of source files,
-            as passed to ``output_file_names``.
+            as passed to :func:`output_file_names`.
 
     Returns:
         list[pathlib.Path]: The files that were deleted.
@@ -476,7 +489,7 @@ def rename_split_outputs(
             under.
         new_direction (str): Reading direction to name them for.
         file_labels (Mapping[pathlib.Path, int] | None): Stored labels of source files,
-            as passed to ``output_file_names``.
+            as passed to :func:`output_file_names`.
 
     Returns:
         list[tuple[pathlib.Path, pathlib.Path]]:
@@ -513,93 +526,117 @@ def rename_split_outputs(
     return renamed
 
 
-# What a worker may take while Output works on one page at one OpenCV thread,
-# once the scan is resampled and freed, per pixel of the output sheet, with
-# any threshold method and over every despeckle level of each mode. Smaller
-# pages cost more per pixel, since the row bands of despeckle and the filters
-# have a fixed height; these hold for sheets from 2400 x 1800 up.
-#
-# The figures bound what Python allocates, which the budget tests check. They
-# do not count OpenCV's own buffers; a worker's resident memory stayed under
-# them on the pages it was read for.
-#
-# What needs more than its price: posterising a page where most pixels have a
-# colour of their own, and mixed output that is split and dewarped over the
-# original background.
 OUTPUT_BYTES_PER_SHEET_PIXEL: dict[ColorMode, float] = {
     ColorMode.BLACK_AND_WHITE: 24.0,
     ColorMode.COLOR_GRAYSCALE: 16.0,
     ColorMode.MIXED: 40.0,
 }
-# What dewarping needs in any mode, for the maps of the warp and the page
-# before and after it. A dewarped page is priced at this when its mode alone
-# costs less.
+"""What a worker may take while Output works on one page at one OpenCV thread.
+
+It holds once the scan is resampled and freed, per pixel of the output sheet, with any
+threshold method and over every despeckle level of each mode. Smaller pages cost more
+per pixel, since the row bands of despeckle and the filters have a fixed height; these
+hold for sheets from 2400 x 1800 up.
+
+The figures bound what Python allocates, which the budget tests check. They do not count
+OpenCV's own buffers; a worker's resident memory stayed under them on the pages it was
+read for.
+
+What needs more than its price: posterising a page where most pixels have a colour of
+their own, and mixed output that is split and dewarped over the original background.
+"""
+
 DEWARPED_OUTPUT_BYTES_PER_SHEET_PIXEL = 22.0
-# Added for a page whose ink is colour segmented.
+"""What dewarping needs in any mode.
+
+It pays for the maps of the warp and the page before and after it. A dewarped page is
+priced at this when its mode alone costs less.
+"""
+
 COLOR_SEGMENTATION_BYTES_PER_SHEET_PIXEL = 6.0
-# Automatic dewarping reads the page's edges off the scan's gray, so Output
-# holds that until the model is found.
+"""Added for a page whose ink is colour segmented."""
+
 KEPT_GRAY_BYTES_PER_SCAN_PIXEL = 1.0
-# It also traces the text lines of the sheet, which it resamples to the
-# tracer's own resolution whatever the output's. The sheet is held meanwhile,
-# and the tracer takes its gradients, labels and masks per pixel it works on.
-# This is what a sheet coarser than the tracer works at, and larger than its
-# scan, costs most.
+"""What Output holds of the scan while it dewarps automatically.
+
+Automatic dewarping reads the page's edges off the scan's gray, so Output holds that
+until the model is found.
+"""
+
 TRACED_SHEET_BYTES_PER_SHEET_PIXEL = 4.0
+"""What automatic dewarping holds of the sheet while it traces the text lines.
+
+It resamples the sheet to the tracer's own resolution whatever the output's, and holds
+the sheet meanwhile. :data:`TRACING_BYTES_PER_TRACED_PIXEL` comes on top. For a sheet
+coarser than the tracer works at, and larger than its scan, the sum is the most the page
+costs.
+"""
+
 TRACING_BYTES_PER_TRACED_PIXEL = 20.5
+"""What the tracer takes per pixel it works on, for its gradients, labels and masks."""
 
 # What a page takes before Output has its sheet, for a colour scan. These are
 # set from a worker's resident memory on Windows and Linux: the decoders and
 # OpenCV allocate outside Python, where tracemalloc sees nothing.
 #
-# Two steps despeckle the page at ``SELECT_CONTENT_DPI``, which a coarser
+# Steps before Output despeckle the page at ``SELECT_CONTENT_DPI``, which a coarser
 # scan is resampled up to: Select Content in the geometry pass, and the check
 # that tells dark content on light from the reverse before Output resamples.
-# Which of them takes more depends on the page, so one price covers both: per
-# pixel of the scan, the scan as the check holds it, with its gray and what
-# OpenCV takes to resample the gray; per pixel at ``SELECT_CONTENT_DPI``,
-# the distances and masks of despeckle's bands and, on a page dense with dots,
-# its labels.
+# Which of them takes more depends on the page, so one price covers both.
 #
 # What needs more than its price, by up to as much again: a page of single dots
 # two pixels apart, and a scan at 200 dpi or less that is turned far by hand,
 # such as 45 degrees, or is a photograph smaller than A4 deskewed by hand.
+
 DETECTION_BYTES_PER_SCAN_PIXEL = 6.5
+"""What despeckling before Output takes per pixel of the scan.
+
+That is the scan as the check holds it, with its gray and what OpenCV takes to resample
+the gray.
+"""
+
 DETECTION_BYTES_PER_WORKING_PIXEL = 37.0
-# Resampling the scan into the sheet holds the scan and its gray with what
-# OpenCV reads them through, and the sheet with what OpenCV filters on the way.
+"""What despeckling before Output takes per pixel of the page at the working resolution.
+
+That resolution is
+:data:`~scantailor.filters.select_content.content_box_finder.PROCESSING_DPI`. The price
+is for the distances and masks of despeckle's bands and, on a page dense with dots, its
+labels.
+"""
+
 RESAMPLING_BYTES_PER_SCAN_PIXEL = 6.5
+"""What resampling the scan into the sheet holds of the scan.
+
+That is the scan and its gray with what OpenCV reads them through.
+"""
+
 RESAMPLING_BYTES_PER_SHEET_PIXEL = 8.5
+"""The sheet that resampling fills, with what OpenCV filters on the way."""
+
 _MM_PER_INCH = 25.4
 
 
 @dataclass(frozen=True)
 class _PagePrice:
-    """What prices one page of a batch.
-
-    Attributes:
-        output_bytes_per_sheet_pixel (float): Price of the page's Output
-            settings.
-        own_sheet_mm (tuple[float, float]): Width and height of the page's
-            view after Deskew, with its margins.
-        aligned (bool): Whether Page Layout grows the page to the sheet the
-            aligned pages share.
-        dots_per_square_mm (float): Pixels the page renders per square
-            millimetre of its sheet.
-        scan_pixels (float): Pixels of the page's scan.
-        gray_bytes_in_output (float): What Output holds of the scan's gray
-            while it works on the sheet.
-        bytes_before_sheet (float): Most the page takes before its scan is
-            resampled, in decoding it or in detecting on it.
-    """
+    """What prices one page of a batch."""
 
     output_bytes_per_sheet_pixel: float
+    """Price of the page's Output settings."""
     own_sheet_mm: tuple[float, float]
+    """Width and height of the page's view after Deskew, with its margins."""
     aligned: bool
+    """Whether Page Layout grows the page to the sheet the aligned pages share."""
     dots_per_square_mm: float
+    """Pixels the page renders per square millimetre of its sheet."""
     scan_pixels: float
+    """Pixels of the page's scan."""
     gray_bytes_in_output: float
+    """What Output holds of the scan's gray while it works on the sheet."""
     bytes_before_sheet: float
+    """Most the page takes before its scan is resampled.
+
+    It takes that in decoding the scan or in detecting on it.
+    """
 
     def bytes_on(self, shared_sheet_mm: tuple[float, float]) -> float:
         """Price of the page when the aligned pages share ``shared_sheet_mm``.
@@ -810,7 +847,7 @@ def run_pool[Job, Result](
         max_workers (int | None): Pool size; defaults to the CPU count.
         cancel (threading.Event | None): When set, no further jobs are scheduled.
         executor (concurrent.futures.ProcessPoolExecutor | None):
-            A pool from ``spawn_pool`` to
+            A pool from :func:`~scantailor.core.worker_pool.spawn_pool` to
             reuse, so consecutive phases pay the worker start-up cost once;
             ``max_workers`` must then be its size. It is left running.
         name_job (Callable[[Any], str] | None): Names a job in the log line
@@ -959,10 +996,10 @@ def _unpack_settings(settings: bytes) -> tuple[StageDefaultsData, StageParamsDat
 class _PhaseConfig:
     """Settings of one batch phase, shared by all of its jobs.
 
-    Workers rebuild their stages when ``token`` differs from the one they hold,
+    Workers rebuild their stages when :attr:`token` differs from the one they hold,
     so a pool can serve consecutive phases with different settings. Every job
     carries the settings of all pages, so they travel as the bytes of
-    ``_pack_settings``, which only a worker that rebuilds its stages unpacks.
+    :func:`_pack_settings`, which only a worker that rebuilds its stages unpacks.
     """
 
     token: str
@@ -978,44 +1015,41 @@ class _PhaseConfig:
 
 @dataclass(frozen=True)
 class _PageJob:
-    """One page's work in a phase.
-
-    Attributes:
-        page: The page.
-        config: Settings of the phase.
-        output_path: Where a render writes; None when detecting.
-        dpi_override: Project resolution of the page's image.
-        rendered_source: Stamp of the source file the page's output was rendered
-            from, which is known to decode. Detection decodes any other file even
-            when it needs no pixels, so that a damaged one fails the page.
-        scan_folder: Where detection keeps the scan's gray, if it is to keep it,
-            and where the render finds it if the page needs no colour.
-        polarity: What detection measured on the page, for the render.
-    """
+    """One page's work in a phase."""
 
     page: PageId
+    """The page."""
     config: _PhaseConfig
+    """Settings of the phase."""
     output_path: Path | None = None
+    """Where a render writes; None when detecting."""
     dpi_override: Dpi | None = None
+    """Project resolution of the page's image."""
     rendered_source: FileStamp | None = None
+    """Stamp of the source file the page's output was rendered from.
+
+    That file is known to decode. Detection decodes any other file even when it needs no
+    pixels, so that a damaged one fails the page.
+    """
     scan_folder: Path | None = None
+    """Where detection keeps the scan's gray, if it is to keep it.
+
+    The render finds it there if the page needs no colour.
+    """
     polarity: MeasuredPolarity | None = None
+    """What detection measured on the page, for the render."""
 
 
 @dataclass(frozen=True)
 class _SplitOutcome:
-    """What a worker found on an image it split.
-
-    Attributes:
-        split: Parameters of the job's page after Page Split.
-        source_size: Width and height of the source image.
-        detected: Parameters and polarity of each page of the layout that could
-            be measured.
-    """
+    """What a worker found on an image it split."""
 
     split: StageParamsData
+    """Parameters of the job's page after Page Split."""
     source_size: tuple[int, int]
+    """Width and height of the source image."""
     detected: dict[PageId, tuple[StageParamsData, MeasuredPolarity | None]]
+    """Parameters and polarity of each page of the layout that could be measured."""
 
 
 def _job_page_name(job: _PageJob) -> str:
@@ -1189,7 +1223,7 @@ def _sub_pages(layout: PageLayout) -> tuple[SubPage, ...]:
 class _Detection:
     """What the passes that detect a batch's geometry share.
 
-    They leave in ``polarities`` what they measured, for the render.
+    They leave in :attr:`polarities` what they measured, for the render.
     """
 
     stages: StageSequence
@@ -1220,8 +1254,8 @@ class _Detection:
         Args:
             measure (Callable[[_PageJob], Found]): Picklable module-level callable.
             jobs (Mapping[PageId, Sequence[PageId]]): The batch's pages that each
-                job covers. They fail with it, or go to ``result.cancelled``
-                when it never starts.
+                job covers. They fail with it, or go to
+                :attr:`BatchResult.cancelled` when it never starts.
             known (Iterable[PageId]): Pages whose stored parameters the workers get.
             on_found (Callable[[PageId, Found], None]): Called with a job's page
                 and what ``measure`` returned.
@@ -1301,7 +1335,7 @@ def _detect_geometry(detection: _Detection, pages: Sequence[PageId]) -> set[Page
 
 
 def _as_writable(image: NDArray[np.uint8], is_binary: bool) -> NDArray:
-    """Convert pipeline output to what ``write_image`` accepts.
+    """Convert pipeline output for :func:`~scantailor.core.image_io.write_image`.
 
     Binary output is uint8 0 (ink) or 255 and becomes a ``True``-is-black mask.
     """
@@ -1439,9 +1473,9 @@ def run_batch(
 
     With ``page_lister``, a batch that goes past Page Split first splits each
     image whose split is not settled and detects the geometry of the pages this
-    gives, so a detected spread goes on as its two halves.
-    A ``PagesListed`` event reports each change of the list, before any
-    ``PageDetected`` of the pages it brings, and the output files of the pages
+    gives, so a detected spread goes on as its halves.
+    A :class:`PagesListed` event reports each change of the list, before any
+    :class:`PageDetected` of the pages it brings, and the output files of the pages
     that left the list are deleted once every image is split.
 
     Geometry detection runs per page on the worker pool and fills ``stages``
@@ -1452,7 +1486,7 @@ def run_batch(
 
     A page whose ``output_records`` entry still matches its settings, its
     source file and its output files is not rendered again; it is reported as
-    a ``PageDone`` with ``reused`` set.
+    a :class:`PageDone` with :attr:`~PageDone.reused` set.
 
     Args:
         stages (StageSequence): Settings of the project; updated by detection.
@@ -1463,15 +1497,15 @@ def run_batch(
         max_workers (int | None): Worker processes; defaults to the CPU count.
         on_progress (Callable[[PageDetected | PageDone | PageFailed], None] | None):
             Receives a
-            ``PageDetected`` per measured page, then a ``PageDone`` or
-            ``PageFailed`` for every page that is attempted, from the calling
+            :class:`PageDetected` per measured page, then a :class:`PageDone` or
+            :class:`PageFailed` for every page that is attempted, from the calling
             thread.
         cancel (threading.Event | None): Setting it stops further pages from starting;
             pages already running finish and are reported.
         dpi_overrides (Mapping[ImageId, Dpi] | None): Project resolutions that win over
             each image file's; handed to the workers as plain data.
         executor (concurrent.futures.ProcessPoolExecutor | None):
-            A pool from ``spawn_pool`` to
+            A pool from :func:`~scantailor.core.worker_pool.spawn_pool` to
             reuse across phases; ``max_workers`` must then be its size. It is
             left running. A private pool is used and closed when None.
         tiff_compressions (TiffCompressions | None): Methods for the written
@@ -1479,24 +1513,26 @@ def run_batch(
             as they are when the batch starts when None.
         file_labels (Mapping[pathlib.Path, int] | None):
             Stored output file labels of the
-            sources, as in ``output_file_names``. No output may replace one of
+            sources, as in :func:`output_file_names`. No output may replace one of
             these files, so they include the sources outside this batch.
         end_stage (FilterStage): Last stage to run. Only Output renders.
         worker_limit (Callable[[], int | None] | None): Asked before each page is
             started for how many pages may run at once, at most ``max_workers``
-            and at most as many as fit in memory (``memory_worker_limit``).
-            None, as the argument or the answer, means as many as fit.
+            and at most as many as fit in memory
+            (:func:`~scantailor.core.worker_pool.memory_worker_limit`). None, as the
+            argument or the answer, means as many as fit.
         output_records (Mapping[PageId, PageOutputRecord] | None): Records of
-            an earlier batch, as stored in ``Project.output_records``; every
-            page is rendered when None.
+            an earlier batch, as stored in
+            :attr:`~scantailor.core.project.Project.output_records`; every page is
+            rendered when None.
         black_on_white_detection (BlackOnWhiteDetection | None): Whether the
             workers measure each page's polarity, handed to them as plain
             data; the application settings as they are when the batch starts
             when None.
         page_lister (PageLister | None): Tells which images need the Page
             Split pass and which pages follow it, as
-            ``propagation.ProjectPageLister`` does. Called on the calling
-            thread. The pages stay as given when None.
+            :class:`~scantailor.core.propagation.ProjectPageLister` does. Called on the
+            calling thread. The pages stay as given when None.
         keep_scans (bool | None): Whether to keep decoded scans in temporary files
             from the first pass to the second, while there is room; the
             application setting when None.
@@ -1712,7 +1748,7 @@ def _split_images(
 ) -> tuple[list[PageId], set[PageId]]:
     """Split each unsettled image, detect its pages and list what follows.
 
-    The pages of settled images are left to ``_detect_geometry``, and so is a
+    The pages of settled images are left to :func:`_detect_geometry`, and so is a
     page that ``page_lister`` lists and the worker did not measure.
 
     Returns:
@@ -1795,7 +1831,7 @@ def _erase_replaced_outputs(
 ) -> None:
     """Delete the output files of pages Page Split replaced, sparing the new pages'.
 
-    ``erase_output_files`` tries every name a removed page could have had,
+    :func:`erase_output_files` tries every name a removed page could have had,
     which includes the names of its image's new pages, so those files and
     the source images are passed as ``keep``. ``given`` is the batch's page
     list before Page Split and ``pages`` the list after it. ``file_labels`` has
@@ -1922,10 +1958,10 @@ def _render_ready_pages(
         pool (concurrent.futures.ProcessPoolExecutor): Workers to render on.
         workers (int): Size of ``pool``.
         worker_limit (Callable[[], int | None] | None): Live limit on the pages
-            rendered at once, as in ``run_pool``.
+            rendered at once, as in :func:`run_pool`.
         cancel (threading.Event | None): Stops further pages from starting.
-        report (Callable[[BatchEvent], None]): Receives a ``PageDone`` or
-            ``PageFailed`` per attempted page.
+        report (Callable[[BatchEvent], None]): Receives a :class:`PageDone` or
+            :class:`PageFailed` per attempted page.
         result (BatchResult): Gets the pages never started.
         scan_folder (pathlib.Path | None): Where detection kept scans.
         polarities (Mapping[PageId, MeasuredPolarity | None]): What detection

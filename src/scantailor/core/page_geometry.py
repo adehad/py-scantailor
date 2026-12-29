@@ -27,54 +27,53 @@ from scantailor.filters.page_split.page_layout_adapter import (
 )
 from scantailor.filters.select_content.params import Params as SelectContentParams
 
-# Smallest crop edge, in pixels, that is still worth applying.
 _MIN_CROP_EDGE_PX = 1.0
+"""Smallest crop edge, in pixels, that is still worth applying."""
+
 _MIN_DPI = 2
 
 
 @dataclass(frozen=True)
 class PageFrame:
-    """What Page Layout makes the final page from.
-
-    Attributes:
-        content_rect: Content rectangle in the view Deskew leaves; empty when
-            the page has no content.
-        layout: The page's margins and alignment.
-        aggregate_hard_size_mm: Largest hard size among aligned pages, as width
-            and height.
-    """
+    """What Page Layout makes the final page from."""
 
     content_rect: Rect
+    """Content rectangle in the view Deskew leaves.
+
+    It is empty when the page has no content.
+    """
     layout: PageLayoutParams
+    """The page's margins and alignment."""
     aggregate_hard_size_mm: tuple[float, float]
+    """Largest hard size among aligned pages, as width and height."""
 
 
 @dataclass(frozen=True, eq=False)
 class PageGeometry:
-    """The numbers that place a page, each as its stage stored it.
-
-    Attributes:
-        oriented_size: Width and height in pixels of the source image after Fix
-            Orientation.
-        dpi: Resolution of those pixels, from :func:`transformation_dpi`.
-        trim_area: Polygon Fix Orientation's manual trim keeps, in oriented
-            source pixels; None without a trim.
-        page_area: Polygon Page Split keeps, in the same pixels and not yet
-            narrowed by the trim; None keeps the whole image.
-        rotation_deg: Deskew's rotation.
-        oblique_deg: Deskew's shear.
-        frame: What the final page is made from; None leaves the page uncropped.
-        output_dpi: Resolution the page is resampled to; None keeps the view's.
-    """
+    """The numbers that place a page, each as its stage stored it."""
 
     oriented_size: tuple[int, int]
+    """Width and height in pixels of the source image after Fix Orientation."""
     dpi: Dpi
+    """Resolution of those pixels, from :func:`transformation_dpi`."""
     trim_area: NDArray[np.float64] | None = None
+    """Polygon Fix Orientation's manual trim keeps, in oriented source pixels.
+
+    None without a trim.
+    """
     page_area: NDArray[np.float64] | None = None
+    """Polygon Page Split keeps, in oriented source pixels.
+
+    It is not yet narrowed by :attr:`trim_area`. None keeps the whole image.
+    """
     rotation_deg: float = 0.0
+    """Deskew's rotation."""
     oblique_deg: float = 0.0
+    """Deskew's shear."""
     frame: PageFrame | None = None
+    """What the final page is made from; None leaves the page uncropped."""
     output_dpi: Dpi | None = None
+    """Resolution the page is resampled to; None keeps the view's."""
 
     @property
     def kept_area(self) -> NDArray[np.float64] | None:

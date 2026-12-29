@@ -35,6 +35,7 @@ from .max_whitespace import WhitespaceRect, WhitespaceSearch
 from .squeezed import blocks_of, longest_block_side
 
 PROCESSING_DPI = 150
+"""Resolution at which a page is searched for its content."""
 
 _WOLF_WINDOW = 51
 _WOLF_LOWER_BOUND = 50

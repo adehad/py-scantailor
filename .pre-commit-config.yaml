@@ -54,11 +54,6 @@ repos:
         language: python
         entry: python tools/check_docstrings.py
         files: ^(packages|src|tools|docs/_ext)/.*\.py$
-        exclude: |
-          (?x)^src/scantailor/(
-            core/(batch|output_reuse|page_geometry|pipeline)|
-            filters/fix_orientation/filter
-          )\.py$
       - id: typecheck
         name: typecheck (pyrefly)
         language: system
