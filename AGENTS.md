@@ -54,7 +54,11 @@ docs/                        - Sphinx user guide and API reference
 ### MUST DO
 - Type hints on all functions
 - Google-style docstrings with type info (Args must include types, not just param names)
-- In tests, the two rules above cover helpers only: page builders, conftest functions and shared assertions. Fixtures count as helpers. A `test_*` function or method takes no annotations and no Args section, and its name states the scenario and expected outcome. Give it a one-line docstring saying what it tests when the name alone doesn't make that clear, and keep existing ones. `tests/ruff.toml` turns off ruff's `D` rules, so docstring formatting in tests is not checked.
+- Document a module variable or a class attribute (dataclass, Pydantic, enum member, Qt signal) with a docstring under it. No comment above or beside it, no list of attributes in the class docstring, and no colon in its first line, because Sphinx reads the text before one as the type.
+- In docstrings, write names of code as Sphinx references: `:class:`, `:func:`, `:meth:`, `:attr:`, `:data:`, `:mod:`, with the full path and a tilde for a name from another module. Parameter names, literal values, file names, option names and third-party calls stay in double backticks.
+- `tools/check_docstrings.py` checks in pre-commit where attributes and names go; silence a deliberate case with `# doc: ok <reason>`.
+- Docs and docstrings say what is true now: no history, and no counts in words ("the three modes"), which go stale. Sizes and thresholds are fine.
+- In tests, the docstring rules above cover helpers only: page builders, conftest functions and shared assertions. Fixtures count as helpers. A `test_*` function or method takes no annotations and no Args section, and its name states the scenario and expected outcome. Give it a one-line docstring saying what it tests when the name alone doesn't make that clear, and keep existing ones. `tests/ruff.toml` turns off ruff's `D` and `DOC` rules, so docstring formatting in tests is not checked.
 - Pydantic for data models
 - JSON for persistence (NOT XML)
 - loguru for logging
