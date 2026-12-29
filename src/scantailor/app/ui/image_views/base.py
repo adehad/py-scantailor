@@ -243,6 +243,7 @@ class ImageViewBase(QtWidgets.QAbstractScrollArea):
         self._hq_ready = False
         self._kept_view: _KeptView | None = None
 
+        self._transformation: ImageTransformation | None = None
         self._image_to_virtual = QTransform()
         self._virtual_to_image = QTransform()
         self._virtual_to_widget = QTransform()
@@ -354,6 +355,7 @@ class ImageViewBase(QtWidgets.QAbstractScrollArea):
     ) -> None:
         focal_image = self._virtual_to_image.map(self._virtual_focal_point)
 
+        self._transformation = transformation
         if transformation is not None:
             self._image_to_virtual = matrix_to_qtransform(transformation.transform)
             inverted, invertible = self._image_to_virtual.inverted()
@@ -574,6 +576,11 @@ class ImageViewBase(QtWidgets.QAbstractScrollArea):
     def virtual_display_area(self) -> QRectF:
         """Bounds of the displayed page in virtual coordinates."""
         return QRectF(self._virtual_display_area)
+
+    @property
+    def transformation(self) -> ImageTransformation | None:
+        """The transformation the image is shown through, or None without one."""
+        return self._transformation
 
     @property
     def image_to_virtual(self) -> QTransform:

@@ -20,7 +20,10 @@ from loguru import logger
 from numpy.typing import NDArray
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from scantailor.app.ui.image_views.base import ImageViewBase, numpy_to_qimage
+from scantailor.app.ui.image_views.base import (
+    ImageViewBase,
+    numpy_to_qimage,
+)
 from scantailor.app.ui.image_views.deskew import DeskewImageView
 from scantailor.app.ui.image_views.fix_orientation import FixOrientationImageView
 from scantailor.app.ui.image_views.output import (
@@ -1282,6 +1285,11 @@ class StagePanels(QtCore.QObject):
         self.sequence.deskew_filter.set_manual_oblique(page, degrees)
         self._after_edit()
 
+    def _shown_view(self) -> list[list[float]] | None:
+        """Return the matrix from the scan to the view on screen, if there is one."""
+        shown = self.view.transformation
+        return None if shown is None else shown.transform.tolist()
+
     def _on_content_rect_set(self, rect: QtCore.QRectF) -> None:
         page = self._page
         if page is None:
@@ -1293,7 +1301,9 @@ class StagePanels(QtCore.QObject):
                 x=rect.x(), y=rect.y(), width=rect.width(), height=rect.height()
             )
         )
-        self.sequence.select_content_filter.set_manual_content(page, box)
+        self.sequence.select_content_filter.set_manual_content(
+            page, box, self._shown_view()
+        )
         self._after_edit()
 
     def _on_page_rect_set(self, rect: QtCore.QRectF) -> None:
@@ -1301,7 +1311,9 @@ class StagePanels(QtCore.QObject):
         if page is None:
             return
         box = PageBox(x=rect.x(), y=rect.y(), width=rect.width(), height=rect.height())
-        self.sequence.select_content_filter.set_manual_page(page, box)
+        self.sequence.select_content_filter.set_manual_page(
+            page, box, self._shown_view()
+        )
         self._after_edit()
 
     def _on_margins_set(self, margins: Margins) -> None:
