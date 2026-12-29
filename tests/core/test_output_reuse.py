@@ -4,6 +4,7 @@ import json
 import os
 from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from scantailor.core import pipeline
 from scantailor.core.batch import (
     PageDone,
     erase_output_files,
@@ -146,6 +148,18 @@ class TestOutputParamsHash:
 
         assert _hash(stages, page) == before[0]
         assert _hash(stages, page, stage_list=content_first) != before[1]
+
+    def test_a_later_version_of_a_stage_gives_another_hash(
+        self, stages, page, monkeypatch
+    ):
+        before = _hash(stages, page)
+        later = tuple(
+            replace(stage, version=2) if stage == deskew else stage
+            for stage in DEFAULT_STAGES
+        )
+        monkeypatch.setattr(pipeline, "DEFAULT_STAGES", later)
+
+        assert _hash(stages, page, stage_list=later) != before
 
     def test_the_settings_of_a_dropped_stage_are_not_in_the_hash(self, stages, page):
         without_deskew = [stage for stage in DEFAULT_STAGES if stage != deskew]
