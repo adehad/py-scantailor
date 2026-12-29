@@ -17,25 +17,27 @@ from numpy.typing import NDArray
 
 from scantailor.dewarping.dewarper import CylindricalSurfaceDewarper
 
-# Rows of the maps computed at once: few enough that the float64 scratch arrays
-# stay in cache, many enough that the per-band overhead is small.
 _MAP_BAND_ROWS = 32
+"""Rows of the maps computed at once.
+
+They are few enough that the float64 scratch arrays stay in cache, and many enough that
+the per-band overhead is small.
+"""
+
 _DEGENERATE_DENOMINATOR = 1e-10
 
 
 class InterpolationMethod(Enum):
-    """Interpolation method for dewarping.
-
-    NEAREST: Nearest-neighbor, fast but blocky.
-    BILINEAR: Bilinear interpolation, good balance of quality/speed.
-    BICUBIC: Bicubic interpolation, higher quality but slower.
-    LANCZOS: Lanczos interpolation, best quality but slowest.
-    """
+    """Interpolation method for dewarping."""
 
     NEAREST = cv2.INTER_NEAREST
+    """Nearest-neighbor, fast but blocky."""
     BILINEAR = cv2.INTER_LINEAR
+    """Bilinear interpolation, good balance of quality/speed."""
     BICUBIC = cv2.INTER_CUBIC
+    """Bicubic interpolation, higher quality but slower."""
     LANCZOS = cv2.INTER_LANCZOS4
+    """Lanczos interpolation, best quality but slowest."""
 
 
 def dewarp_image(
@@ -97,7 +99,7 @@ def remap_with_maps(
 
     Computing the maps costs far more than sampling, so a page that needs
     several images dewarped (pixels, illumination-normalised gray, masks)
-    builds the maps once with ``compute_dewarp_maps`` and reuses them.
+    builds the maps once with :func:`compute_dewarp_maps` and reuses them.
 
     Args:
         src (numpy.ndarray of numpy.uint8): Source image, gray or 3 or 4 channels.
@@ -179,7 +181,7 @@ def compute_dewarp_maps(
     Returns:
         tuple[numpy.ndarray of numpy.float32, numpy.ndarray of numpy.float32]:
             ``(map_x, map_y)``
-            for ``remap_with_maps`` or ``cv2.remap``.
+            for :func:`remap_with_maps` or ``cv2.remap``.
 
     Raises:
         ValueError: If the domain has no extent.
@@ -212,7 +214,7 @@ def output_model_domain(
 
     Returns:
         tuple[float, float, float, float]: Model-space (left, top, right, bottom)
-            covered by the output, for ``compute_dewarp_maps``.
+            covered by the output, for :func:`compute_dewarp_maps`.
 
     Raises:
         ValueError: If the model has no extent.
@@ -316,27 +318,24 @@ def _compute_dewarp_maps(
 
 
 class _GeneratrixColumns(NamedTuple):
-    """Per-column constants of the generatrices, one value per output column.
-
-    Attributes:
-        start_x (numpy.ndarray of numpy.float64): Generatrix start x.
-        start_y (numpy.ndarray of numpy.float64): Generatrix start y.
-        dir_x (numpy.ndarray of numpy.float64): Generatrix direction x.
-        dir_y (numpy.ndarray of numpy.float64): Generatrix direction y.
-        h00 (numpy.ndarray of numpy.float64): 1-D homography, numerator slope.
-        h01 (numpy.ndarray of numpy.float64): 1-D homography, numerator offset.
-        h10 (numpy.ndarray of numpy.float64): 1-D homography, denominator slope.
-        h11 (numpy.ndarray of numpy.float64): 1-D homography, denominator offset.
-    """
+    """Per-column constants of the generatrices, one value per output column."""
 
     start_x: NDArray[np.float64]
+    """Generatrix start x."""
     start_y: NDArray[np.float64]
+    """Generatrix start y."""
     dir_x: NDArray[np.float64]
+    """Generatrix direction x."""
     dir_y: NDArray[np.float64]
+    """Generatrix direction y."""
     h00: NDArray[np.float64]
+    """1-D homography, numerator slope."""
     h01: NDArray[np.float64]
+    """1-D homography, numerator offset."""
     h10: NDArray[np.float64]
+    """1-D homography, denominator slope."""
     h11: NDArray[np.float64]
+    """1-D homography, denominator offset."""
 
 
 def _fill_map_band(

@@ -56,7 +56,7 @@ repos:
         files: |
           (?x)^(
             (packages|tools|docs/_ext)/.*|
-            src/scantailor/(core|cli|filters|translations)/.*|
+            src/scantailor/(core|cli|dewarping|filters|imageproc|math|translations)/.*|
             src/scantailor/[^/]*
           )\.py$
         exclude: |

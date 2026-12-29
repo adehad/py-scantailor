@@ -13,9 +13,10 @@ from scantailor.dewarping.raster_dewarper import output_model_domain
 class DewarpingPointMapper:
     """Maps points between the page as shot and the output dewarped from it.
 
-    The mapping reproduces what ``compute_dewarp_maps`` followed by the
-    post-dewarp rotation does to pixels, so a shape drawn on the page lands on
-    the same pixels of the output that it covers when the output is generated.
+    The mapping reproduces what
+    :func:`~scantailor.dewarping.raster_dewarper.compute_dewarp_maps` followed by the
+    post-dewarp rotation does to pixels, so a shape drawn on the page lands on the same
+    pixels of the output that it covers when the output is generated.
     """
 
     def __init__(

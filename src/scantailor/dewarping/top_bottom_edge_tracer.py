@@ -32,14 +32,20 @@ from scantailor.dewarping.line_geometry import (
 )
 from scantailor.imageproc import debug_drawing as draw
 
-# Images up to this size are used as they are; larger ones are shrunk.
 _NO_DOWNSCALE_MAX_SIDE = 1500
+"""Greatest side of an image that is used as it is; larger ones are shrunk."""
+
 _DOWNSCALED_SIDE = 1000
 _NUM_BEST_PATHS = 2
-# Two path ends closer than this belong to the same path.
 _MIN_ENDPOINT_SQDIST = 100 * 100
-# A path whose worst step crosses less contrast than this is not an edge.
+"""Squared distance below which two path ends belong to the same path."""
+
 _MAX_ENDPOINT_COST = 0.95
+"""Cost of a path's worst step above which it is no edge.
+
+Such a step crosses too little contrast.
+"""
+
 _MAX_KNOT_DIST = 15
 _BLUR_SIGMA = 2.0
 _SNAKE_ITERATIONS = 40
@@ -57,17 +63,32 @@ _UPHILL_STAY_PENALTY_LEVEL = -0.02
 _STAY_PENALTY = 100.0
 _FLAT_ENERGY_LEVEL = 0.01
 
-# The scanner's border is a band of a few dozen rows on a 3000-row scan; a
-# paper edge that close to the image border is kept only when it bends, as a
-# bent page's edge does. Distances are in pixels of the traced (shrunk) image.
 _BORDER_BAND_FRACTION = 0.015
+"""Share of the height in which a paper edge close to the image border is checked.
+
+The scanner's border is a band of a few dozen rows on a 3000-row scan. An edge that
+close is kept only when it bends, as a bent page's edge does.
+"""
+
 _MIN_BORDER_BAND = 3.0
+"""Least height of the band that :data:`_BORDER_BAND_FRACTION` gives.
+
+It is in pixels of the traced (shrunk) image.
+"""
+
 _MAX_BORDER_BEND = 2.0
+"""Bend up to which an edge close to the image border is dropped.
+
+It is in pixels of the traced (shrunk) image.
+"""
 
 _FLOAT32_MAX = 3.4028235e38
-# Which step a path is taken to have arrived by when several offer the same
-# cost, as (forward, across) in the sweep frame of ``_SweepFrame``.
 _STEP_PREFERENCE = ((1, 0), (1, 1), (1, -1), (0, 1))
+"""Which step a path is taken to have arrived by when several offer the same cost.
+
+Steps are (forward, across) in the sweep frame of :class:`_SweepFrame`.
+"""
+
 _RELAXATION_ROUNDS = 4
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
@@ -98,7 +119,7 @@ def trace_top_bottom_edges(
             in the pixels of ``gray``. They run from the second bound towards
             the first. Empty when the bounds are degenerate or miss the image.
             A straight curve along the first or last row of the image is not
-            returned; see ``is_image_border``.
+            returned; see :func:`is_image_border`.
     """
     first, second = bounds
     if first[0] == first[1] or second[0] == second[1]:
@@ -384,13 +405,6 @@ class _SweepFrame:
     and points the direction's way; axis 1 runs along the other axis, pointing
     the direction's way too. Allowed steps are then a subset of one line
     forward (and one cell either way across) or one cell down the line.
-
-    Attributes:
-        moves (list[tuple[int, int]]): Allowed steps as (forward, across), in
-            the order of ``_STEP_PREFERENCE``.
-        neighbour_index (numpy.ndarray of numpy.int8): For each allowed step,
-            in ``moves`` order, the index in ``_NEIGHBOUR_VECTORS`` of the
-            neighbour the step comes from, with -1 appended for "none".
     """
 
     def __init__(self, direction: tuple[float, float]) -> None:
@@ -408,9 +422,16 @@ class _SweepFrame:
                 allowed.append(((forward, side), 7 - index))
         allowed.sort(key=lambda entry: _STEP_PREFERENCE.index(entry[0]))
         self.moves = [move for move, _ in allowed]
+        """List of the allowed steps, each a (forward, across) tuple of ints, in the
+        order of :data:`_STEP_PREFERENCE`.
+        """
         self.neighbour_index = np.array(
             [source for _, source in allowed] + [-1], dtype=np.int8
         )
+        """An int8 array with, for each step of :attr:`moves`, the index in
+        :data:`_NEIGHBOUR_VECTORS` of the neighbour it comes from, and -1 appended
+        for "none".
+        """
 
     def to_sweep(self, grid: NDArray) -> NDArray:
         """The grid in the sweep frame, as a contiguous copy."""
@@ -492,7 +513,7 @@ def _down_the_line(
 def _down_the_line_scan(
     arriving: NDArray[np.float32], step: NDArray[np.float32]
 ) -> NDArray[np.float32]:
-    """``_down_the_line`` in a logarithmic number of whole-line operations.
+    """:func:`_down_the_line` in a logarithmic number of whole-line operations.
 
     Each cell applies ``x -> min(high, max(x, low))`` to the cost of the one
     before it, and such clamps compose into clamps, so a prefix scan composes
@@ -634,7 +655,7 @@ def _run_snake(
     direction: tuple[float, float],
     uphill: bool,
 ) -> FloatArray:
-    """Move one snake; see ``_run_snakes``."""
+    """Move one snake; see :func:`_run_snakes`."""
     return _run_snakes([snake], grid, [direction], uphill)[0]
 
 
@@ -729,21 +750,18 @@ class _SnakeBatch(NamedTuple):
     Padding knots repeat a snake's last knot and padding displacements stand
     still; neither is ever used: padded displacements are ruled out, and each
     snake's path is read back from its own last knot.
-
-    Attributes:
-        knots (numpy.ndarray of numpy.float64): Shape ``(s, n, 2)``.
-        counts (numpy.ndarray of numpy.int64): Knots of each snake.
-        displacements (numpy.ndarray of numpy.float64): Shape ``(s, d, 2)``.
-        real_displacement (numpy.ndarray of numpy.bool): Shape ``(s, d)``.
-        avg_dist (numpy.ndarray of numpy.float64): Mean knot spacing of each
-            snake as it started.
     """
 
     knots: FloatArray
+    """Knots of the snakes, shape ``(s, n, 2)``."""
     counts: IntArray
+    """Knots of each snake."""
     displacements: FloatArray
+    """Displacements a snake's knots may make, shape ``(s, d, 2)``."""
     real_displacement: NDArray[np.bool_]
+    """False where a displacement is padding, shape ``(s, d)``."""
     avg_dist: FloatArray
+    """Mean knot spacing of each snake as it started."""
 
 
 def _snake_batch(

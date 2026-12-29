@@ -13,15 +13,23 @@ from numpy.typing import NDArray
 
 from scantailor.imageproc.row_bands import RowBand, map_row_bands
 
-# Sobel responses are eight times the gradient; the scale keeps partial
-# derivatives of an 8-bit image inside [-1, 1].
 SOBEL_GRAY_SCALE = 1.0 / (255.0 * 8.0)
-# The Gaussian kernel reaches this many standard deviations to each side.
+"""Scale that keeps partial derivatives of an 8-bit image inside [-1, 1].
+
+Sobel responses are eight times the gradient.
+"""
+
 _KERNEL_RADIUS_SIGMAS = 5.0
-# Temporaries per pixel of a band while its Sobel responses are combined, and
-# what one band may hold of them: the 3 x 3 kernel reads one row beyond a band.
+"""Standard deviations the Gaussian kernel reaches to each side."""
+
 _SOBEL_BYTES_PER_PIXEL = 12
+"""Temporaries per pixel of a band while its Sobel responses are combined."""
+
 _SOBEL_BAND_BYTES = 2 << 20
+"""Bytes of temporaries one band may hold while its Sobel responses are combined.
+
+The 3 x 3 kernel reads one row beyond a band.
+"""
 
 
 def sobel_xy(
@@ -55,7 +63,7 @@ def directional_gradient(
 
     Returns:
         NDArray[np.float32]: ``sobel_x * dx + sobel_y * dy`` of the image
-            scaled by ``SOBEL_GRAY_SCALE``.
+            scaled by :data:`SOBEL_GRAY_SCALE`.
     """
     return _sobel_along(gray, direction, np.float32(SOBEL_GRAY_SCALE))
 

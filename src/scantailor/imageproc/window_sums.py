@@ -12,15 +12,18 @@ from numpy.typing import NDArray
 
 from .row_bands import RowBand, row_bands
 
-# Side of a square window, or (width, height) of a rectangular one.
 WindowSize = int | tuple[int, int]
+"""Side of a square window, or (width, height) of a rectangular one."""
 
-# OpenCV's box filter keeps a row of float64 sums per window row. A window that
-# would make it keep more than this is summed by running column sums, which
-# hold one row but cost more per pixel.
 _LARGEST_BOX_BUFFER_BYTES = 32 << 20
-# Sums that running column sums hand over at once.
+"""Most bytes that OpenCV's box filter may keep for a window.
+
+It keeps a row of float64 sums per window row. A window that would make it keep more is
+summed by running column sums, which hold one row but cost more per pixel.
+"""
+
 _BAND_BYTES = 1 << 20
+"""Sums that running column sums hand over at once."""
 
 
 def window_shape(window_size: WindowSize) -> tuple[int, int]:
@@ -128,7 +131,7 @@ def running_window_sums(
     *,
     squared: bool = False,
 ) -> Iterator[NDArray[np.float64]]:
-    """Give the sums of ``window_sum`` a band at a time, for a window of any height.
+    """Give the sums of :func:`window_sum` a band at a time, for a window of any height.
 
     One sum per column follows the window down the image, taking in the row that
     enters it and dropping the row that leaves. Sums of whole numbers are exact,
@@ -136,7 +139,7 @@ def running_window_sums(
 
     Args:
         gray (NDArray[np.uint8]): 2-D gray image. Not modified.
-        window (tuple[int, int]): Window width and height, from ``covering_window``.
+        window (tuple[int, int]): Window width and height, from :func:`covering_window`.
         bands (Sequence[RowBand]): Bands that cover the image from the top down.
         squared (bool): Sum the squares.
 

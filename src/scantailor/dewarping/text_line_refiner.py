@@ -19,25 +19,34 @@ from scantailor.core.debug_images import DebugImages
 from scantailor.dewarping.grid_filters import directional_gradient, gauss_blur
 from scantailor.imageproc import debug_drawing as draw
 
-# Blur of the first stage, in pixels of a 200 dpi page; the second stage halves it.
 _FIRST_BLUR_SIGMA = 4.0
+"""Blur of the first stage, in pixels of a 200 dpi page."""
+
 _BLUR_SIGMA_RATIO = 0.5
+"""Blur of the second stage, as a share of the first."""
+
 _NODE_SPACING = 20.0
 _INITIAL_RIB_HALF_LENGTH = 4.0
 _ELASTICITY_WEIGHT = 0.2
 _BENDING_WEIGHT = 1.8
 _TOP_EXTERNAL_WEIGHT = 1.0
 _BOTTOM_EXTERNAL_WEIGHT = 1.0
-# A snake stops once its step has halved to less than this, in pixels. That saves
-# iterations, but some lines end up to 0.6 px from where they would settle.
 _SMALLEST_STEP = 1.0 / 16.0
-# Charged for nodes closer than a pixel; makes such moves never worth it.
+"""Step in pixels below which a snake stops, once halving has made it less.
+
+That saves iterations, but some lines end up to 0.6 px from where they would settle.
+"""
+
 _TOO_CLOSE_PENALTY = 1000.0
+"""Cost of nodes closer than a pixel, which makes such moves never worth it."""
+
 _MIN_NODE_DISTANCE = 1.0
 _FLOAT_EPS = 1.1920929e-07
 _FLOAT_MAX = 3.4028235e38
-# Candidate moves of a node, in units of the current step: stay, forward, back.
 _MOVES = np.array([0.0, 1.0, -1.0])
+"""Candidate moves of a node, in units of the current step, as stay,
+forward and back.
+"""
 
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
@@ -140,7 +149,7 @@ def _blurred_gradient(
 
 
 def _make_snake(polyline: FloatArray) -> tuple[FloatArray, FloatArray, FloatArray]:
-    """Spread nodes evenly along a polyline, one per ``_NODE_SPACING`` pixels.
+    """Spread nodes evenly along a polyline, one per :data:`_NODE_SPACING` pixels.
 
     Returns:
         tuple: Node x, node y and rib half length arrays. The polyline's first
@@ -176,7 +185,7 @@ def _evolve_snake(
     iterations_remaining: int,
     stop_on_convergence: bool,
 ) -> int:
-    """Evolve one snake in place; see ``_evolve_snakes``.
+    """Evolve one snake in place; see :func:`_evolve_snakes`.
 
     Returns:
         int: Iterations left.

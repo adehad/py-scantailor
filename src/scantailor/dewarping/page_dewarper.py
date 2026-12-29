@@ -86,7 +86,7 @@ def auto_dewarper(
             resolution of ``gray``.
         content_rect (tuple[float, float, float, float]):
             (x, y, width, height) of the content.
-        depth_perception (float): See ``dewarper_from_polylines``.
+        depth_perception (float): See :func:`dewarper_from_polylines`.
         spine_on_right (bool): True for a single or left page, False for a
             right page.
 
@@ -111,7 +111,7 @@ def marginal_dewarper(
         content_rect (tuple[float, float, float, float]):
             (x, y, width, height) of the content.
         spine_on_right (bool): True for a single or left page.
-        depth_perception (float): See ``dewarper_from_polylines``.
+        depth_perception (float): See :func:`dewarper_from_polylines`.
 
     Returns:
         CylindricalSurfaceDewarper | None: The dewarper, or None if no model fits.

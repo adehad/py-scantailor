@@ -21,12 +21,14 @@ from numpy.typing import NDArray
 Connectivity = Literal[4, 8]
 Method = Literal["dilation", "erosion"]
 
-# Element types cv2.transpose accepts; it is about three times faster than a
-# NumPy transposed copy at page size.
 _CV2_TRANSPOSE_DTYPES = frozenset(
     np.dtype(kind)
     for kind in (np.uint8, np.uint16, np.int16, np.int32, np.float32, np.float64)
 )
+"""Element types ``cv2.transpose`` accepts.
+
+It is about three times faster than a NumPy transposed copy at page size.
+"""
 
 
 def reconstruction(
@@ -100,19 +102,7 @@ def _copy_transposed(source: NDArray, target: NDArray) -> None:
 
 
 class _Rows:
-    """The marker in one orientation, and which rows still have to pass on a rise.
-
-    Attributes:
-        mask (NDArray): C-contiguous upper limit, shape (rows, columns).
-        framed (NDArray): Marker with a column of the lowest value on each
-            side, so the diagonal neighbours of the edge pixels need no special
-            case. Shape (rows, columns + 2).
-        marker (NDArray): View of ``framed`` without the side columns.
-        unspread_down (list[bool]): Per row, whether it has risen since the
-            row below was last raised from it.
-        unspread_up (list[bool]): Per row, whether it has risen since the row
-            above was last raised from it.
-    """
+    """The marker in one orientation, and which rows still have to pass on a rise."""
 
     def __init__(self, mask: NDArray, fill: float | int) -> None:
         """Set up an orientation in which every row still has to be passed on.
@@ -123,12 +113,20 @@ class _Rows:
         """
         rows, columns = mask.shape
         self.mask = mask
+        """C-contiguous array of the upper limit, shape (rows, columns)."""
         self.framed = np.empty((rows, columns + 2), dtype=mask.dtype)
+        """Array of the marker, shape (rows, columns + 2). It has a column of the lowest
+        value on each side, so the diagonal neighbours of the edge pixels need no
+        special case.
+        """
         self.framed[:, 0] = fill
         self.framed[:, -1] = fill
         self.marker = self.framed[:, 1:-1]
+        """View of :attr:`framed` without the side columns."""
         self.unspread_down = [True] * rows
+        """List of bools, true for a row risen since it last raised the row below."""
         self.unspread_up = [True] * rows
+        """List of bools, true for a row risen since it last raised the row above."""
 
     def has_unspread_rows(self) -> bool:
         """Whether any row may still raise its neighbour row."""

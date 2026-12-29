@@ -13,26 +13,36 @@ from .row_bands import RowBand, map_row_bands
 
 _UNIT = 32
 _UNIT_SHIFT = 5
-# Integer temporaries a band of destination rows holds per pixel: its weighted
-# rows and columns, their areas and the rounded means.
 _BAND_BYTES_PER_PIXEL = 48
-# Working memory of one band. The columns are weighted on the transposed band,
-# whose rows are as long as the band is tall, so a short band spends most of
-# its time on per-row overhead.
-_BAND_BYTES = 16 << 20
+"""Integer temporaries a band of destination rows holds per pixel.
 
-# Types for the sums and for dividing them. Each float is fine enough that, at
-# any page size, a quotient short of a whole level never rounds up to it.
+They are its weighted rows and columns, their areas and the rounded means.
+"""
+
+_BAND_BYTES = 16 << 20
+"""Working memory of one band.
+
+The columns are weighted on the transposed band, whose rows are as long as the band is
+tall, so a short band spends most of its time on per-row overhead.
+"""
+
 _SUM_TYPES = (
     (np.uint16, np.float32),
     (np.int32, np.float64),
     (np.int64, np.float64),
 )
+"""Types for the sums and for dividing them.
 
-# Per axis: source index and weight of every tap, both (taps, destination
-# length), and the total weight of every destination pixel. Taps a pixel does
-# not use have weight 0.
+Each float is fine enough that, at any page size, a quotient short of a whole level
+never rounds up to it.
+"""
+
 Axis = tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]
+"""Source index and weight of every tap along an axis, and the total weights.
+
+The first two are (taps, destination length), the last has one weight for every
+destination pixel. Taps a pixel does not use have weight 0.
+"""
 
 
 def transform_scale_to_gray(

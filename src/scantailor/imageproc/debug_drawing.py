@@ -21,8 +21,9 @@ RED: Color = (0, 0, 255)
 MAGENTA: Color = (255, 0, 255)
 YELLOW: Color = (0, 255, 255)
 
-# Fixed-point bits for anti-aliased drawing at sub-pixel positions.
 _SHIFT = 4
+"""Fixed-point bits for anti-aliased drawing at sub-pixel positions."""
+
 _SCALE = 1 << _SHIFT
 
 

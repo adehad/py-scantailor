@@ -9,9 +9,11 @@ from numpy.typing import NDArray
 from scantailor.imageproc.packed_mask import PackedMask
 from scantailor.imageproc.row_bands import row_bands
 
-# Bytes of a strip of rows that windows along them are combined in. The strip and
-# its two buffers fit in a core's L2 cache.
 _WINDOWS_STRIP_BYTES = 64 << 10
+"""Bytes of a strip of rows that windows along them are combined in.
+
+The strip and its two buffers fit in a core's L2 cache.
+"""
 
 
 def open_brick(
@@ -188,7 +190,7 @@ def _flooded_from(
 
     Returns:
         NDArray[np.bool_] | None: The components of ``mask`` with a seed, or
-            None after ``_MOST_FLOODS`` floods with seeds still left, or when
+            None after :data:`_MOST_FLOODS` floods with seeds still left, or when
             the image is too long to flood.
     """
     if max(mask.shape) > _LONGEST_FLOODED_SIDE:
@@ -234,16 +236,25 @@ def touching_border(mask: NDArray[np.bool_]) -> NDArray[np.bool_]:
 
 
 _FLOODED = 2
-# A flood is tried while the seeds are few enough to keep its bookkeeping small.
 _MOST_FLOODS = 64
+"""Most floods that are tried, few enough to keep their bookkeeping small."""
+
 _MOST_SEED_RUNS = 1 << 14
-# OpenCV's flood keeps coordinates in 16 bits and fills wrong pixels past them.
+"""Most runs of seeds at which floods are tried, few enough to keep their bookkeeping
+small.
+"""
+
 _LONGEST_FLOODED_SIDE = np.iinfo(np.uint16).max
+"""Longest side of an image that is flooded.
+
+OpenCV's flood keeps coordinates in 16 bits and fills wrong pixels past them.
+"""
+
 _WORD_PIXELS = 64
 
 
 def all_directions(pattern: tuple[str, ...]) -> list[tuple[str, ...]]:
-    """Return a ``hit_miss_replace`` pattern as given and turned three times.
+    """Return a :func:`hit_miss_replace` pattern as given and turned three times.
 
     Args:
         pattern (tuple[str, ...]): Rows of the pattern, top to bottom, of equal length.
@@ -273,7 +284,8 @@ def hit_miss_replace(
 
     Args:
         black (PackedMask): Image, set where it is black. The bits that pad its
-            rows must be clear, as ``PackedMask.of`` leaves them.
+            rows must be clear, as
+            :meth:`~scantailor.imageproc.packed_mask.PackedMask.of` leaves them.
         patterns (Sequence[tuple[str, ...]]): Patterns, each as its rows from
             top to bottom, of equal length.
 
@@ -324,7 +336,7 @@ def _blackens_only_between_black(pattern: tuple[str, ...]) -> bool:
     """Tell whether each ``+`` lies inside the box around the ``X`` and ``-`` cells.
 
     Args:
-        pattern (tuple[str, ...]): Pattern of ``hit_miss_replace``.
+        pattern (tuple[str, ...]): Pattern of :func:`hit_miss_replace`.
 
     Returns:
         bool: True also for a pattern without ``+``.
@@ -347,7 +359,7 @@ def _replace_matches(
     Args:
         words (NDArray[np.uint64]): Image in its white margins, 64 pixels to a
             word, the leftmost in the highest bit.
-        pattern (tuple[str, ...]): Pattern of ``hit_miss_replace``.
+        pattern (tuple[str, ...]): Pattern of :func:`hit_miss_replace`.
         margin (int): White rows above and below the image.
     """
     cells = [

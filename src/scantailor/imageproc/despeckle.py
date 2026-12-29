@@ -23,7 +23,7 @@ between them. That settles a dot beside its letter and a speck with nothing in
 reach. The marks still open get windows on the page, narrow and then wide. A
 window counts a border only where no ink outside it could change the border, so
 every distance found is one the whole page would give. What a window can miss is
-a border farther from its two components than ``_WIDE_REACH`` allows, which takes
+a border farther from its two components than :data:`_WIDE_REACH` allows, which takes
 other marks lying in line between them.
 """
 
@@ -38,73 +38,114 @@ from scantailor.core.debug_images import DebugImages
 from scantailor.imageproc.ink_components import InkComponents, ink_components
 from scantailor.imageproc.row_bands import RowBand, map_row_bands, map_row_strips
 
-# Vertical offsets count double so that marks beside a word are preferred over
-# marks above or below it.
 _VERTICAL_SCALE = 2
+"""Factor that vertical offsets count with.
 
-# How far a window extends beyond a mark, as a multiple of the longest distance
-# over which that mark may attach or be attached to, in the metric with doubled
-# vertical distances.
-# A window sees the borders whose sources are within half its reach. Doubling
-# makes a vertical attach distance count twice, and when the mark looks at fixed
-# ink all of it lies on the mark's side of the border, so a reach of 4 is the
-# least that finds every direct neighbour. 8 leaves as much again for borders
-# pushed outwards by a mark in between.
+Marks beside a word are preferred that way over marks above or below it.
+"""
+
 _WIDE_REACH = 8.0
-# Wide enough to settle a dot or full stop beside its letter.
+"""How far a window extends beyond a mark, as a multiple of its longest attach distance.
+
+That is the longest distance over which the mark may attach or be attached to, in the
+metric with doubled vertical distances.
+
+A window sees the borders whose sources are within half its reach. Doubling makes a
+vertical attach distance count twice, and when the mark looks at fixed ink all of it
+lies on the mark's side of the border, so a reach of 4 is the least that finds every
+direct neighbour. 8 leaves as much again for borders pushed outwards by a mark in
+between.
+"""
+
 _NEAR_REACH = 0.5
-# Near windows that cover more of the page than this are skipped. On scans they
-# save instructions up to at least 0.3 of the page. Pages packed with specks can
-# lose from 0.16 on, because most of their marks need the wide look as well.
+"""Reach of the near windows, in the unit of :data:`_WIDE_REACH`.
+
+It is wide enough to settle a dot or full stop beside its letter.
+"""
+
 _MAX_NEAR_SHARE = 0.4
+"""Share of the page above which near windows are skipped.
 
-# Side of the square window that a mark gets before any window on the page, in
-# pixels at 300 dpi: 3 mm, which holds a dot or an accent and the edge of its
-# letter.
+On scans they save instructions up to at least 0.3 of the page. Pages packed with specks
+can lose from 0.16 on, because most of their marks need the wide look as well.
+"""
+
 _PACKED_SIDE = 36
-# Marks whose windows are looked at before those of the others. What they leave
-# open tells what the others would: with 64, a page that would leave one mark
-# in twenty open shows none of them once in 27 times. Their windows are wasted
-# on a page that then takes windows on the page instead.
+"""Side of the square window that a mark gets before any window on the page.
+
+It is in pixels at 300 dpi. The 3 mm hold a dot or an accent and the edge of its letter.
+"""
+
 _MARKS_TRIED = 64
-# What a pixel of a packed window costs, in pixels of a window on the page: 460
-# to 620 instructions against 395, since the windows are cut out and set down.
+"""Marks whose windows are looked at before those of the others.
+
+What they leave open tells what the others would. With 64, a page that would leave one
+mark in twenty open shows none of them once in 27 times. Their windows are wasted on a
+page that then takes windows on the page instead.
+"""
+
 _PACKED_PIXEL_COST = 1.25
-# Pixels of one image of packed windows, which keeps its temporaries near 8 MB
-# however many marks a page has. A larger window gets an image of its own.
+"""What a pixel of a packed window costs, in pixels of a window on the page.
+
+It is 460 to 620 instructions against 395, since the windows are cut out and set down.
+"""
+
 _PACKED_PIXELS = 1 << 18
+"""Pixels of one image of packed windows.
 
-# Side of the square tiles that windows on the page are made of, in pixels.
+It keeps the image's temporaries near 8 MB however many marks a page has. A larger
+window gets an image of its own.
+"""
+
 _TILE = 32
+"""Side of the square tiles that windows on the page are made of, in pixels."""
 
-# OpenCV approximates labelled distances with steps of 1, 1.4 and 2.1969, which
-# give 0.982 to 1.020 times the Euclidean distance. Ink whose Euclidean distance
-# times this ratio exceeds that of another source therefore never wins a pixel.
 _CHAMFER_RATIO = 0.96
+"""Share of another source's distance that ink must stay under to surely win a pixel.
 
-# Bytes of temporaries per pixel of a band: the twice-stretched uint8 image and
-# its int32 labels, the int32 cells and nodes, and the boolean masks.
+OpenCV approximates labelled distances with steps of 1, 1.4 and 2.1969, which give 0.982
+to 1.020 times the Euclidean distance. Ink whose Euclidean distance times this ratio
+exceeds that of another source therefore never wins.
+"""
+
 _BAND_BYTES_PER_PIXEL = 24
-# A window whose temporaries take no more than this would fit one band of
-# ``row_bands``'s own target. For A4 at the resolution Select Content works at,
-# that band is more than a batch prices the page at, so such a window is cut to
-# the smaller target below. Larger windows are cut in any case, and bands that
-# short would read a tenth more rows of them.
-_SMALL_WINDOW_BYTES = 64 << 20
-_SMALL_WINDOW_BAND_BYTES = 16 << 20
-# Least height of a band in halos. The halo grows with the resolution, and a
-# band's temporaries with its height: fewer halos repeat more of the work on
-# the rows two bands share and hold less at once.
-_BAND_HALOS = 4
-# Bytes of temporaries per pixel while removed ink is whitened, were all of it ink.
-_ERASING_BYTES_PER_PIXEL = 18
-# Pixels of a band whose borders are worked out at a time.
-_BORDER_STRIP_PIXELS = 1 << 16
-# Labels of a band whose source pixels are looked up at a time.
-_LOOKUP_CHUNK = 1 << 16
+"""Bytes of temporaries per pixel of a band.
 
-# Lower node id, higher node id and squared distance, one entry per pair.
+They are the twice-stretched uint8 image and its int32 labels, the int32 cells and
+nodes, and the boolean masks.
+"""
+
+_SMALL_WINDOW_BYTES = 64 << 20
+"""Most bytes of a window's temporaries that would fit one band of
+:mod:`~scantailor.imageproc.row_bands`' own target.
+
+For A4 at the resolution Select Content works at, that band is more than a batch prices
+the page at, so a window up to this is cut to :data:`_SMALL_WINDOW_BAND_BYTES`. Larger
+windows are cut in any case, and bands that short would read a tenth more rows of them.
+"""
+
+_SMALL_WINDOW_BAND_BYTES = 16 << 20
+"""Target working memory of one band of a window up to :data:`_SMALL_WINDOW_BYTES`."""
+
+_BAND_HALOS = 4
+"""Least height of a band in halos.
+
+The halo grows with the resolution, and a band's temporaries with its height. Fewer
+halos repeat more of the work on the rows two bands share and hold less at once.
+"""
+
+_ERASING_BYTES_PER_PIXEL = 18
+"""Bytes of temporaries per pixel while removed ink is whitened, were all of it ink."""
+
+_BORDER_STRIP_PIXELS = 1 << 16
+"""Pixels of a band whose borders are worked out at a time."""
+
+_LOOKUP_CHUNK = 1 << 16
+"""Labels of a band whose source pixels are looked up at a time."""
+
 type _Pairs = tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]
+"""Lower node id, higher node id and squared distance, one entry per pair."""
+
 type _Window = tuple[slice, slice]
 
 _REFERENCE_DPI = 300.0
@@ -112,22 +153,20 @@ _DEFAULT_DPI = 300
 
 
 class _Thresholds:
-    """Size and distance limits for one despeckle level at one resolution.
-
-    Attributes:
-        min_relative_parent_weight (float): A component may attach to a target
-            whose pixel count is at least this multiple of its own.
-        pixels_to_sq_dist (int): Pixel count multiplied by this gives the
-            largest squared distance over which a component may attach.
-        big_object_size (int): A component with width or height at least this
-            many pixels is always kept.
-    """
+    """Size and distance limits for one despeckle level at one resolution."""
 
     def __init__(self, level: float, dpi: int) -> None:
         dpi_factor = dpi / _REFERENCE_DPI
         self.min_relative_parent_weight = (0.05 * level + 0.075) * dpi_factor
+        """A component may attach to a target whose pixel count is at least this
+        multiple of its own.
+        """
         self.pixels_to_sq_dist = int((0.25 * level**2 - 4.25 * level + 14) ** 2)
+        """Pixel count multiplied by this integer gives the largest squared distance
+        over which a component may attach.
+        """
         self.big_object_size = int(np.floor((5 * level + 2) * dpi_factor + 0.5))
+        """A component with width or height at least this many pixels is always kept."""
 
     def attach_distance(self, pixels: NDArray[np.float64]) -> NDArray[np.float64]:
         """Longest distance over which components of these pixel counts attach."""
@@ -246,17 +285,14 @@ def despeckle(
 
 @dataclass(frozen=True, eq=False)
 class _InkNodes:
-    """The page with the node of every ink pixel.
-
-    Attributes:
-        binary (NDArray[np.uint8]): The page, 0 is ink.
-        components (InkComponents): The components of its ink.
-        node_of_component (NDArray[np.int32]): Node of each component.
-    """
+    """The page with the node of every ink pixel."""
 
     binary: NDArray[np.uint8]
+    """The page, 0 is ink."""
     components: InkComponents
+    """The components of its ink."""
     node_of_component: NDArray[np.int32]
+    """Node of each component."""
 
     def nodes(self, rows: slice, cols: slice) -> NDArray[np.int32]:
         """Node of each ink pixel of a window, in row-major order."""
@@ -567,7 +603,7 @@ def _voronoi_cells(
     """Assign every pixel to the node of its nearest claiming ink pixel.
 
     Ink of nodes that do not claim keeps its own node. The whole array is
-    transformed at once, unlike the windows of ``_nearest_neighbour_distances``,
+    transformed at once, unlike the windows of :func:`_nearest_neighbour_distances`,
     so it costs more memory and is only made for debug images.
 
     Args:
@@ -763,7 +799,7 @@ def _cells_of_nearest_source(sources: NDArray[np.bool_]) -> NDArray[np.int32]:
         sources (NDArray[np.bool_]): The source pixels, at least one.
 
     Returns:
-        NDArray[np.int32]: Per pixel, the label that ``_sources_by_label`` leads
+        NDArray[np.int32]: Per pixel, the label that :func:`_sources_by_label` leads
             back to a source from.
     """
     # Stretching rows makes the Euclidean transform use the scaled metric. Row

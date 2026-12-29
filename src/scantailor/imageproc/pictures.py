@@ -9,20 +9,31 @@ from scantailor.core.debug_images import DebugImages
 from .filters import stretch_gray_range
 from .reconstruction import reconstruction
 
-# Resolution the detector is tuned for.
 DETECTION_DPI = 300
-# Tails of the gray range clipped before detection so that text and paper are
-# equally far from mid-gray; otherwise large type would read as a picture.
+"""Resolution the detector is tuned for."""
+
 _RANGE_CLIP = 0.01
+"""Tails of the gray range clipped before detection.
+
+Text and paper are then equally far from mid-gray; otherwise large type would read as a
+picture.
+"""
+
 _GRADIENT_WINDOW = 3
-# Window over which texture must persist; text strokes are narrower, so only
-# wide textured areas survive the reconstruction.
 _MARKER_WINDOW = 35
+"""Window over which texture must persist.
+
+Text strokes are narrower, so only wide textured areas survive the reconstruction.
+"""
+
 _HIGHER_SENSITIVITY_BLACK_CLIP = 5.0
-# Gray level at which the detected map turns into a picture mask.
 PICTURE_THRESHOLD = 48
-# Distance in pixels at 300 dpi under which neighbouring picture runs are one picture.
+"""Gray level at which the detected map turns into a picture mask."""
+
 _JOIN_DISTANCE = 16
+"""Distance in pixels at 300 dpi under which neighbouring picture runs are
+one picture.
+"""
 
 
 def detect_pictures(
@@ -45,7 +56,7 @@ def detect_pictures(
             implementation reconstructs by erosion where upstream seed-fills.
 
     Returns:
-        NDArray[np.uint8]: Map of the same shape; values from ``PICTURE_THRESHOLD``
+        NDArray[np.uint8]: Map of the same shape; values from :data:`PICTURE_THRESHOLD`
             up are picture.
     """
     picture_like = _picture_likeness(_gray_gradient(gray, dbg), dbg)
@@ -103,7 +114,7 @@ def _picture_likeness(
     """Keep the variation that is wider than a text stroke, light where it is.
 
     Args:
-        gradient (NDArray[np.uint8]): Map from ``_gray_gradient``. Not modified.
+        gradient (NDArray[np.uint8]): Map from :func:`_gray_gradient`. Not modified.
         dbg (DebugImages | None): Receives the steps.
 
     Returns:
@@ -159,8 +170,8 @@ def estimate_picture_mask(
     Args:
         gray (NDArray[np.uint8]): 2-D gray page. Not modified.
         dpi (tuple[int, int]): Horizontal and vertical resolution of ``gray``.
-        higher_search_sensitivity (bool): See ``detect_pictures``.
-        dbg (DebugImages | None): Receives the steps of ``detect_pictures``.
+        higher_search_sensitivity (bool): See :func:`detect_pictures`.
+        dbg (DebugImages | None): Receives the steps of :func:`detect_pictures`.
 
     Returns:
         NDArray[np.bool_]: True where there is a picture, same shape as ``gray``.

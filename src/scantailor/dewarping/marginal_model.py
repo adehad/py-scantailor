@@ -15,15 +15,21 @@ from scantailor.dewarping.distortion_model import Curve, DistortionModel
 from scantailor.dewarping.spline_fit import sample_spline
 from scantailor.imageproc import debug_drawing as draw
 
-# Gray levels below this are page background or ink; paper is brighter.
 _PAPER_THRESHOLD = 64
-# A margin starts where this many pixels in a row, going inwards, are paper.
+"""Gray level below which a pixel is page background or ink; paper is brighter."""
+
 _MARGIN_RUN = 16
-# Side of the square that marks a control point in the debug image.
+"""Paper pixels in a row, going inwards, at which a margin starts."""
+
 _DEBUG_MARK_SIZE = 20
-# The content width is split into this many parts; five control points sit
-# at the parts nearest the binding.
+"""Side of the square that marks a control point in the debug image."""
+
 _WIDTH_PARTS = 29
+"""Parts the content width is split into.
+
+:data:`_BINDING_POINTS` control points sit at the parts nearest the binding.
+"""
+
 _BINDING_POINTS = 5
 _END_TENSION = 0.0
 _INNER_TENSION = 1.0

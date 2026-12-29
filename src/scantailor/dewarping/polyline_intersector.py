@@ -34,12 +34,10 @@ class PolylineIntersector:
 
     Efficiently computes where an infinite line intersects a polyline,
     with optimization for sequential queries.
-
-    Attributes:
-        polyline: Array of shape (N, 2) with polyline vertices.
     """
 
     polyline: NDArray[np.float64]
+    """Array of shape (N, 2) with polyline vertices."""
     _last_segment: int = field(default=0, repr=False)
 
     def __post_init__(self) -> None:
@@ -121,7 +119,7 @@ class PolylineIntersector:
 
         Each line takes the first polyline segment that crosses it. A line that
         misses the polyline gets the projection of the nearer end, and a line
-        parallel to its segment gets the segment's midpoint, as in ``intersect``.
+        parallel to its segment gets the segment's midpoint, as in :meth:`intersect`.
 
         Args:
             line_p1: First point of every line, shape (N, 2).

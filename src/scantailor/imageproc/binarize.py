@@ -27,27 +27,43 @@ from .row_bands import RowBand, map_row_strips, row_bands
 from .window_sums import WindowSize, covering_window, window_extent, window_sum
 
 _GRAY_LEVELS = 256
-# Divisor of the local deviation in Sauvola's formula.
 _SAUVOLA_RANGE = 128.0
-# The Window method states its coefficient on the Wolf scale.
-_WINDOW_COEF_SCALE = 3.0
-# Added to the local mean before it is cut to a gray level.
-_GRAD_ROUNDING = 0.5
-# Page-wide level of Grad when no pixel differs from its local mean.
-_GRAD_FLAT_PAGE_LEVEL = 127.5
+"""Divisor of the local deviation in Sauvola's formula."""
 
-# Most float64 temporaries a strip of threshold maths holds per pixel.
+_WINDOW_COEF_SCALE = 3.0
+"""Scale of the Window method's coefficient, which is stated on the Wolf scale."""
+
+_GRAD_ROUNDING = 0.5
+"""Added to the local mean before it is cut to a gray level."""
+
+_GRAD_FLAT_PAGE_LEVEL = 127.5
+"""Page-wide level of Grad when no pixel differs from its local mean."""
+
 _STRIP_BYTES_PER_PIXEL = 64
-# What a band of window statistics holds per pixel, in float32 gray and two
-# float64 sums, and how much of that one band may hold. A band reads half a
-# window beyond each side, and is tall enough that the rows read twice stay
-# about an eighth of the work.
+"""Most float64 temporaries a strip of threshold maths holds per pixel."""
+
 _STATISTICS_BYTES_PER_PIXEL = 20
+"""What a band of window statistics holds per pixel.
+
+It is the float32 gray and the float64 sums of the values and their squares.
+"""
+
 _STATISTICS_BAND_BYTES = 4 << 20
+"""Bytes that one band of window statistics may hold."""
+
 _STATISTICS_HALOS_PER_BAND = 16
-# With fewer bands, a band's sums and the page's rounded statistics together
-# take more than the sums of the whole page.
+"""Least height of a band, in half windows.
+
+A band reads half a window beyond each side. At this height the rows read twice stay
+about an eighth of the work.
+"""
+
 _FEWEST_STATISTICS_BANDS = 3
+"""Fewest bands that window statistics are worked out in.
+
+With fewer, a band's sums and the page's rounded statistics together take more than the
+sums of the whole page.
+"""
 
 
 def peak_threshold(image: NDArray[np.uint8]) -> int:
@@ -165,8 +181,8 @@ def binarize_mokji(
 
     Args:
         image (NDArray[np.uint8]): 2-D gray image. Not modified.
-        max_edge_width (int): See ``mokji_threshold``.
-        min_edge_magnitude (int): See ``mokji_threshold``.
+        max_edge_width (int): See :func:`mokji_threshold`.
+        min_edge_magnitude (int): See :func:`mokji_threshold`.
 
     Returns:
         NDArray[np.uint8]: New array, 0 for pixels below the threshold and 255
@@ -367,7 +383,7 @@ def binarize_edge_div(
             to an integer.
         around (int): Pixels of blank paper to count along with the image, for
             an image cut from a larger page.
-        outside (NDArray[np.bool_] | None): As for ``binarize_otsu``.
+        outside (NDArray[np.bool_] | None): As for :func:`binarize_otsu`.
 
     Returns:
         NDArray[np.uint8]: New array, 0 for ink and 255 for background.
@@ -392,8 +408,8 @@ def _edge_normalised(
     Args:
         image (NDArray[np.uint8]): 2-D gray image. Not modified.
         window_size (int): Side of the local window.
-        kep (float): Edge enhancement weight; see ``binarize_edge_div``.
-        kbd (float): Blur division weight; see ``binarize_edge_div``.
+        kep (float): Edge enhancement weight; see :func:`binarize_edge_div`.
+        kbd (float): Blur division weight; see :func:`binarize_edge_div`.
 
     Returns:
         NDArray[np.uint8]: New gray image of the same shape.
@@ -660,7 +676,7 @@ def _grad_levels(
     Returns:
         tuple[NDArray[np.uint8], float]: The shifted local mean of every pixel,
             and ``sum(pixel * g) / sum(g)`` with ``g = |pixel - local mean|``,
-            or ``_GRAD_FLAT_PAGE_LEVEL`` when ``g`` is zero everywhere.
+            or :data:`_GRAD_FLAT_PAGE_LEVEL` when ``g`` is zero everywhere.
     """
     mean = _window_mean(image, window_size)
     local_mean = np.empty(image.shape, dtype=np.uint8)

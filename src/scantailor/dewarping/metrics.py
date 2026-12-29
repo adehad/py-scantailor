@@ -6,48 +6,47 @@ from enum import Enum
 
 
 class ModelOutcome(Enum):
-    """Whether a page got an automatic model, and if not, why.
-
-    NO_TEXT: neither text lines nor page edges were found.
-    TOO_FEW_CURVES: fewer than two curves survived the tracers' filters.
-    NO_PAIR: no pair of curves gives a workable dewarper.
-    SPAN_TOO_SMALL: the chosen curves lie closer together than the minimum.
-    LINES_DISAGREE: the model would not make the other lines visibly more level.
-    """
+    """Whether a page got an automatic model, and if not, why."""
 
     BUILT = "built"
     NO_TEXT = "no_text"
+    """Neither text lines nor page edges were found."""
     TOO_FEW_CURVES = "too_few_curves"
+    """Fewer than two curves survived the tracers' filters."""
     NO_PAIR = "no_pair"
+    """No pair of curves gives a workable dewarper."""
     SPAN_TOO_SMALL = "span_too_small"
+    """The chosen curves lie closer together than the minimum."""
     LINES_DISAGREE = "lines_disagree"
+    """The model would not make the other lines visibly more level."""
 
 
 @dataclass(frozen=True)
 class DewarpMetrics:
-    """What automatic dewarping found on a page.
-
-    Attributes:
-        lines_traced (int): Text lines the tracer found before its filters.
-        lines_kept (int): Text lines left after the filters.
-        edges_traced (int): Page edges found, 0 to 2.
-        outcome (ModelOutcome): Whether a model was built, or why not.
-        min_span_percent (float): The minimum span the page was held to.
-        span_percent (float | None): Distance between the chosen curves as a
-            percentage of the content height; None when no pair was chosen.
-        top_from_edge (bool | None): True when the top curve is a page edge,
-            False when it is a text line; None when no pair was chosen.
-        bottom_from_edge (bool | None): The same for the bottom curve.
-    """
+    """What automatic dewarping found on a page."""
 
     lines_traced: int
+    """Text lines the tracer found before its filters."""
     lines_kept: int
+    """Text lines left after the filters."""
     edges_traced: int
+    """Page edges found, 0 to 2."""
     outcome: ModelOutcome
+    """Whether a model was built, or why not."""
     min_span_percent: float
+    """The minimum span the page was held to."""
     span_percent: float | None = None
+    """Distance between the chosen curves as a percentage of the content height; None
+    when no pair was chosen.
+    """
     top_from_edge: bool | None = None
+    """True when the top curve is a page edge, False when it is a text line; None when
+    no pair was chosen.
+    """
     bottom_from_edge: bool | None = None
+    """True when the bottom curve is a page edge, False when it is a text line; None
+    when no pair was chosen.
+    """
 
     def describe(self) -> str:
         """Say in a sentence or two what was found and what became of it.

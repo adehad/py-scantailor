@@ -7,10 +7,11 @@ from numpy.typing import NDArray
 from .filters import bgr_to_gray
 
 _LEVELS = 256
-# Width of the histogram window that is searched for the densest cluster of levels.
 _CLUSTER_WIDTH = 10
-# Each cv2.calcHist call counts at most this many pixels.
+"""Width of the histogram window that is searched for the densest cluster of levels."""
+
 _MAX_CHUNK_PIXELS = 1 << 23
+"""Most pixels that one call of ``cv2.calcHist`` counts."""
 
 
 def otsu_threshold(hist: NDArray[np.int64]) -> int:
