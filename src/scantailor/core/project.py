@@ -7,6 +7,7 @@ Handles loading, saving, and managing ScanTailor projects. Supports:
 
 import json
 import os
+import stat
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -292,7 +293,7 @@ class FileStamp(BaseModel):
             status = path.stat()
         except OSError:
             return None
-        if not path.is_file():
+        if not stat.S_ISREG(status.st_mode):
             return None
         return cls(size=status.st_size, mtime_ns=status.st_mtime_ns)
 

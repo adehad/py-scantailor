@@ -6,10 +6,12 @@ later batch keeps a page whose digest and files still match, as upstream's
 output stage does with its stored output parameters.
 """
 
+import functools
 import hashlib
 import json
 import threading
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -219,6 +221,72 @@ def _relative_key(path: Path, output_dir: Path) -> str:
     return PurePosixPath(Path(path).relative_to(output_dir)).as_posix()
 
 
+@dataclass(frozen=True)
+class FilesOnDisk:
+    """A page's scan and output files as found, to compare with a record."""
+
+    record: PageOutputRecord
+    """What they are compared with."""
+    source: FileStamp | None
+    """The scan, or None when it cannot be found."""
+    files: dict[str, FileStamp | None]
+    """The files that :attr:`record` names, or None for each that is gone."""
+
+    @classmethod
+    def of(
+        cls,
+        record: PageOutputRecord,
+        output_dir: Path,
+        stamp: Callable[[Path], FileStamp | None] = FileStamp.of,
+    ) -> FilesOnDisk:
+        """Look for the files of a record.
+
+        Args:
+            record (PageOutputRecord): The record.
+            output_dir (pathlib.Path): The project's output folder.
+            stamp (Callable[[pathlib.Path], FileStamp | None]): Looks at one file.
+        """
+        return cls(
+            record,
+            stamp(record.page.image_id.file_path),
+            {key: stamp(output_dir / PurePosixPath(key)) for key in record.files},
+        )
+
+    @property
+    def unchanged(self) -> bool:
+        """Whether every file is the one that was recorded."""
+        return self.source == self.record.source and self.files == self.record.files
+
+
+def find_files(
+    records: Mapping[PageId, PageOutputRecord],
+    output_dir: Path,
+    stopped: Callable[[], bool],
+) -> dict[PageId, FilesOnDisk]:
+    """Look for the files of many pages, each file and folder once.
+
+    The files of a folder that cannot be reached count as gone without a look at each,
+    as every look at a lost network drive can take many seconds.
+
+    Args:
+        records (Mapping[PageId, PageOutputRecord]): The records of the pages.
+        output_dir (pathlib.Path): The project's output folder.
+        stopped (Callable[[], bool]): Asked before each page; True ends the search.
+    """
+    reachable = functools.cache(Path.is_dir)
+
+    @functools.cache
+    def stamp(path: Path) -> FileStamp | None:
+        return FileStamp.of(path) if reachable(path.parent) else None
+
+    found: dict[PageId, FilesOnDisk] = {}
+    for page, record in records.items():
+        if stopped():
+            break
+        found[page] = FilesOnDisk.of(record, output_dir, stamp)
+    return found
+
+
 def is_reusable(
     record: PageOutputRecord,
     params_hash: str,
@@ -237,13 +305,11 @@ def is_reusable(
         bool: True when the settings, the source file and every recorded output
             file are as they were, and the main output file is among them.
     """
-    if record.params_hash != params_hash:
-        return False
-    if output_name not in record.files:
-        return False
-    if FileStamp.of(record.page.image_id.file_path) != record.source:
-        return False
-    return _files_unchanged(record.files, output_dir)
+    return (
+        record.params_hash == params_hash
+        and output_name in record.files
+        and FilesOnDisk.of(record, output_dir).unchanged
+    )
 
 
 def read_reusable(
@@ -274,10 +340,3 @@ def read_reusable(
             return None
         # A file replaced since the check above may hold another picture.
         return data if FileStamp.of(path) == record.files[output_name] else None
-
-
-def _files_unchanged(files: Mapping[str, FileStamp], output_dir: Path) -> bool:
-    return all(
-        FileStamp.of(output_dir / PurePosixPath(key)) == stamp
-        for key, stamp in files.items()
-    )

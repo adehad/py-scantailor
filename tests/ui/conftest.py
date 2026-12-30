@@ -73,8 +73,8 @@ def settle(
     """Wait until nothing is pending, then deliver what finished.
 
     Pending means a render or thumbnail job of ``window`` still running, the
-    window still waiting for the page it shows, a page status still to be looked
-    at, or one of ``timers`` active.
+    window still waiting for the page it shows, a page status or output file
+    still to be looked at, or one of ``timers`` active.
     Delivering results can start more work, such as thumbnails requested as
     the list paints, so the wait ends only when a round of delivery leaves
     nothing pending.
@@ -95,6 +95,7 @@ def settle(
             or not window.renderer.wait_for_done(0)
             or not window.thumbnails.model.wait_for_idle(0)
             or window.thumbnails.model.is_checking
+            or window._output_files.is_searching
         )
 
     while True:

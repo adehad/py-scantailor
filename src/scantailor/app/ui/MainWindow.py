@@ -64,6 +64,7 @@ from scantailor.app.ui.dialogs.split_mode import SplitModeDialog
 from scantailor.app.ui.dialogs.stage_list_question import StageListQuestion
 from scantailor.app.ui.dialogs.unknown_parts import UnknownPartsDialog
 from scantailor.app.ui.icons import icon
+from scantailor.app.ui.output_files import OutputFilesReader
 from scantailor.app.ui.page_renderer import (
     PageRenderer,
     WrittenOutput,
@@ -504,6 +505,9 @@ class MainWindowManager:
         # Replaced, never changed in place, as thumbnail workers read it.
         self._removed_halves: dict[ImageId, tuple[bool, bool]] = {}
         self._written_output = WrittenOutput()
+        self._output_files = OutputFilesReader(self.ui)
+        self._output_files.changed.connect(lambda: self.thumbnails.refresh_marks())
+        self._output_files.may_have_changed.connect(self._look_at_output_files)
         self.batch_runner = BatchRunner(self.ui)
         self.batch_runner.detected.connect(self._on_batch_detected)
         self.batch_runner.pages_listed.connect(self._on_batch_pages_listed)
@@ -849,6 +853,7 @@ class MainWindowManager:
     def _refresh_written_output(self) -> None:
         """Snapshot the project's output files on the GUI thread for the workers."""
         project = self.project
+        folder = self._written_output.directory
         self._written_output = (
             WrittenOutput()
             if project is None
@@ -862,6 +867,20 @@ class MainWindowManager:
                 project.output_record_map(),
             )
         )
+        if self._written_output.directory != folder:
+            self._output_files.forget()
+
+    def _look_at_output_files(self) -> None:
+        """Mark the pages whose files were deleted or replaced, once they are seen.
+
+        Only at Output, the one stage they count for. A batch replaces them while it
+        runs, so its end is soon enough.
+        """
+        at_output = self.current_stage is FilterStage.OUTPUT
+        if at_output and not self.batch_runner.is_running:
+            self._output_files.ask(self._written_output)
+        else:
+            self._output_files.drop()
 
     def _thumbnail_digest(self, page: PageId, stage: str) -> Hashable:
         """Return what identifies the parameters a page's thumbnail was made with.
@@ -926,6 +945,7 @@ class MainWindowManager:
         self._refresh_written_output()
         self.thumbnails.set_cache_directory(thumbnail_cache_directory(project))
         self.thumbnails.set_project(project)
+        self._look_at_output_files()
 
     def _invalidate_thumbnails(self, page: PageId | None = None) -> None:
         """Make thumbnails render again after parameters changed.
@@ -999,6 +1019,7 @@ class MainWindowManager:
             tiff_compressions=settings.tiff_compressions,
             output_names=self._written_output.names,
             output_records=self._written_output.records,
+            files_on_disk=self._output_files.found,
         )
 
     def _refill_sort_options(self) -> None:
@@ -1559,6 +1580,7 @@ class MainWindowManager:
         if FilterStage.PAGE_SPLIT in above and self.project is not None:
             self._adopt_stored_page_counts([info.id for info in self.project.images])
         self.thumbnails.set_stage(str(int(stage)), stage.lists_images)
+        self._look_at_output_files()
         panels = StagePanels(stage, self.stages, self._stage_list.order, self.ui)
         panels.set_source_cache(self.renderer.sources)
         panels.set_dpi_overrides(self._dpi_overrides)
@@ -2661,6 +2683,10 @@ class MainWindowManager:
         self.filterOptions.setEnabled(not in_progress)
         self.imageViewFrame.setEnabled(not in_progress)
         self.processing_indicator.set_active(in_progress)
+        if in_progress:
+            self._output_files.drop()
+        else:
+            self._look_at_output_files()
 
     def _on_batch_load_changed(self, count: int) -> None:
         self.batch_runner.worker_limit = count

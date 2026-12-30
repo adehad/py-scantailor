@@ -5,19 +5,23 @@ and at Output when a batch would keep the file it wrote. Both answers come from 
 that runs: :func:`~scantailor.core.pipeline.is_settled` and
 :func:`~scantailor.core.output_reuse.output_params_hash`.
 
-No file is looked at, so some changes stay unseen until the next run: a scan that was
-replaced, an output file that was edited or deleted, and a shared page size that only
-changes once another page is measured again.
+Asking looks at no file. Whoever asks hands over the output files and scans it found,
+and without them the files count as unchanged. One change stays unseen until the next
+run: a shared page size that only changes once another page is measured again.
 """
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from functools import cached_property
 from typing import Any
 
 from scantailor.core.models import ImageId, PageId
-from scantailor.core.output_reuse import VIEW_ONLY_DEFAULTS, output_params_hash
+from scantailor.core.output_reuse import (
+    VIEW_ONLY_DEFAULTS,
+    FilesOnDisk,
+    output_params_hash,
+)
 from scantailor.core.page_source import FALLBACK_DPI, effective_dpi
 from scantailor.core.pipeline import (
     DEFAULT_STAGES,
@@ -63,6 +67,10 @@ class RunSetup:
     """Output file name of every page."""
     output_records: Mapping[PageId, PageOutputRecord] = field(default_factory=dict)
     """What the output files were rendered from."""
+    files_on_disk: Mapping[PageId, FilesOnDisk] = field(default_factory=dict)
+    """The output files and scans as last seen. The files of a page count as unchanged
+    unless it has an entry for its current record.
+    """
 
 
 _REMEMBERED = 2
@@ -179,6 +187,7 @@ def _inputs(page: PageId, question: _Question) -> tuple[object, ...]:
             setup.tiff_compressions,
             setup.output_names.get(page),
             setup.output_records.get(page),
+            setup.files_on_disk.get(page),
         )
         if at_output
         else None,
@@ -194,10 +203,17 @@ def _check(page: PageId, question: _Question) -> PageStatus:
     """
     setup, stage = question.setup, question.stage
     record = setup.output_records.get(page)
+    name = setup.output_names.get(page)
+    files = setup.files_on_disk.get(page)
+    if files is not None and files.record != record:
+        files = None
     at_output = stage is FilterStage.OUTPUT
-    processed = (
-        record is not None if at_output else is_processed(question.stages, stage, page)
-    )
+    if at_output:
+        seen = {} if files is None else files.files
+        gone = {key for key, stamp in seen.items() if stamp is None}
+        processed = record is not None and name not in gone
+    else:
+        processed = is_processed(question.stages, stage, page)
     needs_result = stage in (FilterStage.PAGE_LAYOUT, FilterStage.OUTPUT)
     if needs_result and not processed:
         return PageStatus.MISSING
@@ -224,17 +240,25 @@ def _check(page: PageId, question: _Question) -> PageStatus:
         # that is turned while Fix Orientation is left out.
         return without_a_run
     if up_to_date and at_output and record is not None:
-        up_to_date = setup.output_names.get(page) in record.files and (
-            record.params_hash
-            == output_params_hash(
-                copy,
-                page,
-                dpi_override=metadata.dpi if metadata.is_dpi_ok() else None,
-                default_dpi=FALLBACK_DPI,
-                tiff_compressions=setup.tiff_compressions,
-                aggregate_mm=question.aggregate_mm,
-                measures_polarity=setup.black_on_white_detection.output,
-                stage_list=setup.stage_list,
+        if files is not None and files.source is None:
+            # A run cannot make this page again, and the page itself says why.
+            files = replace(files, source=record.source)
+        files_unchanged = files is None or files.unchanged
+        up_to_date = (
+            files_unchanged
+            and name in record.files
+            and (
+                record.params_hash
+                == output_params_hash(
+                    copy,
+                    page,
+                    dpi_override=metadata.dpi if metadata.is_dpi_ok() else None,
+                    default_dpi=FALLBACK_DPI,
+                    tiff_compressions=setup.tiff_compressions,
+                    aggregate_mm=question.aggregate_mm,
+                    measures_polarity=setup.black_on_white_detection.output,
+                    stage_list=setup.stage_list,
+                )
             )
         )
     if up_to_date:

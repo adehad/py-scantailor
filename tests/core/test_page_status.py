@@ -15,6 +15,7 @@ from scantailor.core.models import (
     OrthogonalRotation,
     PageId,
 )
+from scantailor.core.output_reuse import find_files
 from scantailor.core.page_source import dpi_overrides_of
 from scantailor.core.page_status import PageStatus, PageStatusCheck, RunSetup
 from scantailor.core.project import OutputFileLabel, Project, StageListEntry
@@ -30,6 +31,7 @@ from scantailor.core.stages import Stage
 from scantailor.filters.deskew.params import Params as DeskewParams
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.output.despeckle import DespeckleLevel
+from scantailor.filters.output.splitting_options import SplittingOptions
 from scantailor.filters.page_layout.alignment import Alignment
 from scantailor.filters.page_layout.guide import Guide
 from scantailor.filters.page_split.layout_type import LayoutType
@@ -84,6 +86,11 @@ class Book:
                 self.pages, file_labels=self.project.output_file_label_map()
             ),
             "output_records": self.project.output_record_map(),
+            "files_on_disk": find_files(
+                self.project.output_record_map(),
+                self.project.output_directory,
+                lambda: False,
+            ),
         } | changes
         return RunSetup(**values)
 
@@ -239,11 +246,98 @@ def test_a_list_that_is_put_back_leaves_no_page_out_of_date(book):
         assert {status_of(page) for page in book.pages} == expected
 
 
-def test_no_file_is_needed_for_the_answer(book, tmp_path):
+def _split_output(book: Book) -> None:
+    changes = {
+        "color_mode": ColorMode.MIXED,
+        "splitting": SplittingOptions(split_output=True),
+    }
+    output = book.stages.output_filter
+    for page in book.pages:
+        output.set_params(page, output.get_params(page).model_copy(update=changes))
+
+
+def _files_of(book: Book, page: PageId) -> list[Path]:
+    record = book.project.output_record_map()[page]
+    return [book.project.output_directory / name for name in record.files]
+
+
+def _edit(path: Path) -> None:
+    path.write_bytes(path.read_bytes() + b"edited")
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        pytest.param(
+            lambda book, page: _files_of(book, page)[0].unlink(),
+            MISSING,
+            id="deleted main file",
+        ),
+        pytest.param(
+            lambda book, page: _edit(_files_of(book, page)[0]),
+            OUT_OF_DATE,
+            id="edited main file",
+        ),
+        pytest.param(
+            lambda book, page: _files_of(book, page)[1].unlink(),
+            OUT_OF_DATE,
+            id="deleted second file",
+        ),
+        pytest.param(
+            lambda _book, page: _edit(page.image_id.file_path),
+            OUT_OF_DATE,
+            id="replaced scan",
+        ),
+    ],
+)
+def test_a_page_whose_files_changed_on_disk_is_one_that_a_run_renders(
+    book, change: Callable[[Book, PageId], None], expected
+):
+    _split_output(book)
+    book.run()
+    assert all(len(_files_of(book, page)) > 1 for page in book.pages)
+    changed = book.pages[1]
+
+    change(book, changed)
+
+    assert book.statuses(FilterStage.OUTPUT) == [UP_TO_DATE, expected, UP_TO_DATE]
+    assert book.run() == [changed]
+    assert set(book.statuses(FilterStage.OUTPUT)) == {UP_TO_DATE}
+
+
+def test_a_scan_that_cannot_be_found_gives_its_page_no_mark(book):
+    book.pages[1].image_id.file_path.unlink()
+
+    assert set(book.statuses(FilterStage.OUTPUT)) == {UP_TO_DATE}
+
+
+def test_what_was_seen_before_a_page_was_written_again_does_not_count(book):
+    _files_of(book, book.pages[0])[0].unlink()
+    seen = book.setup().files_on_disk
+    book.run()
+
+    assert set(book.statuses(FilterStage.OUTPUT, files_on_disk=seen)) == {UP_TO_DATE}
+
+
+def test_no_file_is_looked_at_for_the_answer(book, tmp_path):
     for path in tmp_path.rglob("*.tif"):
         path.unlink()
 
-    assert set(book.statuses(FilterStage.OUTPUT)) == {UP_TO_DATE}
+    assert set(book.statuses(FilterStage.OUTPUT, files_on_disk={})) == {UP_TO_DATE}
+
+
+def test_an_output_folder_that_is_gone_costs_one_look(book, monkeypatch):
+    looks = []
+    real = Path.stat
+    monkeypatch.setattr(
+        Path, "stat", lambda self, **how: looks.append(self) or real(self, **how)
+    )
+    lost = book.project.output_directory / "lost"
+
+    found = find_files(book.project.output_record_map(), lost, lambda: False)
+
+    assert [list(each.files.values()) for each in found.values()] == [[None]] * 3
+    assert not [path for path in looks if path.parent == lost]
 
 
 def test_a_page_whose_scan_has_no_known_size_is_not_said_to_be_out_of_date(book):

@@ -121,8 +121,25 @@ To process the marked pages, launch batch processing at this stage with its
 :icon:`lucide/play` play button. Above Output, ScanTailor also processes the pages
 you scroll to, and their marks go by themselves. Taking a change back takes its marks back.
 
-The marks come from what the project stores, not from the files. ScanTailor notices a
-replaced scan or a deleted output file at the next batch.
+At Output, the marks also follow the files on disk:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 60 40
+
+   * - What happened to the files
+     - Mark
+   * - The page's output file is gone
+     - :icon:`lucide/clock` Violet clock
+   * - An output file was edited, or another file of a split output is gone
+     - :icon:`lucide/refresh-cw` Orange arrows
+   * - The scan was replaced
+     - :icon:`lucide/refresh-cw` Orange arrows
+   * - The scan cannot be found
+     - None. The page shows a warning, see :ref:`relinking`.
+
+ScanTailor looks at the files when you open Output, when you come back from another
+program and after a batch.
 
 What the thumbnails show
 ------------------------
