@@ -12,6 +12,7 @@ the icon is disabled. A whole glyph can be tinted with a semantic colour.
 
 import dataclasses
 import functools
+import re
 from collections.abc import Callable
 from typing import Literal, cast, get_args
 
@@ -30,6 +31,9 @@ _NAME_PREFIX = "scantailor:"
 _RESOURCE_FOLDERS = (":/icons/lucide/", ":/icons/custom/")
 _CURRENT_COLOR = b"currentColor"
 _POSITIVE_MARK = b"#008a1a"
+_LINE_WIDTH = re.compile(rb'stroke-width="[^"]*"')
+_GLYPH_UNITS = 24
+"""Width of a glyph in the units its line width is in."""
 
 Tint = Literal["accent", "positive", "warning", "danger"]
 _TINTS = get_args(Tint)
@@ -141,6 +145,44 @@ def mode_color(mode: QtGui.QIcon.Mode, tint: Tint | None = None) -> QtGui.QColor
     if mode == QtGui.QIcon.Mode.Selected:
         return palette.color(role.HighlightedText)
     return palette.color(role.ButtonText)
+
+
+@functools.lru_cache(maxsize=16)
+def hollow_glyph(
+    name: str, side: int, body: float, line: float, rgb: int
+) -> QtGui.QImage:
+    """Draw the empty outline of a glyph, for use over a picture.
+
+    Args:
+        name (str): Glyph name as for svg_source.
+        side (int): Edge length in device pixels.
+        body (float): Width of the glyph's strokes in device pixels, up to a sixth of
+            ``side``; the rim of a round glyph is cut off beyond that.
+        line (float): Width of the line round the strokes in device pixels.
+        rgb (int): Colour of the line, from :meth:`QColor.rgb`.
+
+    Returns:
+        QtGui.QImage: The outline on a transparent ground. Do not draw on it, as it
+        is shared.
+    """
+    image = QtGui.QImage(side, side, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(QtCore.Qt.GlobalColor.transparent)
+    glyph = tinted_svg(name, QtGui.QColor.fromRgb(rgb))
+    painter = QtGui.QPainter(image)
+    modes = QtGui.QPainter.CompositionMode
+    for pixels, mode in (
+        (body, modes.CompositionMode_SourceOver),
+        (
+            body - 2 * line,
+            modes.CompositionMode_DestinationOut,
+        ),
+    ):
+        width = f'stroke-width="{pixels * _GLYPH_UNITS / side:.3f}"'
+        svg = QtCore.QByteArray(_LINE_WIDTH.sub(width.encode(), glyph))
+        painter.setCompositionMode(mode)
+        QtSvg.QSvgRenderer(svg).render(painter)
+    painter.end()
+    return image
 
 
 class SvgIconEngine(QtGui.QIconEngine):

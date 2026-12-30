@@ -2,6 +2,7 @@
 
 import contextlib
 import math
+from bisect import bisect_left
 from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,7 +29,6 @@ from PySide6.QtGui import (
     QImage,
     QMouseEvent,
     QPainter,
-    QPainterPath,
     QPalette,
     QPen,
 )
@@ -48,7 +48,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from scantailor.app.ui.icons import icon
+from scantailor.app.ui.icons import hollow_glyph, icon
 from scantailor.app.ui.theme.fonts import small
 from scantailor.app.ui.theme.tokens import view_color
 from scantailor.app.ui.thumbnails.cache import (
@@ -61,11 +61,11 @@ from scantailor.app.ui.thumbnails.model import (
     DeviantPagesProvider,
     DeviantRole,
     FileDigestProvider,
-    IncompletenessProvider,
-    IncompleteRole,
     IsCurrentRole,
     PageOrderOption,
     PageRole,
+    StatusProvider,
+    StatusRole,
     ThumbnailModel,
     ThumbnailRenderer,
     natural_order,
@@ -73,10 +73,11 @@ from scantailor.app.ui.thumbnails.model import (
     order_by_width,
 )
 from scantailor.app.ui.thumbnails.stage_orders import (
-    completeness_provider,
     stage_orders_provider,
+    status_provider,
 )
 from scantailor.core.models import PageId
+from scantailor.core.page_status import PageStatus, PageStatusCheck, RunSetup
 from scantailor.core.project import Project
 from scantailor.core.settings import ApplicationSettings
 from scantailor.core.stage_sequence import StageSequence
@@ -86,48 +87,33 @@ _CURRENT_BORDER = 2
 _FRAME_MARGIN = 3
 _FRAME_RADIUS = 4
 _CAPTION_LEADING = 4
-_QUESTION_MARK_FILL = 0.9
-"""Fraction of the picture the question mark of an incomplete page fills."""
+_MARKS = {
+    PageStatus.MISSING: ("clock", "missing_mark"),
+    PageStatus.OUT_OF_DATE: ("refresh-cw", "out_of_date_mark"),
+}
+"""Glyph and colour drawn over the picture of a page that needs a run."""
 
-_QUESTION_MARK_ALPHA = 160
-_QUESTION_MARK_PEN = 2
+_MARK_SPAN = 0.92
+"""Fraction of the picture's shorter side that a mark spans, its margin included."""
+
+_MARK_BODY = 0.1
+"""Width of a mark's hollow strokes as a fraction of the mark."""
+
+_MARK_LINE = 1.7
+"""Width of a mark's outline in logical pixels, on a mark large enough."""
+
+_MAX_MARK_LINE = 0.28
+"""Widest outline as a fraction of the strokes, so that a small mark stays hollow."""
+
+_MARK_STEP = 4
+"""Marks differ in size by this many device pixels, so that pictures of nearly the same
+shape share one.
+"""
+
 _ASTERISK_SPAN = 0.25
 """Fraction of the picture's shorter side that the deviation asterisk spans."""
 
 _ASTERISK_SPOKES = 3
-
-
-def _question_mark() -> QPainterPath:
-    """Return the question mark outline, in its own units with y pointing down."""
-    path = QPainterPath()
-    path.moveTo(4.42188, -2.40625)
-    for control1, control2, end in (
-        ((4.42188, -3.20312), (4.51562, -3.32812), (5.23438, -3.84375)),
-        ((6.34375, -4.625), (6.67188, -5.15625), (6.67188, -6.17188)),
-        ((6.67188, -7.79688), (5.4375, -8.92188), (3.6875, -8.92188)),
-        ((2.65625, -8.92188), (1.84375, -8.5625), (1.32812, -7.85938)),
-        ((0.9375, -7.32812), (0.78125, -6.75), (0.765625, -5.76562)),
-    ):
-        path.cubicTo(*control1, *control2, *end)
-    path.lineTo(2.40625, -5.76562)
-    path.lineTo(2.40625, -5.79688)
-    for control1, control2, end in (
-        ((2.34375, -6.76562), (2.92188, -7.51562), (3.71875, -7.51562)),
-        ((4.4375, -7.51562), (4.98438, -6.90625), (4.98438, -6.125)),
-        ((4.98438, -5.59375), (4.82812, -5.35938), (4.125, -4.78125)),
-        ((3.17188, -3.96875), (2.90625, -3.4375), (2.9375, -2.40625)),
-    ):
-        path.cubicTo(*control1, *control2, *end)
-    path.lineTo(4.42188, -2.40625)
-    path.moveTo(4.625, -1.75)
-    path.lineTo(2.8125, -1.75)
-    path.lineTo(2.8125, 0.0)
-    path.lineTo(4.625, 0.0)
-    path.lineTo(4.625, -1.75)
-    return path
-
-
-_QUESTION_MARK = _question_mark()
 
 
 def _caption_height() -> int:
@@ -198,15 +184,20 @@ class ThumbnailDelegate(QStyledItemDelegate):
             painter.drawRoundedRect(frame_area, _FRAME_RADIUS, _FRAME_RADIUS)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         image = index.data(Qt.ItemDataRole.DecorationRole)
+        drawn = QRect(picture_area)
         if image is None:
             painter.setPen(palette.mid().color())
             painter.drawRect(picture_area.adjusted(0, 0, -1, -1))
         else:
             self._paint_picture(painter, picture_area, image)
-        if index.data(IncompleteRole):
-            self._paint_question_mark(painter, picture_area)
-        elif index.data(DeviantRole):
-            self._paint_asterisk(painter, picture_area)
+            keep = Qt.AspectRatioMode.KeepAspectRatio
+            drawn.setSize(image.size().scaled(picture_area.size(), keep))
+            drawn.moveCenter(picture_area.center())
+        status = index.data(StatusRole)
+        if status in _MARKS:
+            self._paint_mark(painter, drawn, *_MARKS[status])
+        if status != PageStatus.MISSING and index.data(DeviantRole):
+            self._paint_asterisk(painter, drawn)
 
         # The caption lies below the inset selection fill, on the plain background.
         painter.setPen(palette.text().color())
@@ -240,22 +231,50 @@ class ThumbnailDelegate(QStyledItemDelegate):
 
     @staticmethod
     def _paint_picture(painter: QPainter, area: QRect, image: QImage) -> None:
-        """Draw an image fitted in ``area``, on whole device pixels.
-
-        A picture made for this screen then lands pixel for pixel. At fractional
-        scalings a target in logical pixels would resample it.
-        """
+        """Draw an image fitted in ``area``."""
         ratio = painter.device().devicePixelRatioF()
-        to_device = painter.deviceTransform()
         size = image.size().scaled(
             device_size(area.size(), ratio), Qt.AspectRatioMode.KeepAspectRatio
         )
+        ThumbnailDelegate._paint_on_device_pixels(painter, area, image, size)
+
+    @staticmethod
+    def _paint_on_device_pixels(
+        painter: QPainter, area: QRect, image: QImage, size: QSize
+    ) -> None:
+        """Draw an image in the middle of ``area``, on whole device pixels.
+
+        A picture made for this screen then lands pixel for pixel. At fractional
+        scalings a target in logical pixels would resample it.
+
+        Args:
+            painter (QPainter): Paints the cell.
+            area (QRect): Where to draw, in logical pixels.
+            image (QImage): The image.
+            size (QSize): Size to draw it at, in device pixels.
+        """
+        to_device = painter.deviceTransform()
         target = QRect(QPoint(0, 0), size)
         target.moveCenter(to_device.mapRect(QRectF(area)).toRect().center())
         to_logical, _invertible = to_device.inverted()
         painter.save()
         painter.setTransform(to_logical, combine=True)
         painter.drawImage(target, image)
+        painter.restore()
+
+    @staticmethod
+    def _paint_mark(painter: QPainter, picture: QRect, glyph: str, color: str) -> None:
+        """Draw the mark that says a run would make or renew the page's result."""
+        ratio = painter.device().devicePixelRatioF()
+        span = _MARK_SPAN * ratio * min(picture.width(), picture.height())
+        side = max(_MARK_STEP, _MARK_STEP * int(span / _MARK_STEP))
+        body = _MARK_BODY * side
+        line = min(_MARK_LINE * ratio, _MAX_MARK_LINE * body)
+        ink = view_color(color)
+        mark = hollow_glyph(glyph, side, body, line, ink.rgb())
+        painter.save()
+        painter.setOpacity(ink.alphaF())
+        ThumbnailDelegate._paint_on_device_pixels(painter, picture, mark, mark.size())
         painter.restore()
 
     @staticmethod
@@ -271,26 +290,6 @@ class ThumbnailDelegate(QStyledItemDelegate):
             angle = math.pi / 2 + spoke * math.pi / _ASTERISK_SPOKES
             offset = QPointF(radius * math.cos(angle), radius * math.sin(angle))
             painter.drawLine(QLineF(center - offset, center + offset))
-        painter.restore()
-
-    @staticmethod
-    def _paint_question_mark(painter: QPainter, area: QRect) -> None:
-        """Draw the mark that says the page has no result at this stage yet."""
-        bounds = _QUESTION_MARK.boundingRect()
-        scale = min(
-            area.width() * _QUESTION_MARK_FILL / bounds.width(),
-            area.height() * _QUESTION_MARK_FILL / bounds.height(),
-        )
-        color = view_color("split_offcut")
-        color.setAlpha(_QUESTION_MARK_ALPHA)
-        painter.save()
-        painter.translate(area.center())
-        painter.scale(scale, scale)
-        painter.translate(-bounds.center())
-        # A cosmetic pen would be this wide in device pixels, not logical ones.
-        painter.setPen(QPen(color, _QUESTION_MARK_PEN / scale))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawPath(_QUESTION_MARK)
         painter.restore()
 
 
@@ -661,6 +660,7 @@ class ThumbnailListWidget(QWidget):
             thread_count=thread_count,
             parent=self,
         )
+        self._status_check = PageStatusCheck()
         self._model.set_stage(stage)
         self._default_orders = [
             natural_order(),
@@ -686,7 +686,7 @@ class ThumbnailListWidget(QWidget):
         self._view.selection_reset.connect(self.selection_reset)
         self._view.reset_accepted = self.canceling_selection_accepted
         self._view.setModel(self._model)
-        self._model.row_in_view = self._row_in_view
+        self._model.rows_in_view = self._rows_in_view
         self._delegate = ThumbnailDelegate(size, self._view)
         self._view.setItemDelegate(self._delegate)
         self._view.setUniformItemSizes(True)
@@ -740,9 +740,16 @@ class ThumbnailListWidget(QWidget):
         self._view.doItemsLayout()
         self._update_picture_size()
 
-    def _row_in_view(self, row: int) -> bool:
-        cell = self._view.visualRect(self._model.index(row))
-        return cell.intersects(self._view.viewport().rect())
+    def _rows_in_view(self) -> range:
+        """Return the rows on screen, which follow each other."""
+        rows = range(self._model.rowCount())
+
+        def cell(row: int) -> QRect:
+            return self._view.visualRect(self._model.index(row))
+
+        height = self._view.viewport().height()
+        first = bisect_left(rows, 0, key=lambda row: cell(row).bottom())
+        return rows[first : bisect_left(rows, height, key=lambda row: cell(row).top())]
 
     def set_cache_directory(self, directory: Path | None) -> None:
         """Keep thumbnails on disk in another directory from now on.
@@ -825,6 +832,7 @@ class ThumbnailListWidget(QWidget):
             project (Project | None): The project, or None to clear the list.
         """
         self._has_project = project is not None
+        self._status_check.forget_others(project.get_pages() if project else [])
         self._model.set_project(project)
 
     def set_context_menu_enabled(self, enabled: bool) -> None:
@@ -1124,16 +1132,13 @@ class ThumbnailListWidget(QWidget):
         self._chosen_orders.clear()
         self.set_orders(None if provider is None else provider(self._model.stage))
 
-    def set_incompleteness_provider(
-        self, provider: IncompletenessProvider | None
-    ) -> None:
-        """Choose how pages with no result at the shown stage are found.
+    def set_status_provider(self, provider: StatusProvider | None) -> None:
+        """Choose how the pages to process at the shown stage are found.
 
         Args:
-            provider (IncompletenessProvider | None): The check; None marks no
-                page.
+            provider (StatusProvider | None): The check; None marks no page.
         """
-        self._model.set_incompleteness_provider(provider)
+        self._model.set_status_provider(provider)
 
     def set_deviation_provider(self, provider: DeviantPagesProvider | None) -> None:
         """Choose how the pages that stand out at the shown stage are found.
@@ -1143,17 +1148,26 @@ class ThumbnailListWidget(QWidget):
         """
         self._model.set_deviation_provider(provider)
 
-    def refresh_marks(self) -> None:
-        """Look again at which pages are incomplete or deviant, rendering nothing."""
-        self._model.refresh()
+    def refresh_marks(self, page: PageId | None = None) -> None:
+        """Look again at which pages to mark, rendering nothing.
 
-    def bind_stage_sequence(self, sequence: StageSequence) -> None:
+        Args:
+            page (PageId | None): The page that a render stored results for; its row
+                stays where it is. None for all pages.
+        """
+        self._model.refresh(page, in_place=page is not None)
+
+    def bind_stage_sequence(
+        self, sequence: StageSequence, run_setup: Callable[[], RunSetup]
+    ) -> None:
         """Take the sort options and the marked pages from a project's stages.
 
         Args:
             sequence (StageSequence): The stages, whose settings are only read.
+            run_setup (Callable[[], RunSetup]): Returns what else a run would take now.
         """
-        self.set_incompleteness_provider(completeness_provider(sequence))
+        check = self._status_check
+        self.set_status_provider(status_provider(check, sequence, run_setup))
         self.set_deviation_provider(deviation_provider(sequence))
         self.set_stage_orders_provider(stage_orders_provider(sequence))
 

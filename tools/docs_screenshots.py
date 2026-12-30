@@ -36,6 +36,7 @@ SHOT_NAMES = (
     "stage2_split_pages_removed_half",
     "stage5_margins_guides",
     "thumbnails_incomplete",
+    "thumbnails_out_of_date",
     "stage6_tab_picture_mask",
     "stage6_output_options",
     "stage6_output_edge_methods",

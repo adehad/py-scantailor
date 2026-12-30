@@ -2067,6 +2067,30 @@
         <translation>뒤에 파일 추가하기</translation>
     </message>
     <message>
+        <location filename="../app/ui/thumbnails/model.py" line="701"/>
+        <source>not processed yet</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>아직 처리되지 않음</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/thumbnails/model.py" line="703"/>
+        <source>out of date</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>오래됨</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/thumbnails/model.py" line="718"/>
+        <source>Not processed yet. Launch batch processing at this stage to process the page.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>아직 처리되지 않았습니다. 이 단계에서 일괄 작업을 실행하면 페이지가 처리됩니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/thumbnails/model.py" line="724"/>
+        <source>Out of date. Something this result depends on has changed. Launch batch processing at this stage to process the page again.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>오래된 결과입니다. 이 결과에 영향을 주는 항목이 변경되었습니다. 이 단계에서 일괄 작업을 실행하면 페이지가 다시 처리됩니다.</translation>
+    </message>
+    <message>
         <location filename="../app/ui/thumbnails/widget.py" line="578"/>
         <source>Remove from project ...</source>
         <translation>프로젝트에서 제거하기</translation>

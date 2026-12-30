@@ -1,9 +1,8 @@
-"""Sort orders and completeness checks of the thumbnail list for each stage.
+"""Sort orders and page statuses of the thumbnail list for each stage.
 
 Each stage offers the orders of the original program: Page Split by split type,
 Deskew by deviation of the angle, Select Content and Page Layout by size and
-deviation, Output by completeness. A page is incomplete at a stage when the
-stage holds no result for it yet.
+deviation, Output by completeness.
 """
 
 import math
@@ -20,9 +19,11 @@ from scantailor.app.ui.thumbnails.deviation import (
 from scantailor.app.ui.thumbnails.model import (
     PageEntry,
     PageOrderOption,
+    StatusProvider,
     natural_order,
 )
 from scantailor.core.models import PageId
+from scantailor.core.page_status import PageStatus, PageStatusCheck, RunSetup
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.page_split.layout_type import LayoutType
 
@@ -37,51 +38,28 @@ _SPLIT_RANK = {
 _UNKNOWN_DEVIATION = -1.0
 
 
-def is_page_incomplete(
-    sequence: StageSequence, stage: FilterStage, page: PageId
-) -> bool:
-    """Tell whether a stage holds no result for a page.
+def status_provider(
+    check: PageStatusCheck, sequence: StageSequence, run_setup: Callable[[], RunSetup]
+) -> StatusProvider:
+    """Return the page status check the thumbnail list takes.
 
     Args:
-        sequence (StageSequence): The stages and their settings; only read.
-        stage (FilterStage): The stage shown.
-        page (PageId): The page.
+        check (PageStatusCheck): Remembers the answers.
+        sequence (StageSequence): The stages whose settings the check reads.
+        run_setup (Callable[[], RunSetup]): Returns what else a run would take now.
 
     Returns:
-        bool: True if the stage has not processed the page, so its thumbnail is
-        only a guess.
-    """
-    match stage:
-        case FilterStage.FIX_ORIENTATION:
-            return False
-        case FilterStage.PAGE_SPLIT:
-            return not sequence.page_split_filter.is_params_set(page)
-        case FilterStage.DESKEW:
-            return not sequence.deskew_filter.settings.is_params_set(page)
-        case FilterStage.SELECT_CONTENT:
-            return not sequence.select_content_filter.is_params_set(page)
-        case FilterStage.PAGE_LAYOUT:
-            return not sequence.page_layout_filter.settings.is_params_set(page)
-        case FilterStage.OUTPUT:
-            return not sequence.output_filter.is_params_set(page)
-    return False
-
-
-def completeness_provider(sequence: StageSequence) -> Callable[[PageId, str], bool]:
-    """Return the incompleteness check the thumbnail list takes.
-
-    Args:
-        sequence (StageSequence): The stages to ask.
-
-    Returns:
-        Callable[[PageId, str], bool]: Takes a page and a stage key, the integer
-        value of a :class:`~scantailor.core.stage_sequence.FilterStage` as text.
+        StatusProvider: Takes a stage key, the integer value of a
+        :class:`~scantailor.core.stage_sequence.FilterStage` as text; a key that is
+        empty names no stage, and nothing is out of date there.
     """
 
-    def check(page: PageId, stage_key: str) -> bool:
-        return is_page_incomplete(sequence, FilterStage(int(stage_key)), page)
+    def at(stage_key: str) -> Callable[[PageId], PageStatus]:
+        if not stage_key:
+            return lambda _page: PageStatus.UP_TO_DATE
+        return check.at(sequence, FilterStage(int(stage_key)), run_setup())
 
-    return check
+    return at
 
 
 def stage_orders_provider(
@@ -144,7 +122,7 @@ def stage_page_orders(
 
 
 def _order_by_completeness() -> PageOrderOption:
-    return PageOrderOption("Order by completeness", lambda entry: entry.incomplete)
+    return PageOrderOption("Order by completeness", lambda entry: entry.status)
 
 
 def _order_by_split_type(sequence: StageSequence) -> PageOrderOption:

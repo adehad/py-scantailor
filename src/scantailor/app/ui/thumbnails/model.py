@@ -1,12 +1,14 @@
 """List model that renders page thumbnails lazily on a worker pool."""
 
-from collections.abc import Callable, Hashable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass, replace
+from itertools import chain, islice
 from typing import Any
 
 from loguru import logger
 from PySide6.QtCore import (
     QAbstractListModel,
+    QCoreApplication,
     QModelIndex,
     QObject,
     QPersistentModelIndex,
@@ -14,6 +16,7 @@ from PySide6.QtCore import (
     QSize,
     Qt,
     QThreadPool,
+    QTimer,
     Signal,
 )
 from PySide6.QtGui import QImage
@@ -24,6 +27,7 @@ from scantailor.app.ui.thumbnails.cache import (
     ThumbnailKey,
 )
 from scantailor.core.models import ImageId, PageId, SubPage, page_name
+from scantailor.core.page_status import PageStatus
 from scantailor.core.project import Project
 
 ThumbnailRenderer = Callable[[PageId, str, PictureSize], QImage]
@@ -36,11 +40,15 @@ kept on disk. Called on worker threads."""
 
 PageRole = Qt.ItemDataRole.UserRole
 IsCurrentRole = Qt.ItemDataRole.UserRole + 1
-IncompleteRole = Qt.ItemDataRole.UserRole + 2
+StatusRole = Qt.ItemDataRole.UserRole + 2
 DeviantRole = Qt.ItemDataRole.UserRole + 3
 
-IncompletenessProvider = Callable[[PageId, str], bool]
-"""Tells whether a page has no usable result at a stage yet."""
+StatusProvider = Callable[[str], Callable[[PageId], PageStatus]]
+"""Takes a stage and returns what tells the worth of a page's result there. That answers
+for the project as it was when the stage was asked about."""
+
+_PAGES_PER_TURN = 4
+"""Pages whose status is checked before the window gets to act on input again."""
 
 
 @dataclass(frozen=True)
@@ -59,14 +67,19 @@ class PageEntry:
     """Source height in pixels, 0 when unknown."""
     position: int
     """Index in the project's natural order."""
-    incomplete: bool = False
-    """The page has no usable result at the shown stage; the list marks it with a
-    question mark.
+    status: PageStatus = PageStatus.UP_TO_DATE
+    """What the page's result at the shown stage is worth; the list marks a page whose
+    result is missing or out of date.
     """
     deviant: bool = False
     """The page's result stands out from the other pages'; the list marks it with an
     asterisk.
     """
+
+    @property
+    def incomplete(self) -> bool:
+        """Whether the shown stage has no result for the page to compare."""
+        return self.status is PageStatus.MISSING
 
 
 DeviantPagesProvider = Callable[[Sequence[PageEntry], str], frozenset[PageId]]
@@ -200,6 +213,10 @@ class ThumbnailModel(QAbstractListModel):
     is the image's first page, and every method that takes a page finds the row
     of any page of that image.
 
+    Checking what every page's result is worth takes seconds for a long book, so it is
+    spread over turns of the event loop, the rows on screen first. A row keeps its mark
+    until its turn, and rows move once, at the end.
+
     Args:
         renderer (ThumbnailRenderer): Renders a preview for (page, stage, size).
         cache (ThumbnailCache | None): Cache to use; a default in-memory one
@@ -209,11 +226,11 @@ class ThumbnailModel(QAbstractListModel):
             the GUI thread whenever a thumbnail is requested.
         file_digest (FileDigestProvider | None): Names what a preview kept on
             disk was rendered from; without it, previews are not kept on disk.
-        is_incomplete (IncompletenessProvider | None): Tells whether a page has
-            no usable result at a stage. Evaluated on the GUI thread.
+        find_status (StatusProvider | None): Tells what the pages' results at a
+            stage are worth. Evaluated on the GUI thread.
         find_deviant (DeviantPagesProvider | None): Finds the pages that stand
-            out at a stage. Evaluated on the GUI thread whenever the incomplete
-            pages are looked at again.
+            out at a stage. Evaluated on the GUI thread whenever the statuses
+            of all pages are looked at again.
         picture_size (PictureSize | None): Size thumbnails are made at; defaults
             to 160x160, drawn pixel for pixel.
         thread_count (int): Worker threads.
@@ -228,7 +245,7 @@ class ThumbnailModel(QAbstractListModel):
         picture_size: PictureSize | None = None,
         thread_count: int = 2,
         parent: QObject | None = None,
-        is_incomplete: IncompletenessProvider | None = None,
+        find_status: StatusProvider | None = None,
         find_deviant: DeviantPagesProvider | None = None,
         file_digest: FileDigestProvider | None = None,
     ) -> None:
@@ -238,7 +255,7 @@ class ThumbnailModel(QAbstractListModel):
         self._cache = cache if cache is not None else ThumbnailCache()
         self._params_hash = params_hash
         self._file_digest = file_digest
-        self._is_incomplete = is_incomplete
+        self._find_status = find_status
         self._find_deviant = find_deviant
         self._reversed = False
         self.picture_size = picture_size or PictureSize((160, 160), (160, 160))
@@ -257,8 +274,12 @@ class ThumbnailModel(QAbstractListModel):
         self._order = natural_order()
         self._stage = ""
         self._current: PageId | None = None
-        self.row_in_view: Callable[[int], bool] = lambda _row: False
-        """Tells whether a row is on screen; the view that shows the model sets it."""
+        self._status_of: Callable[[PageId], PageStatus] | None = None
+        self._unchecked: dict[PageId, None] = {}
+        self._next_turn = QTimer(self, singleShot=True, interval=0)
+        self._next_turn.timeout.connect(self._check_some_pages)
+        self.rows_in_view: Callable[[], range] = lambda: range(0)
+        """Returns the rows on screen; the view that shows the model sets it."""
         self._in_flight: set[ThumbnailKey] = set()
         self._failed: dict[ThumbnailKey, PictureSize] = {}
         self._pool = QThreadPool(self)
@@ -286,6 +307,11 @@ class ThumbnailModel(QAbstractListModel):
     def lists_images(self) -> bool:
         """Whether each row stands for a whole image rather than one page."""
         return self._lists_images
+
+    @property
+    def is_checking(self) -> bool:
+        """Whether some rows still wait for their status to be looked at again."""
+        return bool(self._unchecked)
 
     def pages(self) -> list[PageId]:
         """Return the page of each row, in display order."""
@@ -327,19 +353,25 @@ class ThumbnailModel(QAbstractListModel):
         self._failed.clear()
         self._fill_entries()
         self.endResetModel()
+        self.refresh()
 
     def _fill_entries(self) -> None:
-        """List the project's pages or images, marked and in the chosen order."""
+        """List the project's pages or images, with the marks they had."""
         project = self._project
         pages = project.get_pages() if project is not None else []
         self._image_pages = {}
         for page in pages:
             self._image_pages.setdefault(page.image_id, []).append(page)
-        self._entries = (
+        marked = {entry.page: entry for entry in self._entries}
+        listed = (
             _entries_for(project, self._lists_images) if project is not None else []
         )
-        self._mark_incomplete_pages()
-        self._mark_deviant_pages()
+        self._entries = [
+            replace(entry, status=old.status, deviant=old.deviant)
+            if (old := marked.get(entry.page))
+            else entry
+            for entry in listed
+        ]
         self._sort_entries()
 
     def set_order(self, order: PageOrderOption, reverse: bool | None = None) -> None:
@@ -362,16 +394,14 @@ class ThumbnailModel(QAbstractListModel):
         """Whether the rows are in the opposite of the chosen order."""
         return self._reversed
 
-    def set_incompleteness_provider(
-        self, provider: IncompletenessProvider | None
-    ) -> None:
-        """Choose how pages without a result at the shown stage are found.
+    def set_status_provider(self, provider: StatusProvider | None) -> None:
+        """Choose how the pages to process at the shown stage are found.
 
         Args:
-            provider (IncompletenessProvider | None): The check, or None to
-                treat every page as complete.
+            provider (StatusProvider | None): The check, or None to treat every
+                page as up to date.
         """
-        self._is_incomplete = provider
+        self._find_status = provider
         self.refresh()
 
     def set_deviation_provider(self, provider: DeviantPagesProvider | None) -> None:
@@ -384,22 +414,66 @@ class ThumbnailModel(QAbstractListModel):
         self._find_deviant = provider
         self.refresh()
 
-    def refresh(self, page: PageId | None = None) -> None:
-        """Look again at which pages are incomplete or deviant; keep rows in order.
+    def refresh(self, page: PageId | None = None, in_place: bool = False) -> None:
+        """Look again at which pages to mark, rendering nothing.
 
-        Rows move without a reset, so selection and current page stay. No
-        thumbnail is rendered again.
+        The answer for one page comes at once, for all pages over the next turns of
+        the event loop. Rows move without a reset, so selection and current page stay.
 
         Args:
-            page (PageId | None): The only page whose completeness to look at
-                again, or None for all. Deviation is always looked at for every
-                page, as one page's result moves the mean of all.
+            page (PageId | None): The only page whose status to look at again, or
+                None for all. Deviation is looked at for every page, as one page's
+                result moves the mean of all.
+            in_place (bool): Look only at the status of ``page`` and move no row, for
+                results that a render stores while the user looks at the list.
         """
-        for entry_page in self._mark_incomplete_pages(page):
-            self._emit_changed(entry_page, [IncompleteRole])
-        for entry_page in self._mark_deviant_pages():
-            self._emit_changed(entry_page, [DeviantRole])
+        self._status_of = self._find_status(self._stage) if self._find_status else None
+        if page is None:
+            self._unchecked = dict.fromkeys(entry.page for entry in self._entries)
+        elif self.row_of(page) >= 0:
+            self._check([self._row_page(page)])
+        if in_place:
+            return
+        self._update_deviant_pages()
+        if self._status_of is None:
+            self._check(list(self._unchecked))
+        if self._unchecked:
+            self._next_turn.start()
+        else:
+            self._next_turn.stop()
+            self._resort()
+
+    def _check_some_pages(self) -> None:
+        """Check the next pages and go on in another turn, or finish."""
+        shown = (self._entries[row].page for row in self.rows_in_view())
+        waiting = (page for page in shown if page in self._unchecked)
+        first = dict.fromkeys(chain(waiting, islice(self._unchecked, _PAGES_PER_TURN)))
+        self._check(list(islice(first, _PAGES_PER_TURN)))
+        if self._unchecked:
+            self._next_turn.start()
+            return
+        # Which pages are compared depends on their status.
+        self._update_deviant_pages()
         self._resort()
+
+    def _check(self, pages: Iterable[PageId]) -> None:
+        """Look at the status of listed pages now."""
+        for page in pages:
+            self._unchecked.pop(page, None)
+            row = self._rows[page]
+            entry = self._entries[row]
+            status = self._status_of(page) if self._status_of else PageStatus.UP_TO_DATE
+            if status != entry.status:
+                self._entries[row] = replace(entry, status=status)
+                self._emit_changed(
+                    page,
+                    [
+                        StatusRole,
+                        Qt.ItemDataRole.ToolTipRole,
+                        Qt.ItemDataRole.AccessibleTextRole,
+                        Qt.ItemDataRole.AccessibleDescriptionRole,
+                    ],
+                )
 
     def set_stage(self, stage: str, lists_images: bool = False) -> None:
         """Switch the stage whose previews are shown.
@@ -419,10 +493,6 @@ class ThumbnailModel(QAbstractListModel):
             self._lists_images = lists_images
             self._fill_entries()
             self.endResetModel()
-        else:
-            self._mark_incomplete_pages()
-            self._mark_deviant_pages()
-            self._resort()
         self.invalidate()
 
     def set_current_page(self, page: PageId | None) -> None:
@@ -492,20 +562,32 @@ class ThumbnailModel(QAbstractListModel):
     ) -> Any:
         if not index.isValid() or not 0 <= index.row() < len(self._entries):
             return None
-        page = self._entries[index.row()].page
+        entry = self._entries[index.row()]
+        page = entry.page
         if role == Qt.ItemDataRole.DisplayRole:
-            return image_label(page) if self._lists_images else page_label(page)
+            return self._caption(page)
         if role == PageRole:
             return page
         if role == IsCurrentRole:
             return self._current is not None and page == self._row_page(self._current)
-        if role == IncompleteRole:
-            return self._entries[index.row()].incomplete
+        if role == StatusRole:
+            return entry.status
         if role == DeviantRole:
-            return self._entries[index.row()].deviant
+            return entry.deviant
+        if role in (
+            Qt.ItemDataRole.ToolTipRole,
+            Qt.ItemDataRole.AccessibleDescriptionRole,
+        ):
+            return status_advice(entry.status)
+        if role == Qt.ItemDataRole.AccessibleTextRole:
+            told = (self._caption(page), status_name(entry.status))
+            return ", ".join(text for text in told if text)
         if role == Qt.ItemDataRole.DecorationRole:
             return self._thumbnail(page)
         return None
+
+    def _caption(self, page: PageId) -> str:
+        return image_label(page) if self._lists_images else page_label(page)
 
     def _thumbnail(self, page: PageId) -> QImage | None:
         key = self._key_for(page)
@@ -539,7 +621,9 @@ class ThumbnailModel(QAbstractListModel):
         """Tell whether a thumbnail is the one a cell on screen shows."""
         row = self._rows.get(key.page)
         return (
-            row is not None and self.row_in_view(row) and key == self._key_for(key.page)
+            row is not None
+            and row in self.rows_in_view()
+            and key == self._key_for(key.page)
         )
 
     def _on_render_skipped(self, key: ThumbnailKey) -> None:
@@ -554,37 +638,22 @@ class ThumbnailModel(QAbstractListModel):
         else:
             self._cache.put(key, image, self._is_in_view)
         self._emit_changed(key.page, [Qt.ItemDataRole.DecorationRole])
+        # The render has stored what it found on the page.
+        self.refresh(key.page, in_place=True)
 
     def _emit_changed(self, page: PageId | None, roles: list[int]) -> None:
         row = self.row_of(page) if page is not None else -1
         if row >= 0:
             self.dataChanged.emit(self.index(row), self.index(row), roles)
 
-    def _mark_incomplete_pages(self, page: PageId | None = None) -> list[PageId]:
-        """Update the incomplete flag of the entries; return the pages that changed."""
-        provider, stage = self._is_incomplete, self._stage
-        wanted = self._row_page(page) if page is not None else None
-        changed: list[PageId] = []
-        for row, entry in enumerate(self._entries):
-            if wanted is not None and entry.page != wanted:
-                continue
-            incomplete = provider(entry.page, stage) if provider is not None else False
-            if incomplete != entry.incomplete:
-                self._entries[row] = replace(entry, incomplete=incomplete)
-                changed.append(entry.page)
-        return changed
-
-    def _mark_deviant_pages(self) -> list[PageId]:
-        """Update the deviant flag of the entries; return the pages that changed."""
+    def _update_deviant_pages(self) -> None:
         provider = self._find_deviant
         deviant = provider(self._entries, self._stage) if provider else frozenset()
-        changed: list[PageId] = []
         for row, entry in enumerate(self._entries):
             flagged = entry.page in deviant
             if flagged != entry.deviant:
                 self._entries[row] = replace(entry, deviant=flagged)
-                changed.append(entry.page)
-        return changed
+                self._emit_changed(entry.page, [DeviantRole])
 
     def _ordered(self) -> list[PageEntry]:
         """Return the entries in the chosen order; ties keep natural order."""
@@ -616,6 +685,48 @@ class ThumbnailModel(QAbstractListModel):
             [self.index(self._rows[page]) for _index, page in old_pages],
         )
         self.layoutChanged.emit()
+
+
+def status_name(status: PageStatus) -> str | None:
+    """Return in a few words what the mark of a page says.
+
+    Args:
+        status (PageStatus): The page's status at the shown stage.
+
+    Returns:
+        str | None: The text, or None for a page without a mark.
+    """
+    match status:
+        case PageStatus.MISSING:
+            return QCoreApplication.translate("MainWindow", "not processed yet")
+        case PageStatus.OUT_OF_DATE:
+            return QCoreApplication.translate("MainWindow", "out of date")
+    return None
+
+
+def status_advice(status: PageStatus) -> str | None:
+    """Return what the mark of a page says and what to do about it.
+
+    Args:
+        status (PageStatus): The page's status at the shown stage.
+
+    Returns:
+        str | None: The text, or None for a page without a mark.
+    """
+    match status:
+        case PageStatus.MISSING:
+            return QCoreApplication.translate(
+                "MainWindow",
+                "Not processed yet. Launch batch processing at this stage to process "
+                "the page.",
+            )
+        case PageStatus.OUT_OF_DATE:
+            return QCoreApplication.translate(
+                "MainWindow",
+                "Out of date. Something this result depends on has changed. Launch "
+                "batch processing at this stage to process the page again.",
+            )
+    return None
 
 
 def image_label(page: PageId) -> str:

@@ -18,12 +18,16 @@ from scantailor.app.ui.dialogs.stage_list_question import StageListQuestion
 from scantailor.app.ui.MainWindow import MainWindowManager
 from scantailor.app.ui.page_renderer import thumbnail_file_digest
 from scantailor.app.ui.stage_list_change import ChangeKind, StageListChange
+from scantailor.app.ui.stage_texts import tone_of
+from scantailor.app.ui.thumbnails.model import StatusRole
 from scantailor.cli.run import run_project
-from scantailor.core import pipeline
+from scantailor.core import page_status, pipeline
 from scantailor.core.default_params import DefaultParams, FixOrientationDefaults
 from scantailor.core.image_io import list_image_pages
 from scantailor.core.models import Margins, OrthogonalRotation, SubPage
+from scantailor.core.page_status import PageStatus
 from scantailor.core.project import Project, StageListEntry, StageParamsEntry
+from scantailor.core.settings import ApplicationSettings, TiffCompression
 from scantailor.core.stage_findings import Finding, Rule, StageListError
 from scantailor.core.stage_list import copy_with_settings, restore_settings
 from scantailor.core.stage_sequence import FilterStage, StageSequence
@@ -35,16 +39,12 @@ from scantailor.filters.select_content.content_box import ContentBox
 from scantailor.filters.select_content.detection import ContentDetectionMode
 from scantailor.filters.select_content.params import Params as SelectContentParams
 from tests.core.dark_pages import printed_page
+from tests.core.stage_lists import CONTENT_FIRST, without
 from tests.ui.conftest import RENDER_TIMEOUT_MS, DialogFactory, settle
 
 DEFAULT = pipeline.DEFAULT_STAGES
-CONTENT_FIRST = tuple(DEFAULT[i] for i in (0, 1, 3, 2, 4, 5))
 SPREAD = Path(__file__).parents[1] / "fixtures/xml_projects/split_and_mixed/scans"
 MISSING = 'This version does not have the stage "text recognition".'
-
-
-def _without(dropped: Stage) -> tuple[Stage, ...]:
-    return tuple(stage for stage in DEFAULT if stage != dropped)
 
 
 def _entries(*stages: Stage) -> list[StageListEntry]:
@@ -360,7 +360,7 @@ def test_a_pdf_export_that_lacks_pages_no_batch_can_write_says_why(
 def test_scans_the_default_profile_turns_stop_a_list_without_fix_orientation(
     open_project, monkeypatch, tmp_path, respond_to_modal
 ):
-    window = open_project(_entries(*_without(pipeline.fix_orientation)))
+    window = open_project(_entries(*without(pipeline.fix_orientation)))
     new = tmp_path / "new"
     new.mkdir()
     shutil.copy(tmp_path / "page.png", new / "turned.png")
@@ -405,7 +405,7 @@ def test_without_split_pages_every_row_shows_a_whole_scan(open_project):
     _show(window, FilterStage.DESKEW)
     assert len(window.pages()) == 2
 
-    window.set_stage_list(_entries(*_without(pipeline.split_pages)))
+    window.set_stage_list(_entries(*without(pipeline.split_pages)))
     settle(window)
 
     (page,) = window.pages()
@@ -447,7 +447,7 @@ def test_a_render_from_before_a_change_stores_no_size_for_a_page_that_left(
     layout.set_params(left, MarginsParams(hard_margins_mm=Margins.uniform(7)))
     hold_measuring(window, worker)
 
-    window.set_stage_list(_entries(*_without(pipeline.split_pages)))
+    window.set_stage_list(_entries(*without(pipeline.split_pages)))
     settle(window)
 
     assert left not in window.pages()
@@ -489,7 +489,7 @@ def test_dropping_the_current_stage_shows_the_next_and_measures_the_pages_again(
     layout = window.stages.page_layout_filter
     around_the_text = layout.get_aggregate_hard_size()
 
-    assert window.set_stage_list(_entries(*_without(pipeline.select_content)))
+    assert window.set_stage_list(_entries(*without(pipeline.select_content)))
 
     assert window.current_stage == FilterStage.PAGE_LAYOUT
     assert layout.get_aggregate_hard_size().width_mm > around_the_text.width_mm
@@ -505,7 +505,7 @@ def test_a_thumbnail_is_kept_on_disk_for_the_stages_above_it_alone(open_project)
             window.pages(), window.stages, stage, stage_list=stage_list
         )
 
-    for changed in (CONTENT_FIRST, _without(pipeline.deskew)):
+    for changed in (CONTENT_FIRST, without(pipeline.deskew)):
         split, content = FilterStage.PAGE_SPLIT, FilterStage.SELECT_CONTENT
         assert digest(split, changed) == digest(split, DEFAULT)
         assert digest(content, changed) != digest(content, DEFAULT)
@@ -552,7 +552,7 @@ def test_a_thumbnail_above_deskew_shows_the_unturned_page_with_the_box_on_it(
     [
         (DEFAULT, '"Select Content" or "Margins"'),
         (CONTENT_FIRST, 'at "Margins"'),
-        (_without(pipeline.margins), None),
+        (without(pipeline.margins), None),
     ],
     ids=["default", "content first", "no margins"],
 )
@@ -573,8 +573,8 @@ def test_output_waits_for_the_other_pages_only_when_margins_sizes_them(
     ("stages", "scan"),
     [
         (CONTENT_FIRST, None),
-        (_without(pipeline.deskew), None),
-        (_without(pipeline.split_pages), SPREAD / "spread.tif"),
+        (without(pipeline.deskew), None),
+        (without(pipeline.split_pages), SPREAD / "spread.tif"),
     ],
     ids=["content first", "no deskew", "no split pages"],
 )
@@ -668,6 +668,76 @@ def test_a_move_says_how_many_pages_change_and_can_be_undone_and_made_again(
     settle(window)
     assert _state(window) == after
     assert _rows(window)[2:4] == ["Select Content", "Deskew"]
+
+
+def _mark(window: MainWindowManager) -> PageStatus:
+    """Return the status the only thumbnail shows."""
+    return window.thumbnails.model.index(0).data(StatusRole)
+
+
+def test_the_mark_of_a_page_follows_batches_the_list_undo_redo_and_the_settings(
+    open_project, qtbot, monkeypatch
+):
+    monkeypatch.setattr(batch_runner, "pool_size", lambda _limit: 1)
+    window = open_project(_entries(*DEFAULT))
+    _select(window, FilterStage.OUTPUT)
+    settings = ApplicationSettings.get_instance()
+
+    def run_batch() -> None:
+        with qtbot.waitSignal(window.batch_runner.finished, timeout=RENDER_TIMEOUT_MS):
+            window._start_batch(window.pages())
+
+    def move() -> None:
+        window._change_with_undo(_entries(*CONTENT_FIRST), (), "", tone_of())
+
+    def compress_otherwise() -> None:
+        settings.tiff_bw_compression = TiffCompression.NONE
+        window._apply_thumbnail_settings(settings)
+
+    done, stale = PageStatus.UP_TO_DATE, PageStatus.OUT_OF_DATE
+    assert _mark(window) == PageStatus.MISSING
+    for step, expected in (
+        (run_batch, done),
+        (move, stale),
+        (window.actionUndo.trigger, done),
+        (window.actionRedo.trigger, stale),
+        (run_batch, done),
+        (compress_otherwise, stale),
+    ):
+        step()
+        settle(window)
+        assert _mark(window) == expected
+
+
+def test_undo_and_redo_check_no_page_a_second_time(open_project, monkeypatch):
+    window = open_project(_entries(*DEFAULT))
+    _select(window, FilterStage.DESKEW)
+    window._change_with_undo(_entries(*CONTENT_FIRST), (), "", tone_of())
+    settle(window)
+    checked = []
+    real = page_status.is_settled
+    monkeypatch.setattr(
+        page_status, "is_settled", lambda *args: checked.append(1) or real(*args)
+    )
+
+    for step in (window.actionUndo, window.actionRedo, window.actionUndo):
+        step.trigger()
+        settle(window)
+
+    assert checked == []
+
+
+def test_the_mark_goes_when_the_view_has_processed_the_page(open_project, monkeypatch):
+    window = open_project(_entries(*DEFAULT))
+    # A thumbnail that renders would process the page as well.
+    monkeypatch.setattr(window.thumbnails.model, "_thumbnail", lambda _page: None)
+
+    window._select_stage(FilterStage.DESKEW)
+    window.thumbnails.model._check_some_pages()
+    before = _mark(window)
+    settle(window)
+
+    assert (before, _mark(window)) == (PageStatus.MISSING, PageStatus.UP_TO_DATE)
 
 
 def test_a_change_the_user_declines_changes_nothing(open_project, questions):
@@ -788,7 +858,7 @@ def test_leaving_fix_orientation_out_resets_the_turned_scans_in_one_step(
 def test_turned_scans_can_be_reset_where_fix_orientation_is_out_of_the_list(
     open_project,
 ):
-    window = open_project(_entries(*_without(pipeline.fix_orientation)))
+    window = open_project(_entries(*without(pipeline.fix_orientation)))
     scan = window.project.images[0].id
     window.stages.fix_orientation_filter.set_rotation(
         scan, OrthogonalRotation(degrees=90)

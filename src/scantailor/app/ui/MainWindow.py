@@ -94,7 +94,6 @@ from scantailor.app.ui.stage_texts import (
     why_it_cannot_run,
 )
 from scantailor.app.ui.thumbnails import PictureSize, ThumbnailListWidget
-from scantailor.app.ui.thumbnails.stage_orders import is_page_incomplete
 from scantailor.app.ui.units_provider import UnitsProvider
 from scantailor.app.ui.utils import get_cwidget
 from scantailor.app.ui.widgets.debug_image_tabs import DebugImageTabs
@@ -141,6 +140,7 @@ from scantailor.core.filename_ordering import sort_smart
 from scantailor.core.image_io import ImageLoadError, list_image_pages
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.page_source import DpiOverrides, dpi_overrides_of
+from scantailor.core.page_status import RunSetup
 from scantailor.core.pipeline import DEFAULT_STAGES, OutputExtras
 from scantailor.core.project import (
     ImageInfo,
@@ -985,23 +985,21 @@ class MainWindowManager:
             target.installEventFilter(self._wheel_zoom)
 
     def _bind_thumbnail_stages(self) -> None:
-        """Offer the current stages' sort options and incomplete marks."""
-        self.thumbnails.bind_stage_sequence(self.stages)
-        self.thumbnails.set_incompleteness_provider(self._page_incomplete)
+        """Offer the current stages' sort options and mark the pages to process."""
+        self.thumbnails.bind_stage_sequence(self.stages, self._run_setup)
 
-    def _page_incomplete(self, page: PageId, stage_key: str) -> bool:
-        """Tell whether a stage has no result for a page.
-
-        Output keeps no parameters for a page that a batch rendered with the
-        default settings, so a page whose written geometry is on record counts as
-        done.
-        """
-        stage = FilterStage(int(stage_key))
-        if not is_page_incomplete(self.stages, stage, page):
-            return False
-        project = self.project
-        written = project is not None and project.text_geometry_of(page) is not None
-        return not (stage == FilterStage.OUTPUT and written)
+    def _run_setup(self) -> RunSetup:
+        """Return what a batch started now would take besides the stages' settings."""
+        settings = ApplicationSettings.get_instance()
+        images = self.project.images if self.project is not None else []
+        return RunSetup(
+            images={info.id: info.metadata for info in images},
+            stage_list=self._stage_list.runnable,
+            black_on_white_detection=settings.polarity_detection,
+            tiff_compressions=settings.tiff_compressions,
+            output_names=self._written_output.names,
+            output_records=self._written_output.records,
+        )
 
     def _refill_sort_options(self) -> None:
         """List the shown stage's sort options; hide the controls if it has none."""
@@ -2096,6 +2094,7 @@ class MainWindowManager:
         if self._adopt_stored_page_counts([page_id.image_id]):
             if page_id not in self.pages():
                 return
+        self.thumbnails.refresh_marks(page_id)
         if self._panels is not None and page_id == self._current_page:
             self._panels.show_image(image)  # type: ignore[arg-type]
             if self._panels.needs_tab_pictures():

@@ -203,6 +203,7 @@ press :kbd:`Esc`, to leave the row where it was.
 Leaving a stage out always asks first. So does any other change when pages may change, and
 the question says how many. It counts from what the project stores, so fewer pages may
 change than it says. The next batch to Output renders those pages again.
+Until then their thumbnails are marked, see :ref:`page-marks`.
 
 The settings of a stage you leave out stay in the project, and return with the stage.
 That includes a stage from a newer version that this one cannot run.

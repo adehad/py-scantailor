@@ -22,6 +22,7 @@ from scantailor.app.ui.dialogs.project_files import ProjectFilesDialog
 from scantailor.app.ui.MainWindow import MainWindowManager, SaveChoice
 from scantailor.app.ui.stage_panels import StagePanels
 from scantailor.app.ui.theme.tokens import LIGHT, set_active_tokens
+from scantailor.app.ui.thumbnails.model import ThumbnailModel
 from scantailor.core.stage_sequence import DEFAULT_ORDER, FilterStage, StageSequence
 from scantailor.main import setup_qcore
 
@@ -52,6 +53,18 @@ def flush_events() -> None:
     QtWidgets.QApplication.processEvents()
 
 
+def finish_checks(model: ThumbnailModel) -> None:
+    """Run the event loop until the list has looked at the status of every page.
+
+    Args:
+        model (ThumbnailModel): The model of the list.
+    """
+    deadline = QtCore.QDeadlineTimer(RENDER_TIMEOUT_MS)
+    while model.is_checking:
+        assert not deadline.hasExpired(), "still checking after the timeout"
+        flush_events()
+
+
 def settle(
     window: MainWindowManager | None = None,
     *timers: QtCore.QTimer,
@@ -60,7 +73,8 @@ def settle(
     """Wait until nothing is pending, then deliver what finished.
 
     Pending means a render or thumbnail job of ``window`` still running, the
-    window still waiting for the page it shows, or one of ``timers`` active.
+    window still waiting for the page it shows, a page status still to be looked
+    at, or one of ``timers`` active.
     Delivering results can start more work, such as thumbnails requested as
     the list paints, so the wait ends only when a round of delivery leaves
     nothing pending.
@@ -80,6 +94,7 @@ def settle(
             window.render_pending
             or not window.renderer.wait_for_done(0)
             or not window.thumbnails.model.wait_for_idle(0)
+            or window.thumbnails.model.is_checking
         )
 
     while True:
@@ -341,14 +356,17 @@ def hold_measuring(
     """
 
     def hold(window: MainWindowManager, worker: str) -> None:
-        layout = type(window.stages.page_layout_filter.settings)
+        of_window = window.stages.page_layout_filter.settings
+        layout = type(of_window)
         store = layout.update_content_size_and_get_aggregate
         arrived, may_store = threading.Event(), threading.Event()
 
-        def held(*args: Any, **kwargs: Any) -> Any:
-            arrived.set()
-            assert may_store.wait(RENDER_TIMEOUT_MS / 1000)
-            return store(*args, **kwargs)
+        def held(settings: Any, *args: Any, **kwargs: Any) -> Any:
+            # The window checks page statuses on copies, in the thread that releases.
+            if settings is of_window:
+                arrived.set()
+                assert may_store.wait(RENDER_TIMEOUT_MS / 1000)
+            return store(settings, *args, **kwargs)
 
         def release_before(owner: QtCore.QObject, name: str) -> None:
             wait = getattr(owner, name)

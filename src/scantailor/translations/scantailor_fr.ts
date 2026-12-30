@@ -1973,6 +1973,30 @@
         <translation>Insérer après ...</translation>
     </message>
     <message>
+        <location filename="../app/ui/thumbnails/model.py" line="701"/>
+        <source>not processed yet</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>pas encore traitée</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/thumbnails/model.py" line="703"/>
+        <source>out of date</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>obsolète</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/thumbnails/model.py" line="718"/>
+        <source>Not processed yet. Launch batch processing at this stage to process the page.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Pas encore traitée. Lancez le traitement par lots à cette étape pour traiter la page.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/thumbnails/model.py" line="724"/>
+        <source>Out of date. Something this result depends on has changed. Launch batch processing at this stage to process the page again.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Obsolète. Un élément dont dépend ce résultat a changé. Lancez le traitement par lots à cette étape pour traiter à nouveau la page.</translation>
+    </message>
+    <message>
         <location filename="../app/ui/thumbnails/widget.py" line="578"/>
         <source>Remove from project ...</source>
         <translation>Retirer du projet ...</translation>

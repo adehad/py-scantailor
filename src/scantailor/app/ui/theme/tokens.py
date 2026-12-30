@@ -102,6 +102,10 @@ class ViewColors:
     """Orientation indicator angle text."""
     deviant_mark: str
     """Asterisk on the thumbnail of a page that stands out from the others."""
+    missing_mark: str
+    """Mark over the thumbnail of a page without a result."""
+    out_of_date_mark: str
+    """Mark over the thumbnail of a page whose result is out of date."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -224,6 +228,8 @@ LIGHT = Tokens(
         indicator_glyph="#ffffff",
         indicator_label="rgba(42, 38, 32, 220)",
         deviant_mark="rgba(221, 0, 0, 204)",
+        missing_mark="rgba(124, 58, 237, 230)",
+        out_of_date_mark="rgba(217, 72, 15, 230)",
     ),
 )
 
@@ -289,6 +295,8 @@ DARK = Tokens(
         indicator_glyph="#ffffff",
         indicator_label="rgba(232, 236, 244, 230)",
         deviant_mark="rgba(255, 70, 60, 220)",
+        missing_mark="rgba(124, 58, 237, 230)",
+        out_of_date_mark="rgba(217, 72, 15, 230)",
     ),
 )
 
