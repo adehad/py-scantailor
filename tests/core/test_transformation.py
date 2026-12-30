@@ -1,5 +1,7 @@
 """Tests for ImageTransformation."""
 
+import operator
+
 import numpy as np
 import pytest
 
@@ -211,6 +213,50 @@ class TestImageTransformation:
         x, y = xform.transform_point(100, 100)
         assert pytest.approx(x, abs=1) == 100
         assert pytest.approx(y, abs=1) == 100
+
+
+_ROTATE = operator.methodcaller("set_post_rotation", 3.0)
+_SCALE = operator.methodcaller("pre_scale_to_dpi", Dpi(horizontal=150, vertical=150))
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        (
+            operator.methodcaller("pre_scale_to_equalize_dpi"),
+            operator.methodcaller("set_pre_rotation", OrthogonalRotation(degrees=90)),
+            operator.methodcaller(
+                "set_pre_crop_area", np.array([[9, 9], [300, 9], [300, 500]])
+            ),
+            _ROTATE,
+            operator.methodcaller("set_post_oblique", 2.0),
+            operator.methodcaller(
+                "set_post_crop_area", np.array([[5, 5], [200, 5], [200, 90]])
+            ),
+            operator.methodcaller(
+                "post_scale_to_dpi", Dpi(horizontal=600, vertical=600)
+            ),
+        ),
+        (_ROTATE, _SCALE),
+    ],
+    ids=["every step", "scaled with no area set"],
+)
+def test_reading_between_the_steps_does_not_change_where_they_lead(steps):
+    read, unread = (
+        ImageTransformation.from_size(800, 600, Dpi(horizontal=300, vertical=200))
+        for _ in range(2)
+    )
+
+    for step in steps:
+        step(read)
+        assert read.resulting_rect.width > 0
+        step(unread)
+
+    np.testing.assert_array_equal(unread.transform, read.transform)
+    np.testing.assert_array_equal(
+        unread.resulting_pre_crop_area, read.resulting_pre_crop_area
+    )
+    assert unread.resulting_rect == read.resulting_rect
 
 
 class TestTransformComposition:
