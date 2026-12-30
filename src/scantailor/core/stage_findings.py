@@ -26,6 +26,8 @@ class Effect(Enum):
     """The list runs and the result is as good, but a user may expect another order."""
     LOST = auto()
     """The pages lose what a stage did for them, as a change takes it out."""
+    STUCK = auto()
+    """A stage cannot move further. The list as it is runs."""
 
 
 class Rule(Enum):
@@ -74,12 +76,24 @@ class Rule(Enum):
     """It is listed above the other stage, and runs after it."""
     LEFT_OUT = auto()
     """A change takes it out. :attr:`Finding.detail` says what the pages lose."""
+    FIRST_ALREADY = auto()
+    """It cannot move up, as no stage is above it."""
+    LAST_ALREADY = auto()
+    """It cannot move down, as no stage is below it."""
+    HELD_BELOW = auto()
+    """It cannot move up, as the other stage has to stay above it."""
+    HELD_ABOVE = auto()
+    """It cannot move down, as the other stage has to stay below it."""
 
 
 _EFFECTS: Final = {
     Rule.BETTER_BELOW: Effect.WORSE,
     Rule.RUNS_LATER: Effect.NOTE,
     Rule.LEFT_OUT: Effect.LOST,
+    Rule.FIRST_ALREADY: Effect.STUCK,
+    Rule.LAST_ALREADY: Effect.STUCK,
+    Rule.HELD_BELOW: Effect.STUCK,
+    Rule.HELD_ABOVE: Effect.STUCK,
 }
 
 
@@ -208,6 +222,18 @@ _WORDS: Final[dict[Rule, str]] = {
     ),
     Rule.RUNS_LATER: QT_TRANSLATE_NOOP("StageFinding", "{stage} runs after {other}."),
     Rule.LEFT_OUT: QT_TRANSLATE_NOOP("StageFinding", "{stage} is left out. {detail}"),
+    Rule.FIRST_ALREADY: QT_TRANSLATE_NOOP(
+        "StageFinding", "{stage} is the first stage already."
+    ),
+    Rule.LAST_ALREADY: QT_TRANSLATE_NOOP(
+        "StageFinding", "{stage} is the last stage already."
+    ),
+    Rule.HELD_BELOW: QT_TRANSLATE_NOOP(
+        "StageFinding", "{stage} has to stay below {other}."
+    ),
+    Rule.HELD_ABOVE: QT_TRANSLATE_NOOP(
+        "StageFinding", "{stage} has to stay above {other}."
+    ),
 }
 
 
