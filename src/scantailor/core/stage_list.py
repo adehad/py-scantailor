@@ -183,25 +183,14 @@ def change_stage_list(
         project (Project): The project, whose list is replaced.
         stages (StageSequence): The project's settings, updated in place.
         entries (Sequence[StageListEntry]): The new list, first to last. A stage
-            that the project lists already keeps the version stored for it.
+            that the project has values of keeps the version stored for them.
 
     Raises:
-        StageListError: If a stage that a newer version saved would leave the list.
-            Its version is stored there alone, and without it the next save would
-            replace the settings that this version cannot read. Or if a box would
-            leave its content, because the project has no size for its image and the
-            file cannot be read. The list then stays.
+        StageListError: If a box would leave its content, because the project has no
+            size for its image and the file cannot be read. The list then stays.
     """
-    stored = {entry.id: entry for entry in project.stages}
+    stored = {entry.id: entry for entry in project.known_stages}
     entries = [stored.get(entry.id, entry) for entry in entries]
-    leaving = [
-        f'"{missing_name(entry)}"'
-        for entry in _newer_built_in(project)
-        if entry not in entries
-    ]
-    if leaving:
-        msg = f"The settings of {', '.join(leaving)} would be lost without the stage."
-        raise StageListError(msg)
     unread = _record_box_views(project, stages, run_order(_built_in_stages(project)))
     if unread:
         names = ", ".join(f'"{image.file_path.name}"' for image in unread)
@@ -210,12 +199,35 @@ def change_stage_list(
     stages.unread_images = {}
     left = project.get_pages()
     project.stages = entries
+    project.unlisted_stages = list(stored.values())
+    _prune_unlisted_stages(project)
     listed = set(project.get_pages())
     forget_measured_sizes(stages, [page for page in left if page not in listed])
     after = StageList.of(project, stages)
     if after.refusal is None:
         propagate_content_boxes(project, stages, after.runnable)
     return after
+
+
+def _prune_unlisted_stages(project: Project) -> None:
+    """Drop the entries that say nothing, of the stages outside the list.
+
+    1.0.0 refuses a project with an entry of a stage it lacks, so one without values
+    to protect must not stay.
+    """
+
+    def has_values(entry: StageListEntry) -> bool:
+        key = STAGE_PARAMS_KEYS.get(entry.id, entry.id)
+        held = (project.stage_params, project.unlisted_params, project.new_page_params)
+        # Under the key of a built-in stage are the values of that stage.
+        is_own = key != entry.id or key not in STAGE_PARAMS_KEYS.values()
+        return is_own and any(values.get(key) for values in held)
+
+    project.unlisted_stages = [
+        entry
+        for entry in project.known_stages[len(project.stages) :]
+        if missing_name(entry) is None or has_values(entry)
+    ]
 
 
 def _built_in_stages(project: Project) -> tuple[Stage, ...]:
@@ -228,7 +240,7 @@ def _newer_built_in(project: Project) -> list[StageListEntry]:
     """Return the entries of built-in stages that a newer version saved."""
     return [
         entry
-        for entry in project.stages
+        for entry in project.known_stages
         if entry.id in _BUILT_IN and missing_name(entry) is not None
     ]
 
@@ -330,7 +342,7 @@ def kept_stages(project: Project) -> dict[str, str]:
             is the key of a built-in one is not, as the values are the built-in's.
     """
     kept: dict[str, str] = {}
-    for entry in project.stages:
+    for entry in project.known_stages:
         name = missing_name(entry)
         if name is not None and entry.id not in STAGE_PARAMS_KEYS.values():
             kept[STAGE_PARAMS_KEYS.get(entry.id, entry.id)] = name
@@ -453,6 +465,7 @@ def store_settings(project: Project, stages: StageSequence) -> None:
         project (Project): The project, whose stage fields are replaced.
         stages (StageSequence): The settings to store.
     """
+    _prune_unlisted_stages(project)
     if not _has_default_order(project):
         order = run_order(_built_in_stages(project))
         stages.unread_images = _record_box_views(project, stages, order)
@@ -476,16 +489,18 @@ def store_settings(project: Project, stages: StageSequence) -> None:
     project.unlisted_params = _with_kept(unlisted, project.unlisted_params, kept)
     project.new_page_params = _with_kept(new_page_params, project.new_page_params, kept)
     project.stage_defaults = collect_stage_defaults(stages)
-    project.stages = [
-        entry
-        if missing_name(entry) is not None
-        else StageListEntry(
-            id=entry.id,
-            version=_BUILT_IN[entry.id].version,
-            writes=stored_names(_BUILT_IN[entry.id].writes),
-        )
-        for entry in project.stages
-    ]
+    project.stages = list(map(_as_saved_here, project.stages))
+    project.unlisted_stages = list(map(_as_saved_here, project.unlisted_stages))
+
+
+def _as_saved_here(entry: StageListEntry) -> StageListEntry:
+    """Return the entry to save, which stays as it was for a kept stage."""
+    if missing_name(entry) is not None:
+        return entry
+    stage = _BUILT_IN[entry.id]
+    return StageListEntry(
+        id=stage.id, version=stage.version, writes=stored_names(stage.writes)
+    )
 
 
 def _with_kept[T](

@@ -137,7 +137,7 @@ def _unknown_project_parts(lost: tuple[LostPart, ...]) -> Iterator[UnknownPart]:
 
 def _lost_of_known_stages(project: Project) -> Iterator[LostPart]:
     """Yield what saving leaves out of the entries of the stages this version has."""
-    for entry in project.stages:
+    for entry in project.known_stages:
         if missing_name(entry) is None:
             for name, value in entry.unknown.items():
                 yield LostPart(("stages", name), value, Loss.UNKNOWN_NAME)
@@ -156,7 +156,7 @@ def _kept_stages(project: Project) -> Iterator[UnknownPart]:
             count=len(entries) if entries else None,
             kept=True,
         )
-    for entry in project.stages:
+    for entry in project.known_stages:
         if entry.id in STAGE_PARAMS_KEYS.values():
             yield UnknownPart(Place.UNKNOWN_STAGE, (_as_words(entry.id),), kept=True)
 

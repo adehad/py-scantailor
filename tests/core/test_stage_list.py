@@ -32,7 +32,7 @@ from scantailor.core.stage_list import (
 )
 from scantailor.core.stage_params import collect_stage_params
 from scantailor.core.stage_sequence import StageSequence
-from scantailor.core.stages import Stage, StageListError
+from scantailor.core.stages import Stage, StageListError, stored_names
 from scantailor.filters.page_layout.params import ContentSize
 from scantailor.filters.page_layout.params import Params as MarginsParams
 from scantailor.filters.select_content.content_box import ContentBox
@@ -45,6 +45,16 @@ _CONTENT_FIRST = tuple(pipeline.DEFAULT_STAGES[i] for i in (0, 1, 3, 2, 5))
 
 def _entries(*stages: Stage) -> list[StageListEntry]:
     return [StageListEntry(id=stage.id, version=stage.version) for stage in stages]
+
+
+def _saved_entries(*stages: Stage) -> list[StageListEntry]:
+    """Return the entries as this version saves them, with what each stage writes."""
+    return [
+        StageListEntry(
+            id=stage.id, version=stage.version, writes=stored_names(stage.writes)
+        )
+        for stage in stages
+    ]
 
 
 _DRAWN = SelectContentParams(
@@ -91,7 +101,9 @@ def test_a_new_project_lists_the_stages_the_pipeline_runs_by_default(
         store_settings(project, StageSequence())
     project.save(path)
 
-    assert json.loads(path.read_text("utf-8"))["version"] == 1
+    saved = json.loads(path.read_text("utf-8"))
+    assert saved["version"] == 1
+    assert "unlisted_stages" not in saved
     assert stages_of(Project.load(path).project) == pipeline.DEFAULT_STAGES
     assert tuple(STAGE_PARAMS_KEYS) == tuple(s.id for s in pipeline.DEFAULT_STAGES)
 
@@ -352,15 +364,82 @@ def test_an_unknown_stage_named_like_the_settings_of_deskew_leaves_them_alone(pa
     assert loaded.stages[2] == listed[2]
 
 
-def test_a_stage_from_a_newer_version_cannot_leave_the_list():
-    project = Project(stages=_entries(*pipeline.DEFAULT_STAGES))
-    project.stages[2] = StageListEntry(id=pipeline.deskew.id, version=2)
-    before = list(project.stages)
+def test_stages_this_version_cannot_run_leave_the_list_and_return_as_they_were(path):
+    image = ImageInfo(id=ImageId(file_path=path.with_name("a.png")))
+    kept = [
+        StageListEntry(id="st-deskew", version=2, writes=["transformation/skew"]),
+        StageListEntry(id="st-ocr", version=4, reads=["pixels/scan"]),
+    ]
+    project = Project(images=[image], stages=[*_entries(_FIX), *kept])
+    (page,) = project.get_pages()
+    for key in ("deskew", "st-ocr"):
+        values = StageParamsEntry(page=page, params={"deskew_angle_deg": "steep"})
+        project.stage_params[key] = [values]
+    before = project.model_copy(deep=True)
 
-    with pytest.raises(StageListError, match='"Deskew, version 2" would be lost'):
-        change_stage_list(project, StageSequence(), _entries(pipeline.output))
+    stages = restore_settings(project)
+    change_stage_list(project, stages, _entries(_FIX))
+    stages.deskew_filter.set_manual_angle(page, 3.0)
+    project = _reloaded(project, stages, path)
+    assert project.stages == _saved_entries(_FIX)
+    assert project.stage_params == before.stage_params
+    stages = restore_settings(project)
+    assert not stages.deskew_filter.settings.is_params_set(page)
+    returning = [StageListEntry(id=entry.id) for entry in before.stages]
+    change_stage_list(project, stages, returning)
+    project = _reloaded(project, stages, path)
 
+    assert project.stages == [*_saved_entries(_FIX), *kept]
+    assert project.stage_params == before.stage_params
+    assert project.unlisted_stages == []
+
+
+@pytest.mark.parametrize("held", ["stage_params", "unlisted_params", "new_page_params"])
+def test_1_0_0_refuses_the_default_list_while_the_values_of_another_stage_are_kept(
+    path, held
+):
+    image = ImageInfo(id=ImageId(file_path=path.with_name("a.png")))
+    project, stages = Project(images=[image]), StageSequence()
+    (page,) = project.get_pages()
+    project.stages.append(StageListEntry(id="st-ocr", version=4))
+    params = {"words": ["a"]}
+    is_per_page = held != "new_page_params"
+    words = [StageParamsEntry(page=page, params=params)] if is_per_page else params
+    getattr(project, held)["st-ocr"] = words
+
+    change_stage_list(project, stages, _entries(*pipeline.DEFAULT_STAGES))
+    project = _reloaded(project, stages, path)
+
+    saved = json.loads(path.read_text("utf-8"))
+    assert saved["version"] == "needs ScanTailor 1.1 or later"
+    assert getattr(project, held)["st-ocr"] == words
+
+
+def test_1_0_0_opens_the_default_list_after_a_stage_without_values_left_it(path):
+    project, stages = Project(), StageSequence()
+    default = _saved_entries(*pipeline.DEFAULT_STAGES)
+    before = [*default, StageListEntry(id="st-ocr", version=4, writes=())]
+    change_stage_list(project, stages, before)
+
+    change_stage_list(project, stages, default)
+    _reloaded(project, stages, path)
+    assert json.loads(path.read_text("utf-8"))["version"] == 1
+
+    change_stage_list(project, stages, before)
     assert project.stages == before
+
+
+def test_an_entry_of_a_listed_stage_among_those_that_left_is_ignored(path):
+    listed = _saved_entries(*pipeline.DEFAULT_STAGES)
+    project = Project(
+        stages=listed, unlisted_stages=[StageListEntry(id="st-deskew", version=2)]
+    )
+    assert project.known_stages == listed
+
+    project = _reloaded(project, restore_settings(project), path)
+
+    assert json.loads(path.read_text("utf-8"))["version"] == 1
+    assert (project.stages, project.unlisted_stages) == (listed, [])
 
 
 def _count_as_one_page(project: Project) -> None:
