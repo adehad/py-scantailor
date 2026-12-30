@@ -37,11 +37,13 @@ def default_stage_list() -> list[ProjectData]:
 def version_for_1_0_0(stages: list[dict[str, Any]]) -> int | str:
     """Return the ``version`` to write into a project file.
 
-    1.0.0 always runs its own stages, so it must not open a project with other
-    ones. It refuses a file whose ``version`` is not a whole number.
+    1.0.0 always runs its own stages and saves the values of no other, so it must
+    not open a project that has or had other ones. It refuses a file whose
+    ``version`` is not a whole number.
 
     Args:
-        stages (list[dict[str, Any]]): The stage list as the file holds it.
+        stages (list[dict[str, Any]]): The entries of
+            :attr:`~scantailor.core.project.Project.known_stages`.
 
     Returns:
         int | str: A number 1.0.0 opens, or a text its error message shows.

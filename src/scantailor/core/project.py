@@ -387,6 +387,15 @@ class Project(BaseModel):
     It can hold stages this version cannot run, see
     :func:`~scantailor.core.stage_list.kept_stages`.
     """
+    unlisted_stages: list[StageListEntry] = Field(
+        default_factory=list, exclude_if=lambda entries: not entries
+    )
+    """The stages that left :attr:`stages`, as they were listed.
+
+    Their values stay in the project, and an entry tells which version saved them. A
+    stage that returns to the list gets its entry back. A stage that this version lacks
+    is here only while the project has values of it.
+    """
     stage_params: dict[str, list[StageParamsEntry]] = Field(default_factory=dict)
     """Explicitly set parameters of the pages in the page list, keyed by stage key (see
     :data:`~scantailor.core.project_migrations.STAGE_PARAMS_KEYS`).
@@ -468,6 +477,16 @@ class Project(BaseModel):
             and not (sub_page is SubPage.RIGHT_PAGE and info.right_half_removed)
             and (page := PageId(image_id=info.id, sub_page=sub_page)) not in listed
         ]
+
+    @property
+    def known_stages(self) -> list[StageListEntry]:
+        """The entries of :attr:`stages`, then those of stages that left it.
+
+        An entry of :attr:`unlisted_stages` with a listed id does not count.
+        """
+        listed = {entry.id for entry in self.stages}
+        left = [entry for entry in self.unlisted_stages if entry.id not in listed]
+        return [*self.stages, *left]
 
     @property
     def splits_pages(self) -> bool:
@@ -872,7 +891,8 @@ class Project(BaseModel):
         self.format = PROJECT_FORMAT
         self.written_by = __version__
         data = self.model_dump(mode="json")
-        data = {"version": version_for_1_0_0(data["stages"]), **data}
+        entries = [entry.model_dump() for entry in self.known_stages]
+        data = {"version": version_for_1_0_0(entries), **data}
         base = path.resolve().parent
         _map_paths(data, lambda stored: _to_stored_path(Path(stored), base))
         path.write_text(json.dumps(data, indent=2), encoding="utf-8")
