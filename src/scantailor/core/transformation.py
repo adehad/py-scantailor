@@ -277,16 +277,15 @@ class ImageTransformation:
         default_factory=_identity_matrix, repr=False
     )
 
-    # Computed transforms
+    # Computed when first read, see _refresh
 
+    _stale: bool = field(default=False, repr=False)
     _transform: NDArray[np.float64] = field(
         default_factory=_identity_matrix, repr=False
     )
     _inv_transform: NDArray[np.float64] = field(
         default_factory=_identity_matrix, repr=False
     )
-
-    # Computed areas
 
     _resulting_rect: Rect = field(default_factory=Rect)
     _resulting_pre_crop_area: NDArray[np.float64] = field(
@@ -327,6 +326,7 @@ class ImageTransformation:
     @property
     def pre_crop_area(self) -> NDArray[np.float64]:
         """Get pre-crop area polygon."""
+        self._refresh()
         return self._pre_crop_area.copy()
 
     @property
@@ -342,26 +342,31 @@ class ImageTransformation:
     @property
     def transform(self) -> NDArray[np.float64]:
         """Get full transformation matrix (original to resulting)."""
+        self._refresh()
         return self._transform.copy()
 
     @property
     def transform_back(self) -> NDArray[np.float64]:
         """Get inverse transformation matrix (resulting to original)."""
+        self._refresh()
         return self._inv_transform.copy()
 
     @property
     def resulting_rect(self) -> Rect:
         """Get the resulting image rectangle after all transformations."""
+        self._refresh()
         return self._resulting_rect
 
     @property
     def resulting_pre_crop_area(self) -> NDArray[np.float64]:
         """Get pre-crop area in resulting coordinates."""
+        self._refresh()
         return self._resulting_pre_crop_area.copy()
 
     @property
     def resulting_post_crop_area(self) -> NDArray[np.float64]:
         """Get post-crop area in resulting coordinates."""
+        self._refresh()
         return self._resulting_post_crop_area.copy()
 
     # Step 1: Pre-scale
@@ -371,6 +376,8 @@ class ImageTransformation:
         if self.orig_dpi.is_null() or dpi.is_null():
             return
 
+        # The areas so far, also those no step set, move along.
+        self._refresh()
         self._pre_scaled_dpi = dpi
 
         xscale = dpi.horizontal / self.orig_dpi.horizontal
@@ -424,13 +431,13 @@ class ImageTransformation:
         # Recalculate post-scale
         self._post_scale_xform = self._calc_post_scale_xform(self._post_scaled_dpi)
 
-        self._update()
+        self._stale = True
 
     def pre_scale_to_equalize_dpi(self) -> None:
         """Scale to make pixels square (equalize horizontal/vertical DPI)."""
         if self.orig_dpi.is_null():
             self._pre_scaled_dpi = self.orig_dpi
-            self._update()
+            self._stale = True
             return
 
         min_dpi = int(min(self.orig_dpi.horizontal, self.orig_dpi.vertical))
@@ -457,7 +464,7 @@ class ImageTransformation:
         self._reset_post_rotation()
         self._reset_post_crop()
         self._reset_post_scale()
-        self._update()
+        self._stale = True
 
     # Step 3: Pre-crop
 
@@ -468,7 +475,7 @@ class ImageTransformation:
         self._reset_post_rotation()
         self._reset_post_crop()
         self._reset_post_scale()
-        self._update()
+        self._stale = True
 
     def orig_rect_to_pre_crop_space(self, rect: Rect) -> NDArray[np.float64]:
         """Map a rectangle of the original image to the pre-crop area's space.
@@ -511,7 +518,7 @@ class ImageTransformation:
         )
         self._reset_post_crop()
         self._reset_post_scale()
-        self._update()
+        self._stale = True
 
     def set_post_oblique(self, degrees: float) -> None:
         """Set the oblique (shear) correction, resetting subsequent steps.
@@ -529,7 +536,7 @@ class ImageTransformation:
         )
         self._reset_post_crop()
         self._reset_post_scale()
-        self._update()
+        self._stale = True
 
     # Step 5: Post-crop
 
@@ -538,7 +545,7 @@ class ImageTransformation:
         self._post_crop_area = area.copy()
         self._post_crop_xform = self._calc_crop_xform(area)
         self._reset_post_scale()
-        self._update()
+        self._stale = True
 
     # Step 6: Post-scale
 
@@ -546,12 +553,13 @@ class ImageTransformation:
         """Set post-scale to achieve specific output DPI."""
         self._post_scaled_dpi = dpi
         self._post_scale_xform = self._calc_post_scale_xform(dpi)
-        self._update()
+        self._stale = True
 
     # Transform methods
 
     def transform_point(self, x: float, y: float) -> tuple[float, float]:
         """Transform a point from original to resulting coordinates."""
+        self._refresh()
         pt = np.array([[x, y, 1]], dtype=np.float64)
         result = pt @ self._transform.T
         w = result[0, 2] if abs(result[0, 2]) > 1e-10 else 1.0
@@ -559,6 +567,7 @@ class ImageTransformation:
 
     def transform_point_back(self, x: float, y: float) -> tuple[float, float]:
         """Transform a point from resulting to original coordinates."""
+        self._refresh()
         pt = np.array([[x, y, 1]], dtype=np.float64)
         result = pt @ self._inv_transform.T
         w = result[0, 2] if abs(result[0, 2]) > 1e-10 else 1.0
@@ -566,10 +575,12 @@ class ImageTransformation:
 
     def map_polygon(self, polygon: NDArray[np.float64]) -> NDArray[np.float64]:
         """Map an Nx2 polygon from original to resulting coordinates."""
+        self._refresh()
         return _transform_polygon(polygon, self._transform)
 
     def map_polygon_back(self, polygon: NDArray[np.float64]) -> NDArray[np.float64]:
         """Map an Nx2 polygon from resulting to original coordinates."""
+        self._refresh()
         return _transform_polygon(polygon, self._inv_transform)
 
     # Private methods
@@ -677,8 +688,13 @@ class ImageTransformation:
         self._post_scaled_dpi = Dpi()
         self._post_scale_xform = _identity_matrix()
 
-    def _update(self) -> None:
-        """Recalculate the combined transformation and resulting areas."""
+    def _refresh(self) -> None:
+        """Recalculate the combined transformation and the areas if a step changed.
+
+        Two threads may do so at once, as both store the same numbers.
+        """
+        if not self._stale:
+            return
         # Combine transforms: 1*2, 3*4, 5*6
         pre_scale_then_pre_rotate = _then(self._pre_scale_xform, self._pre_rotate_xform)
         pre_crop_then_post_rotate = _then(self._pre_crop_xform, self._post_rotate_xform)
@@ -717,6 +733,7 @@ class ImageTransformation:
             self._post_crop_area, post_crop_then_post_scale
         )
         self._resulting_rect = _polygon_bounding_rect(self._resulting_post_crop_area)
+        self._stale = False
 
 
 _WHITE = 255

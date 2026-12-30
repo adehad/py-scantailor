@@ -111,7 +111,8 @@ class PageGeometry:
         if kept_area is not None:
             xform.set_pre_crop_area(xform.orig_polygon_to_pre_crop_space(kept_area))
         xform.set_post_rotation(self.rotation_deg)
-        xform.set_post_oblique(self.oblique_deg)
+        if self.oblique_deg:
+            xform.set_post_oblique(self.oblique_deg)
         if self.frame is not None:
             xform.set_post_crop_area(
                 calc_page_polygon(
