@@ -61,6 +61,7 @@ from scantailor.app.ui.dialogs.relinking import RelinkingDialog
 from scantailor.app.ui.dialogs.remove_pages import RemovePagesDialog
 from scantailor.app.ui.dialogs.settings import SettingsDialog
 from scantailor.app.ui.dialogs.split_mode import SplitModeDialog
+from scantailor.app.ui.dialogs.stage_list_question import StageListQuestion
 from scantailor.app.ui.dialogs.unknown_parts import UnknownPartsDialog
 from scantailor.app.ui.icons import icon
 from scantailor.app.ui.page_renderer import (
@@ -83,16 +84,26 @@ from scantailor.app.ui.pdf_worker import (
     export_pdf_pages,
 )
 from scantailor.app.ui.retranslation import LanguageChangeWatcher, retranslate_ui
+from scantailor.app.ui.stage_list_change import ChangeKind, StageListChange
+from scantailor.app.ui.stage_list_undo import StageListUndo, Step
 from scantailor.app.ui.stage_panels import StagePanels
-from scantailor.app.ui.stage_texts import findings_text
+from scantailor.app.ui.stage_texts import (
+    findings_text,
+    tone_of,
+    translated_stage_name,
+    why_it_cannot_run,
+)
 from scantailor.app.ui.thumbnails import PictureSize, ThumbnailListWidget
 from scantailor.app.ui.thumbnails.stage_orders import is_page_incomplete
 from scantailor.app.ui.units_provider import UnitsProvider
 from scantailor.app.ui.utils import get_cwidget
 from scantailor.app.ui.widgets.debug_image_tabs import DebugImageTabs
 from scantailor.app.ui.widgets.error_widget import ErrorWidget, load_failure_message
+from scantailor.app.ui.widgets.left_out_stages import LeftOutStages
+from scantailor.app.ui.widgets.message_card import MessageBar
+from scantailor.app.ui.widgets.not_ready import NotReady
 from scantailor.app.ui.widgets.processing_indicator import ProcessingIndicator
-from scantailor.app.ui.widgets.stage_list_view import StageListView
+from scantailor.app.ui.widgets.stage_list_view import StageListEditing, StageListView
 from scantailor.app.ui.widgets.status_bar_panel import StatusBarPanel
 from scantailor.app.ui.window_geometry import (
     restore_window_geometry,
@@ -115,6 +126,7 @@ from scantailor.core.carried_text import (
     stored_text_geometry,
     text_geometry_of,
 )
+from scantailor.core.change_cost import ChangeCost, cost_of_change
 from scantailor.core.debug_images import DebugImages
 from scantailor.core.default_params import apply_default_params
 from scantailor.core.default_params_profiles import (
@@ -141,9 +153,14 @@ from scantailor.core.project import (
 from scantailor.core.recent_projects import RecentProjects
 from scantailor.core.relinker import Relinker, image_directories
 from scantailor.core.settings import ApplicationSettings, Units
+from scantailor.core.stage_findings import Finding, Rule, StageListError, StageName
 from scantailor.core.stage_list import (
     StageList,
+    add_stage,
     change_stage_list,
+    copy_with_settings,
+    left_out_stages,
+    propose_stage_list,
     restore_settings,
     store_settings,
 )
@@ -153,6 +170,7 @@ from scantailor.core.stage_sequence import (
     StageSequence,
     stages_above,
 )
+from scantailor.core.stages import Plan
 from scantailor.core.unknown_parts import UnknownPart, find_unknown_parts
 from scantailor.core.xml_compat import import_xml_project_file
 from scantailor.dewarping.metrics import DewarpMetrics
@@ -261,6 +279,11 @@ It returns None when the user cancels, else whether the output files of the page
 be erased too.
 """
 
+StageListPrompt = Callable[[StageListChange, Plan, ChangeCost, int, QWidget], bool]
+"""Takes a change of the stage list, what it brings and costs, the number of scans it
+resets and the parent window. It returns whether to go on.
+"""
+
 PageMetadata = list[tuple[ImageId, ImageMetadata]]
 
 
@@ -285,6 +308,20 @@ def _add_pdf_sources(project: Project, sources: list[PdfSource]) -> None:
             project.pdf_sources.append(source)
 
 
+def _scans_to_reset(refusals: Iterable[Finding]) -> list[ImageId]:
+    """Return the scans whose turn or trim keeps a list from running.
+
+    Args:
+        refusals (Iterable[Finding]): Why the list cannot run.
+    """
+    return [
+        scan
+        for each in refusals
+        if each.rule is Rule.SCANS_STAY_TURNED
+        for scan in each.scans
+    ]
+
+
 def _create_directory(directory: pathlib.Path) -> None:
     """Create the output folder if possible; processing reports it when it cannot."""
     try:
@@ -293,12 +330,14 @@ def _create_directory(directory: pathlib.Path) -> None:
         _LOG.warning(f"Cannot create output folder {directory}: {error}")
 
 
-def _message_widget(text: str) -> QtWidgets.QLabel:
-    """Build a centred, wrapping label that fills the main area with a message."""
-    label = QtWidgets.QLabel(text)
-    label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-    label.setWordWrap(True)
-    return label
+@contextlib.contextmanager
+def _wait_cursor() -> Iterator[None]:
+    """Show that the window is busy, which it cannot say while it works."""
+    QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
+    try:
+        yield
+    finally:
+        QtWidgets.QApplication.restoreOverrideCursor()
 
 
 class _SourceSizeRelay(QtCore.QObject):
@@ -436,6 +475,7 @@ class MainWindowManager:
         )
         self.run_batch_prompt: RunBatchPrompt = self._ask_run_batch
         self.remove_pages_prompt: RemovePagesPrompt = RemovePagesDialog.ask_removal
+        self.stage_list_prompt: StageListPrompt = StageListQuestion.ask
 
         self.project: Project | None = None
         self.stages = StageSequence()
@@ -484,6 +524,9 @@ class MainWindowManager:
         self._render_info: dict[PageId, RenderInfo] = {}
         self.last_pdf_export: PdfExportResult | None = None
         self._modified = False
+        self._stage_left: FilterStage | None = None
+        self._undo = StageListUndo(self.ui)
+        self._undo.changed.connect(self._show_undo_step)
         self._file_has_unknown_parts = False
         self._auto_save_timer = QtCore.QTimer(self.ui)
         self._auto_save_timer.setSingleShot(True)
@@ -615,6 +658,13 @@ class MainWindowManager:
         self.pauseSortingBtn = get_cwidget(self.ui, QToolButton, "pauseSortingBtn")
         self.pauseSortingBtn.setIcon(icon("pause", "play"))
         self.filterList = get_cwidget(self.ui, StageListView, "filterList")
+        self.left_out_stages = LeftOutStages()
+        stage_card = get_cwidget(self.ui, QVBoxLayout, "stageCardLayout")
+        stage_card.addWidget(self.left_out_stages)
+        self.actionUndo = QtGui.QAction(self.ui)
+        self.actionUndo.setShortcut(QtGui.QKeySequence.StandardKey.Undo)
+        self.actionRedo = QtGui.QAction(self.ui)
+        self.actionRedo.setShortcut(QtGui.QKeySequence.StandardKey.Redo)
         self.actionAddFiles = QtGui.QAction(self.ui)
         self._insert_add_files_action()
         self.actionOpenPdf = QtGui.QAction(self.ui)
@@ -625,7 +675,8 @@ class MainWindowManager:
 
         # Layouts
         self.imageFrameLayout = QStackedLayout(self.imageViewFrame)
-        self.not_ready_widget = _message_widget("")
+        self.not_ready_widget = NotReady()
+        self.not_ready_widget.reset_button.clicked.connect(self._reset_turned_scans)
         self.imageFrameLayout.addWidget(self.not_ready_widget)
         self.load_error_widget = ErrorWidget()
         self.load_error_widget.link_activated.connect(
@@ -634,6 +685,7 @@ class MainWindowManager:
         self.imageFrameLayout.addWidget(self.load_error_widget)
         self.debug_image_tabs = DebugImageTabs()
         self.imageFrameLayout.addWidget(self.debug_image_tabs)
+        self.message_bar = MessageBar(self.imageViewFrame)
         self._translate_own_text()
         self.processing_indicator = ProcessingIndicator()
         self.units_provider = UnitsProvider.get_instance()
@@ -672,6 +724,8 @@ class MainWindowManager:
         self.actionReverseTwoPageOrder.triggered.connect(
             self.toggleTwoPageSpreadReadingOrder
         )
+        self.actionUndo.triggered.connect(self._undo_or_redo)
+        self.actionRedo.triggered.connect(self._undo_or_redo)
         self.actionSettings.triggered.connect(self.openSettingsDialog)
         self.actionDefaults.triggered.connect(self.openDefaultParamsDialog)
         self.actionNewProject.triggered.connect(self.newProject)
@@ -726,6 +780,9 @@ class MainWindowManager:
         self._wire_thumbnail_controls()
         self._wire_units_menu()
         self.filterList.launch_batch_processing.connect(self.startBatchProcessing)
+        self.filterList.change_requested.connect(self._on_stage_list_change_requested)
+        self.filterList.refused.connect(self._show_findings)
+        self.left_out_stages.add_requested.connect(self._add_stage_back)
         self._update_welcome_panel()
         self._attach_stages()
         self._update_project_actions()
@@ -1171,6 +1228,8 @@ class MainWindowManager:
             self.actionMagnifyThumbnails,
             self.actionDiminishThumbnails,
             self.actionReloadPage,
+            self.actionUndo,
+            self.actionRedo,
             *self._switch_filter_actions(),
         ]
 
@@ -1197,7 +1256,22 @@ class MainWindowManager:
 
     @modified.setter
     def modified(self, value: bool) -> None:
+        """Mark the project changed by the user, or not changed.
+
+        An edit ends the offer to undo, which would take it back too. What a render
+        found out goes through :meth:`_note_found_values`.
+
+        Args:
+            value (bool): Whether there is something to save.
+        """
+        if value:
+            self._undo.end()
         self._modified = value
+        self._update_window_title()
+
+    def _note_found_values(self) -> None:
+        """Mark the project changed by values that a render would find again."""
+        self._modified = True
         self._update_window_title()
 
     @property
@@ -1229,13 +1303,16 @@ class MainWindowManager:
         """The stage of the current row; None when this version cannot run it."""
         return self._stage_list.stage_at(self.curFilter)
 
-    def set_stage_list(self, stages: Sequence[StageListEntry]) -> bool:
+    def set_stage_list(
+        self, stages: Sequence[StageListEntry], reset: Collection[ImageId] = ()
+    ) -> bool:
         """Give the open project another stage list and show the result.
 
         The settings of every stage stay, also of one that is left out.
 
         Args:
             stages (Sequence[StageListEntry]): The stages, first to last.
+            reset (Collection[ImageId]): Scans that lose their turn and trim first.
 
         Returns:
             bool: False when nothing changed, because no project is open or a
@@ -1248,9 +1325,11 @@ class MainWindowManager:
         if project is None or self.batch_runner.is_running:
             return False
         with self._renders_stopped():
+            if reset:
+                propagation.reset_orientation(project, self.stages, reset)
             changed = change_stage_list(project, self.stages, stages)
             self._discard_panels()
-            self._use_stage_list(changed)
+            self._use_changed_stage_list(changed)
             self.modified = True
             self._remember_aggregate_size()
             self._refresh_page_list()
@@ -1258,10 +1337,168 @@ class MainWindowManager:
         self._attach_stages()
         return True
 
+    def _propose_stage_list(self, entries: Sequence[StageListEntry]) -> Plan:
+        """Tell what a change to another list would bring."""
+        assert self.project is not None
+        return propose_stage_list(self.project, self.stages, entries)
+
+    def _on_stage_list_change_requested(self, change: StageListChange) -> None:
+        """Make a change of the stage list, after a question if it reaches pages.
+
+        A refusal over scans that are rotated or trimmed becomes part of the question,
+        as resetting them clears it.
+
+        Args:
+            change (StageListChange): What the user asked for.
+        """
+        project = self.project
+        if project is None or self.batch_runner.is_running:
+            return
+        plan = self._propose_stage_list(change.entries)
+        turned = _scans_to_reset(plan.refusals)
+        refused = [e for e in plan.refusals if e.rule is not Rule.SCANS_STAY_TURNED]
+        if refused:
+            self._show_findings(refused[:1])
+            return
+        with _wait_cursor():
+            cost = cost_of_change(project, self.stages, change.entries, turned)
+        asks = turned or plan.losses or cost.may_change_pages
+        if asks and not self.stage_list_prompt(
+            change, plan, cost, len(turned), self.ui
+        ):
+            return
+        name = translated_stage_name(change.stage)
+        done = {
+            ChangeKind.MOVE: self.tr("{stage} moved."),
+            ChangeKind.LEAVE_OUT: self.tr("{stage} left out."),
+            ChangeKind.ADD: self.tr("{stage} added."),
+        }[change.kind].format(stage=name)
+        lasting = (*plan.warnings, *plan.notes)
+        self._change_with_undo(
+            change.entries,
+            turned,
+            " ".join((done, findings_text(*lasting))).rstrip(),
+            tone_of(*lasting),
+        )
+
+    def _add_stage_back(self, stage: StageName) -> None:
+        """Put a stage that was left out where it works best."""
+        project = self.project
+        if project is not None:
+            entries = add_stage(project, stage.id)
+            change = StageListChange(ChangeKind.ADD, stage, entries)
+            self._on_stage_list_change_requested(change)
+
+    def _reset_turned_scans(self) -> None:
+        """Take the turn and trim off the scans that keep the list from running."""
+        project = self.project
+        turned = _scans_to_reset(self._stage_list.refusals)
+        if project is not None and turned:
+            text = self.tr("Rotation and trim reset. Scans: {count}.")
+            self._change_with_undo(
+                project.stages, turned, text.format(count=len(turned)), tone_of()
+            )
+
+    def _show_findings(self, findings: Sequence[Finding]) -> None:
+        self.message_bar.say(findings_text(*findings), tone_of(*findings))
+
+    def _change_with_undo(
+        self,
+        entries: Sequence[StageListEntry],
+        reset: Collection[ImageId],
+        text: str,
+        tone: QtGui.QColor,
+    ) -> None:
+        """Change the list and offer the way back.
+
+        Args:
+            entries (Sequence[StageListEntry]): The list, first to last.
+            reset (Collection[ImageId]): Scans that lose their turn and trim first.
+            text (str): What to say once it is done.
+            tone (QtGui.QColor): The colour of that message.
+        """
+        project = self.project
+        if project is None:
+            return
+        with _wait_cursor():
+            before = copy_with_settings(project, self.stages)
+            try:
+                if not self.set_stage_list(entries, reset):
+                    return
+            except StageListError as error:
+                if reset:
+                    self._replace_project(before)
+                self._show_findings(error.findings)
+                return
+        self._undo.offer(before)
+        self._say_change(text, tone)
+
+    def _say_change(self, text: str, tone: QtGui.QColor) -> None:
+        """Say what was done, with a button that takes it back or does it again.
+
+        Args:
+            text (str): What was done.
+            tone (QtGui.QColor): The colour of the message.
+        """
+        is_undo = self._undo.step == Step.UNDO
+        action = self.tr("Undo") if is_undo else self.tr("Redo")
+        self.message_bar.say(text, tone, (action, self._undo_or_redo))
+        # The panel or button that had the focus is gone.
+        self.filterList.setFocus()
+
+    def _show_undo_step(self) -> None:
+        """Enable the action that is on offer; without one, the message goes too."""
+        self.actionUndo.setEnabled(self._undo.step == Step.UNDO)
+        self.actionRedo.setEnabled(self._undo.step == Step.REDO)
+        if self._undo.step is None:
+            self.message_bar.hide()
+
+    def _undo_or_redo(self) -> None:
+        """Undo the last change of the stage list, or make it again."""
+        project, step = self.project, self._undo.step
+        if project is None or step is None or self.batch_runner.is_running:
+            return
+        with _wait_cursor():
+            now = copy_with_settings(project, self.stages)
+            self._replace_project(self._undo.swap(now))
+        done = {
+            Step.UNDO: self.tr("Change undone."),
+            Step.REDO: self.tr("Change made again."),
+        }[step]
+        self._say_change(done, tone_of())
+
+    def _replace_project(self, state: Project) -> None:
+        """Show another state of the open project, with the settings stored in it.
+
+        Args:
+            state (Project): The state, which becomes the open project.
+        """
+        with self._renders_stopped():
+            self._discard_panels()
+            self.project = state
+            self.stages = restore_settings(state)
+            self._refresh_dpi_overrides()
+            self._use_changed_stage_list(StageList.of(state, self.stages))
+            self._bind_thumbnail_stages()
+            self._remember_aggregate_size()
+            self._refresh_page_list()
+            self._invalidate_thumbnails()
+        self._attach_stages()
+        self._modified = self._state_snapshot() != self._saved_state
+        self._update_window_title()
+
     def _use_stage_list(self, stage_list: StageList) -> None:
         """Take over a stage list, staying at the current stage if it is there."""
         self.curFilter = stage_list.row_kept_from(self._stage_list, self.curFilter)
         self._stage_list = stage_list
+
+    def _use_changed_stage_list(self, stage_list: StageList) -> None:
+        """Take over another list of the open project, going to a stage it gained."""
+        before = {each.id for each in self._stage_list.rows}
+        self._use_stage_list(stage_list)
+        for number, row in enumerate(stage_list.rows):
+            if row.id not in before:
+                self.curFilter = number
 
     def _recheck_stage_list(self) -> None:
         """Show the pages anew when a change of them decides whether they can run.
@@ -1280,7 +1517,12 @@ class MainWindowManager:
 
     def _attach_stages(self) -> None:
         """Show the project's stages in the filter list."""
-        self.filterList.set_stages(self._stage_list.rows)
+        project = self.project
+        editing = None
+        if project is not None:
+            editing = StageListEditing(project.stages, self._propose_stage_list)
+        self.filterList.set_stages(self._stage_list.rows, editing)
+        self.left_out_stages.set_stages(left_out_stages(project) if project else ())
         self.filterList.selectionModel().currentRowChanged.connect(
             self._on_stage_row_changed
         )
@@ -1302,15 +1544,17 @@ class MainWindowManager:
         sequence.
         """
         stage = self.current_stage
-        if stage is None:
-            self._discard_panels()
-            self._show_message()
-            return
         panels = self._panels
         if panels and panels.stage == stage and panels.sequence is self.stages:
             return
-        previous = panels.stage if panels and panels.sequence is self.stages else None
+        previous = self._stage_left
+        if panels and panels.sequence is self.stages:
+            previous = panels.stage
         self._discard_panels()
+        if stage is None:
+            self._stage_left = previous
+            self._show_message()
+            return
         if previous is not None:
             self._propagate_between_stages(previous, stage)
         above = stages_above(self._stage_list.order, stage)
@@ -1325,7 +1569,8 @@ class MainWindowManager:
         panels.source_failed.connect(self._on_source_failed)
         panels.source_decoded.connect(self._on_source_decoded)
         panels.settings_changed.connect(self._on_settings_edited)
-        panels.stage_default_edited.connect(self._on_stage_default_edited)
+        panels.stage_default_edited.connect(self._on_edit_without_render)
+        panels.edit_held.connect(self._on_edit_without_render)
         panels.other_page_edited.connect(self._on_other_page_edited)
         panels.page_size_changed.connect(self.status_panel.set_page_size)
         panels.cursor_moved.connect(self.status_panel.set_cursor_position)
@@ -1515,7 +1760,7 @@ class MainWindowManager:
         Args:
             project (Project): The open project.
         """
-        self.modified = True
+        self._note_found_values()
         with self._renders_stopped():
             # One that ran during the change may have measured a page that left.
             propagation.forget_measured_sizes(self.stages, project.get_unlisted_pages())
@@ -1622,6 +1867,7 @@ class MainWindowManager:
     def _discard_panels(self) -> None:
         """Remove the widgets of the stage that is being left."""
         panels, self._panels = self._panels, None
+        self._stage_left = None
         self._failed_image = None
         if panels is None:
             return
@@ -1762,8 +2008,13 @@ class MainWindowManager:
         self.imageFrameLayout.setCurrentWidget(self.not_ready_widget)
 
     def _write_message(self) -> None:
-        if self._stage_list.refusals:
-            text = findings_text(*self._stage_list.refusals)
+        refusals = self._stage_list.refusals
+        rows = self._stage_list.rows
+        listed = rows[self.curFilter] if self.curFilter < len(rows) else None
+        if refusals:
+            text = findings_text(*refusals)
+        elif listed and (reason := why_it_cannot_run(listed)):
+            text = reason
         elif self._stage_list.order == DEFAULT_ORDER:
             text = self.tr(
                 "Output is not yet possible, as the final size of pages is not "
@@ -1776,6 +2027,7 @@ class MainWindowManager:
                 'yet known.\nTo determine it, run batch processing at "Margins".'
             )
         self.not_ready_widget.setText(text)
+        self.not_ready_widget.reset_button.setVisible(bool(_scans_to_reset(refusals)))
 
     def _on_source_failed(self, image_id: ImageId) -> None:
         """Show the load error panel in place of the current page's view."""
@@ -1798,7 +2050,7 @@ class MainWindowManager:
             return
         if not self.project.store_source_size(image_id, width, height):
             return
-        self.modified = True
+        self._note_found_values()
         self._show_source_image_info()
 
     def _show_load_error_message(self) -> None:
@@ -1813,7 +2065,7 @@ class MainWindowManager:
         self._invalidate_thumbnails(self._current_page)
         self._request_render()
 
-    def _on_stage_default_edited(self) -> None:
+    def _on_edit_without_render(self) -> None:
         """React to an edit that leaves the picture of the shown page as it is."""
         self.modified = True
 
@@ -1935,7 +2187,7 @@ class MainWindowManager:
         self, page_id: PageId, model: DistortionModelSpec
     ) -> None:
         if self.stages.output_filter.store_distortion_model(page_id, model):
-            self.modified = True
+            self._note_found_values()
 
     def _on_render_failed(self, page_id: PageId, message: str) -> None:
         self._set_render_pending(False)
@@ -1985,13 +2237,13 @@ class MainWindowManager:
         return row >= 0 and row == self.thumbnails.model.row_of(current)
 
     def _select_stage_row(self, row: int) -> None:
-        """Select a stage in the filter list, unless it cannot run.
+        """Select a stage in the filter list.
 
         Args:
             row (int): Zero-based row; one below the list is ignored.
         """
         index = self.filterList.model().index(row, 0)
-        if index.flags() & QtCore.Qt.ItemFlag.ItemIsSelectable:
+        if index.isValid():
             self.curFilter = row
             self.filterList.setCurrentIndex(index)
 
@@ -2043,6 +2295,8 @@ class MainWindowManager:
         self.actionOpenPdf.setText(self.tr("Open PDF..."))
         self.actionExportPdf.setText(self.tr("Export PDF..."))
         self.menuOpenRecent.setTitle(self.tr("Open Recent"))
+        self.not_ready_widget.reset_button.setText(self.tr("Reset Rotation and Trim"))
+        self.message_bar.translate_own_text()
         self._write_message()
 
     def _retranslate(self) -> None:
@@ -2055,6 +2309,8 @@ class MainWindowManager:
         self._translate_own_text()
         self._update_window_title()
         self._show_load_error_message()
+        self.message_bar.hide()
+        self._attach_stages()
         if self._welcome_widget is not None:
             self._update_welcome_panel()
 
@@ -2354,6 +2610,7 @@ class MainWindowManager:
         if refusals:
             self._report_batch_failure(findings_text(*refusals))
             return
+        self._undo.end()
         self._cancel_render()
         self._set_batch_ui(True)
         if self.batch_dialog is not None:
@@ -2401,6 +2658,7 @@ class MainWindowManager:
         self.filterList.set_batch_processing_in_progress(in_progress)
         self.thumbnails.set_context_menu_enabled(not in_progress)
         self.filterList.setEnabled(not in_progress)
+        self.left_out_stages.setEnabled(not in_progress)
         self.filterOptions.setEnabled(not in_progress)
         self.imageViewFrame.setEnabled(not in_progress)
         self.processing_indicator.set_active(in_progress)
@@ -3376,6 +3634,7 @@ class MainWindowManager:
             file_has_unknown_parts (bool): Whether saving would remove parts of
                 the file that this version does not know.
         """
+        self._undo.end()
         self._discard_panels()
         self.renderer.sources.clear()
         self._thumbnail_epoch += 1
@@ -3588,6 +3847,7 @@ class MainWindowManager:
     def _close_project_without_saving(self) -> None:
         """Drop the project and reset the window to its empty state."""
         self.batch_runner.end_idle_workers()
+        self._undo.end()
         self._discard_panels()
         self.renderer.release_debug_images()
         self.renderer.sources.clear()

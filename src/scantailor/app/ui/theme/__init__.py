@@ -22,7 +22,7 @@ from .assets import write_assets
 from .layout_style import LayoutStyle
 from .palette import build_palette
 from .stylesheet import build_stylesheet
-from .tokens import DARK, LIGHT, set_active_tokens
+from .tokens import DARK, LIGHT, Tokens, set_active_tokens
 
 __all__ = [
     "ACCENT",
@@ -107,6 +107,19 @@ def system_color_scheme(app: QtWidgets.QApplication) -> QtCore.Qt.ColorScheme:
     return app.styleHints().colorScheme()
 
 
+def semantic_colors(tokens: Tokens) -> icons.SemanticColors:
+    """Return the glyph colours of a look.
+
+    Args:
+        tokens (Tokens): Colours for the look.
+    """
+    return icons.SemanticColors(
+        positive=QtGui.QColor(tokens.positive),
+        warning=QtGui.QColor(tokens.warning),
+        danger=QtGui.QColor(tokens.danger),
+    )
+
+
 class _ThemeController(QtCore.QObject):
     """Owns the application look and re-applies it when the OS scheme changes.
 
@@ -152,9 +165,7 @@ class _ThemeController(QtCore.QObject):
         tokens = _TOKENS[scheme]
         self.scheme = scheme
         set_active_tokens(tokens)
-        icons.set_semantic_colors(
-            QtGui.QColor(tokens.positive), QtGui.QColor(tokens.danger)
-        )
+        icons.set_semantic_colors(semantic_colors(tokens))
         self._app.setPalette(build_palette(tokens))
         hover = self._requested_hover or resolve_hover()
         self._app.setStyleSheet(

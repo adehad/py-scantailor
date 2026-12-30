@@ -145,16 +145,72 @@ Deskew runs right after it. See :doc:`stages/index`.
 
 A project from a newer version of ScanTailor can list a stage that this version does
 not have, or a newer version of a stage it has, such as "Deskew, version 2". That stage
-is greyed, and so are the stages that need its result. You cannot select or run them,
+is greyed, and so are the stages that need its result. You cannot run them,
 and their settings stay in the project when you save. All other stages work, but their
 pictures do not show what the missing stage would change. A missing text recognition
 greys only its own row, for example, but a newer Deskew also greys Select Content,
-Margins and Output. Hover over a greyed row to see which stage it waits for. When no
+Margins and Output. Hover over a greyed row, or select it, to see which stage it waits for. When no
 stage can run, ScanTailor says why in place of the image. See :ref:`newer-projects`.
 
 Click the title of an options group to fold it. A :icon:`lucide/chevron-down`
 down arrow means open, a :icon:`lucide/chevron-right` right arrow folded.
 Groups stay as you left them.
+
+.. _changing-the-stage-list:
+
+Changing the stage list
+~~~~~~~~~~~~~~~~~~~~~~~
+
+A project keeps its own list. Select a stage to change its place or leave it out.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - To
+     - Do this
+   * - Move a stage
+     - Drag its row, or click :icon:`lucide/chevron-up` :icon:`lucide/chevron-down` in
+       place of its number (:kbd:`Alt+Up`, :kbd:`Alt+Down`). An arrow takes along the
+       stages that have to stay on the same side. An orange arrow gives a worse result
+       and a greyed one cannot move the stage. The tooltip says why.
+   * - Leave a stage out
+     - Click :icon:`lucide/minus` on its row, or press :kbd:`Delete`.
+   * - Add a stage back
+     - Click :icon:`lucide/plus` next to its name under **Left out**, at the end of the
+       list. It goes where the other stages let it work best. Click the heading to fold
+       the section away.
+   * - Take a change back
+     - Click **Undo** in the message at the bottom of the image, or press
+       :kbd:`Ctrl+Z`. **Redo** makes the change again.
+
+While you drag, a box shows what a drop would do. Release the button outside the list, or
+press :kbd:`Esc`, to leave the row where it was.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 80
+
+   * - Box
+     - Meaning
+   * - Red
+     - The stages cannot run in this order. A drop puts the row back.
+   * - Orange
+     - The stages run, but a result gets worse. The message says which.
+   * - Blue
+     - The order works.
+
+Leaving a stage out always asks first. So does any other change when pages may change, and
+the question says how many. It counts from what the project stores, so fewer pages may
+change than it says. The next batch to Output renders those pages again.
+
+The settings of a stage you leave out stay in the project, and return with the stage.
+That includes a stage from a newer version that this one cannot run.
+Fix Orientation is the exception. Scans that are rotated or trimmed need it, so leaving it
+out resets their rotation and trim. Without Output, nothing writes the pages.
+
+Undo takes back the last change of the list only, and only until you edit something else,
+start a batch or open another project.
 
 Opening a project
 -----------------

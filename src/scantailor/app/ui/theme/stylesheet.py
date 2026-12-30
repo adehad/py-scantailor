@@ -206,6 +206,12 @@ QPushButton:default {{
     background: {t.accent}; color: {t.accent_text}; border-color: {t.accent};
 }}
 QPushButton:default:hover {{ background: {t.accent_hover}; }}
+QToolButton[rowButton="true"] {{
+    min-width: 0; min-height: 0; padding: {SPACE_XS}px; icon-size: {CHEVRON}px;
+    background: transparent; border: 1px solid transparent; text-align: left;
+}}
+QToolButton[rowButton="true"]:hover {{ background: {hover}; }}
+QToolButton[rowButton="true"]:focus {{ border-color: {t.accent}; }}
 QToolButton[helpIcon="true"] {{
     min-width: 0; min-height: 0; padding: 0; icon-size: {help_glyph}px;
     background: transparent; border: 1px solid transparent;
@@ -216,6 +222,7 @@ QPushButton:disabled, QToolButton:disabled {{
     color: {t.text_disabled}; background: {t.field_disabled};
     border-color: transparent;
 }}
+QToolButton[rowButton="true"]:disabled {{ background: transparent; }}
 QToolButton[helpIcon="true"]:focus {{ border-color: {t.accent}; }}
 QToolButton[helpIcon="true"]:disabled {{ background: transparent; }}
 QGroupBox > QToolButton#groupHeader {{
@@ -342,9 +349,22 @@ QTableView QPushButton, QTableView QToolButton {{
 QTableView QHeaderView, QTableCornerButton::section {{
     background: transparent; border: none;
 }}
-QTableView#filterList {{
+QFrame#stageCard {{
     background: {t.panel}; border: 1px solid {t.panel_border};
     border-top: 1px solid {t.panel_highlight}; border-radius: {RADIUS_PANEL}px;
+}}
+LeftOutStages {{
+    background: {t.field_disabled};
+    border: none; border-top: 1px solid {t.field_border}; border-radius: 0;
+    border-bottom-left-radius: {RADIUS_PANEL - 1}px;
+    border-bottom-right-radius: {RADIUS_PANEL - 1}px;
+    padding: {SPACE_XS + header}px {SPACE_XS}px {SPACE_XS}px {SPACE_XS}px;
+}}
+LeftOutStages > QToolButton#groupHeader {{
+    font-size: {small_px}px; font-weight: normal; color: {t.text_dim};
+}}
+QTableView#filterList {{
+    border: 1px solid transparent; border-radius: {RADIUS_PANEL}px;
     padding: {SPACE_XS}px;
     selection-background-color: transparent;
 }}
@@ -375,6 +395,7 @@ QFrame#imageViewFrame {{
 QLabel#newProjectLabel, QLabel#openProjectLabel, QLabel[textRole="display"] {{
     font-size: {display_px}px; font-weight: {SEMIBOLD};
 }}
+QFrame#warningStripe {{ background: {t.warning}; }}
 QLabel[textRole="small"] {{ font-size: {small_px}px; color: {t.text_dim}; }}
 
 QMenuBar {{ background: transparent; padding: 2px 8px; }}

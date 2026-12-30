@@ -149,7 +149,9 @@ class Tokens:
     positive: str
     """Semantic green for additive glyph accents."""
     danger: str
-    """Semantic red for destructive glyphs."""
+    """Semantic red for destructive glyphs and for what cannot be."""
+    warning: str
+    """Semantic orange for what makes a result worse."""
     viewport: str
     """Neutral colour behind page images."""
     scroll_handle: str
@@ -182,6 +184,7 @@ LIGHT = Tokens(
     accent_text="#ffffff",
     positive="#008a1a",
     danger="#d92d20",
+    warning="#c25e00",
     viewport="#cfcac0",
     scroll_handle="rgba(42, 38, 32, 90)",
     base="#fffefa",
@@ -246,6 +249,7 @@ DARK = Tokens(
     accent_text="#0b1220",
     positive="#5ccf72",
     danger="#ff7b72",
+    warning="#f5a623",
     viewport="#2b2d31",
     scroll_handle="rgba(232, 236, 244, 90)",
     base="#232838",
@@ -300,6 +304,11 @@ def set_active_tokens(tokens: Tokens) -> None:
     """
     global _active
     _active = tokens
+
+
+def active_tokens() -> Tokens:
+    """Return the token set of the look currently drawn."""
+    return _active
 
 
 @functools.cache
