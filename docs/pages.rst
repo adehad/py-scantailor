@@ -54,7 +54,8 @@ Keyboard
    * - :kbd:`Home`, :kbd:`End`
      - First and last page.
    * - :kbd:`O` :kbd:`E` :kbd:`N` :kbd:`V` :kbd:`K` :kbd:`P`
-     - The first to sixth stage of the stage list.
+     - Fix Orientation, Split Pages, Deskew, Select Content, Margins and Output,
+       wherever they are in the stage list.
    * - :kbd:`+`, :kbd:`-`, mouse wheel
      - Zoom the page view. :kbd:`0` fits it to the window.
    * - :kbd:`F5`

@@ -131,10 +131,17 @@ def test_the_rows_are_the_listed_stages_in_their_order(open_project):
         "Margins",
         "Output",
     ]
+
+
+def test_a_letter_belongs_to_its_stage_wherever_that_is_in_the_list(open_project):
+    window = open_project(_entries(*CONTENT_FIRST[:1], *CONTENT_FIRST[2:]))
+
+    window.switchFilter4()
+    assert window.filterList.currentIndex().row() == 1
     window.switchFilter2()
     assert window.current_stage == FilterStage.SELECT_CONTENT
-    window.switchFilter6()
-    assert window.current_stage == FilterStage.SELECT_CONTENT
+    window.switchFilter3()
+    assert window.filterList.currentIndex().row() == 2
 
 
 def test_a_missing_stage_and_those_that_wait_for_it_cannot_be_selected_and_say_why(
