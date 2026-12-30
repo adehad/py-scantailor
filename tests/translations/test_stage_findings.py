@@ -21,6 +21,8 @@ def _source_texts() -> set[str]:
     """Collect every text a finding can be made of, from the declarations."""
     return {
         *stage_findings._WORDS.values(),
+        stage_findings.SETTINGS_STAY,
+        stage_findings.CANNOT_RETURN,
         *(output.label for stage in DEFAULT_STAGES for output in stage.writes),
         *(read.output.label for stage in DEFAULT_STAGES for read in stage.reads),
         *(stage.left_out for stage in DEFAULT_STAGES),

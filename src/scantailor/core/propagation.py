@@ -144,30 +144,42 @@ def propagate_page_orientations(
     Returns:
         list[ImageId]: Images whose page count changed.
     """
+    return _count_pages_again(project, stages, project.images)
+
+
+def _count_pages_again(
+    project: Project, stages: StageSequence, images: Iterable[ImageInfo]
+) -> list[ImageId]:
+    """Do what :func:`propagate_page_orientations` says for some images."""
     if not project.splits_pages:
         return []
-    rotations = stages.fix_orientation_filter.settings
-    split = stages.page_split_filter.settings
     changed: list[ImageId] = []
-    for info in project.images:
-        candidates = _sub_pages_of(info)
-        if any(
-            split.is_params_set(page)
-            and split.get_params(page).layout_type != LayoutType.AUTO_LAYOUT_TYPE
-            for page in candidates
-        ):
+    for info in images:
+        rotation = stages.fix_orientation_filter.settings.get_rotation_for(info.id)
+        count = _count_for_orientation(stages, info, rotation)
+        if count is None or not _change_page_count(project, stages, info, count):
             continue
-        if _stored_page_count(stages, info.id, info.metadata) is not None:
-            continue
-        count = advise_logical_page_count(
-            info.metadata, rotations.get_rotation_for(info.id)
-        )
-        if not _change_page_count(project, stages, info, count):
-            continue
-        for page in candidates:
-            split.clear_params(page)
+        for page in _sub_pages_of(info):
+            stages.page_split_filter.settings.clear_params(page)
         changed.append(info.id)
     return changed
+
+
+def _count_for_orientation(
+    stages: StageSequence, info: ImageInfo, rotation: OrthogonalRotation
+) -> int | None:
+    """Return the page count a rotation gives an image, or None if it keeps its own."""
+    split = stages.page_split_filter.settings
+    if any(
+        split.is_params_set(page)
+        and split.get_params(page).layout_type != LayoutType.AUTO_LAYOUT_TYPE
+        for page in _sub_pages_of(info)
+    ):
+        return None
+    if _stored_page_count(stages, info.id, info.metadata, rotation) is not None:
+        return None
+    advised = advise_logical_page_count(info.metadata, rotation)
+    return _allowed_page_count(info, advised)
 
 
 def set_page_count(
@@ -386,14 +398,21 @@ class ProjectPageLister:
 
 
 def _stored_page_count(
-    stages: StageSequence, image_id: ImageId, metadata: ImageMetadata
+    stages: StageSequence,
+    image_id: ImageId,
+    metadata: ImageMetadata,
+    rotation: OrthogonalRotation | None = None,
 ) -> int | None:
-    """Pages in the image's stored Page Split layout; None without a valid one."""
+    """Pages in the image's stored Page Split layout; None without a valid one.
+
+    It is valid for a rotation, by default the one the image has.
+    """
     split = stages.page_split_filter
     params = split.get_params(PageId(image_id=image_id))
     if params.page_layout is None:
         return None
-    rotation = stages.fix_orientation_filter.settings.get_rotation_for(image_id)
+    if rotation is None:
+        rotation = stages.fix_orientation_filter.settings.get_rotation_for(image_id)
     width, height = rotation.rotate_dimensions(metadata.width, metadata.height)
     current = SplitDependencies(
         image_size=(round(width), round(height)),
@@ -553,6 +572,47 @@ def apply_orientation(
         targets (Iterable[PageId]): Pages that receive them.
     """
     stages.fix_orientation_filter.apply_current_to_pages(source.image_id, targets)
+
+
+def reset_orientation(
+    project: Project, stages: StageSequence, scans: Collection[ImageId]
+) -> None:
+    """Take the turn and the trim off scans and count their pages again.
+
+    Other scans keep their pages.
+
+    Args:
+        project (Project): The project; page counts are updated in place.
+        stages (StageSequence): The project's settings, updated in place.
+        scans (Collection[ImageId]): The scans.
+    """
+    for scan in scans:
+        stages.fix_orientation_filter.reset_rotation(scan)
+        stages.fix_orientation_filter.settings.clear_trim(scan)
+    reset = [info for info in project.images if info.id in scans]
+    _count_pages_again(project, stages, reset)
+
+
+def images_after_reset(
+    project: Project, stages: StageSequence, scans: Collection[ImageId]
+) -> list[ImageInfo]:
+    """Return the images as :func:`reset_orientation` would leave them.
+
+    Args:
+        project (Project): The project, which stays as it is.
+        stages (StageSequence): The project's settings, which stay too.
+        scans (Collection[ImageId]): The scans to reset.
+    """
+    if not project.splits_pages:
+        return project.images
+    images = []
+    for info in project.images:
+        if info.id in scans:
+            count = _count_for_orientation(stages, info, OrthogonalRotation())
+            if count is not None:
+                info = info.model_copy(update={"num_sub_pages": count})
+        images.append(info)
+    return images
 
 
 def apply_page_split(

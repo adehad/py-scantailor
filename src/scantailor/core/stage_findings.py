@@ -154,6 +154,16 @@ def QT_TRANSLATE_NOOP(context: str, text: str) -> str:
     return text
 
 
+SETTINGS_STAY: Final = QT_TRANSLATE_NOOP(
+    "StageFinding", "Its settings stay in the project."
+)
+"""The detail of :attr:`Rule.LEFT_OUT` for a stage that this version cannot run."""
+CANNOT_RETURN: Final = QT_TRANSLATE_NOOP(
+    "StageFinding",
+    "The project has no settings of it, so you cannot add it back in this version.",
+)
+"""The same, where the project then forgets the stage."""
+
 _WORDS: Final[dict[Rule, str]] = {
     Rule.EMPTY_LIST: QT_TRANSLATE_NOOP("StageFinding", "The stage list is empty."),
     Rule.LISTED_TWICE: QT_TRANSLATE_NOOP(

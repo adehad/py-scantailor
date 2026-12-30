@@ -8,7 +8,7 @@ as they were stored, and no settings are made from them.
 
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
-from itertools import chain
+from itertools import chain, combinations
 from typing import Any, Final
 
 from scantailor.core.known_values import read_known_values
@@ -28,6 +28,8 @@ from scantailor.core.propagation import (
     record_box_views,
 )
 from scantailor.core.stage_findings import (
+    CANNOT_RETURN,
+    SETTINGS_STAY,
     Effect,
     Finding,
     Rule,
@@ -118,19 +120,27 @@ class StageList:
     """:attr:`runnable` in the order of :func:`~scantailor.core.pipeline.run_order`."""
 
     @classmethod
-    def of(cls, project: Project, stages: StageSequence) -> StageList:
+    def of(
+        cls,
+        project: Project,
+        stages: StageSequence,
+        reset: Collection[ImageId] = (),
+    ) -> StageList:
         """Read the list of a project and check it for the project's pages.
 
         Args:
             project (Project): The project.
             stages (StageSequence): The project's settings.
+            reset (Collection[ImageId]): Scans to take for ones without a turn or a
+                trim.
         """
         rows = tuple(_listed_stages(project.stages))
         runnable = tuple(row.stage for row in rows if row.stage and row.runs)
         if rows and not runnable:
             missing = [row.named for row in rows if row.stage is None]
             return cls(rows, tuple(_lacking(missing)))
-        found = plan(runnable, _turned_scans(project, stages))
+        turned = [s for s in _turned_scans(project, stages) if s not in reset]
+        found = plan(runnable, turned)
         if found.refusals:
             return cls(rows, found.refusals, found.warnings, found.notes)
         order = tuple(run_order(runnable))
@@ -173,18 +183,32 @@ class StageList:
         Returns:
             int: The row of the same stage. When that stage left, the row of the
             nearest one below it in ``before`` that is still here, or the last
-            row that can run. The first such row when no stage was current.
+            row that can run. A stage that ran and no longer can counts as gone.
         """
-        here = {
-            stage: number
-            for number in reversed(range(len(self.rows)))
-            if (stage := self.stage_at(number)) is not None
-        }
-        if before.stage_at(row) is None:
-            return min(here.values(), default=0)
-        following = (entry.filter_stage for entry in before.rows[row:])
-        kept = (here[stage] for stage in following if stage in here)
-        return next(kept, max(here.values(), default=0))
+        here = {each.id: number for number, each in enumerate(self.rows)}
+        running = {each.id: here[each.id] for each in self.rows if each.runs}
+        following = before.rows[row:]
+        if following and not following[0].runs and following[0].id in here:
+            return here[following[0].id]
+        kept = (running[each.id] for each in following if each.id in running)
+        return next(kept, max(running.values(), default=0))
+
+
+def left_out_stages(project: Project) -> list[StageName]:
+    """Name the stages that :func:`add_stage` can put back in the list.
+
+    Args:
+        project (Project): The project.
+
+    Returns:
+        list[StageName]: The built-in ones in their default order, then those this
+            version lacks. A built-in one is the version whose values the project
+            keeps.
+    """
+    listed = {entry.id for entry in project.stages}
+    kept = {entry.id: entry for entry in project.known_stages}
+    offered = {each.id: _built_in_entry(each.id) for each in DEFAULT_STAGES} | kept
+    return [_declared_stage(e).named for id_, e in offered.items() if id_ not in listed]
 
 
 def propose_stage_list(
@@ -206,9 +230,7 @@ def propose_stage_list(
     known = {_problem(each) for each in _findings(project.stages, turned)}
     entries = entries_as_stored(project, entries)
     ids = {entry.id for entry in entries}
-    leaving = [
-        _declared_stage(entry) for entry in project.stages if entry.id not in ids
-    ]
+    leaving = [entry for entry in project.stages if entry.id not in ids]
     return Plan(
         (
             *(
@@ -217,9 +239,57 @@ def propose_stage_list(
                 if _problem(each) not in known
             ),
             *_boxes_of_unknown_view(project, stages, entries),
-            *(Finding(Rule.LEFT_OUT, (s.named,), detail=s.left_out) for s in leaving),
+            *(
+                Finding(
+                    Rule.LEFT_OUT,
+                    (_declared_stage(entry).named,),
+                    detail=_loss_without(project, entry),
+                )
+                for entry in leaving
+            ),
         )
     )
+
+
+def _loss_without(project: Project, entry: StageListEntry) -> str:
+    """Say what goes with a stage that leaves the list, in English."""
+    if missing_name(entry) is None:
+        return _BUILT_IN[entry.id].left_out
+    return SETTINGS_STAY if _has_values(project, entry) else CANNOT_RETURN
+
+
+def _built_in_entry(stage_id: str) -> StageListEntry:
+    return StageListEntry(id=stage_id, version=_BUILT_IN[stage_id].version)
+
+
+def add_stage(project: Project, stage_id: str) -> list[StageListEntry]:
+    """Return a project's list with a stage added where it works best.
+
+    That is where the least is refused, then where the most stages run, and then where
+    the result is best. Of such places it takes the one closest to the default order,
+    or the last one for a stage that has no place there.
+
+    Args:
+        project (Project): The project, which stays as it is.
+        stage_id (str): The id of one of :func:`left_out_stages`.
+    """
+    entries = project.stages
+    (added,) = entries_as_stored(project, [StageListEntry(id=stage_id)])
+    if missing_name(added) is None:
+        added = _built_in_entry(stage_id)
+    rank = {id_: number for number, id_ in enumerate(_BUILT_IN)}
+
+    def flaws(place: int) -> tuple[int, ...]:
+        listed = [*entries[:place], added, *entries[place:]]
+        found = plan(list(map(_declared_stage, listed)))
+        idle = sum(not row.runs for row in _listed_stages(listed))
+        ranks = [rank[each.id] for each in listed if each.id in rank]
+        swapped = sum(first > second for first, second in combinations(ranks, 2))
+        from_end = 0 if stage_id in rank else -place
+        return len(found.refusals), idle, len(found.warnings), swapped, from_end
+
+    place = min(range(len(entries) + 1), key=flaws)
+    return [*entries[:place], added, *entries[place:]]
 
 
 def move_stage(
@@ -302,6 +372,21 @@ def entries_as_stored(
     return [known.get(entry.id, entry) for entry in entries]
 
 
+def copy_with_settings(project: Project, stages: StageSequence) -> Project:
+    """Return a copy of a project with its settings stored, as a save would.
+
+    :func:`restore_settings` gives the settings back, so the copy can return a
+    project to where it was.
+
+    Args:
+        project (Project): The project.
+        stages (StageSequence): The project's settings.
+    """
+    copy = project.model_copy(deep=True)
+    store_settings(copy, stages)
+    return copy
+
+
 def change_stage_list(
     project: Project, stages: StageSequence, entries: Sequence[StageListEntry]
 ) -> StageList:
@@ -354,19 +439,20 @@ def _prune_unlisted_stages(project: Project) -> None:
     1.0.0 refuses a project with an entry of a stage it lacks, so one without values
     to protect must not stay.
     """
-
-    def has_values(entry: StageListEntry) -> bool:
-        key = STAGE_PARAMS_KEYS.get(entry.id, entry.id)
-        held = (project.stage_params, project.unlisted_params, project.new_page_params)
-        # Under the key of a built-in stage are the values of that stage.
-        is_own = key != entry.id or key not in STAGE_PARAMS_KEYS.values()
-        return is_own and any(values.get(key) for values in held)
-
     project.unlisted_stages = [
         entry
         for entry in project.known_stages[len(project.stages) :]
-        if missing_name(entry) is None or has_values(entry)
+        if missing_name(entry) is None or _has_values(project, entry)
     ]
+
+
+def _has_values(project: Project, entry: StageListEntry) -> bool:
+    """Tell whether a project stores values of a stage this version cannot run."""
+    key = STAGE_PARAMS_KEYS.get(entry.id, entry.id)
+    held = (project.stage_params, project.unlisted_params, project.new_page_params)
+    # Under the key of a built-in stage are the values of that stage.
+    is_own = key != entry.id or key not in STAGE_PARAMS_KEYS.values()
+    return is_own and any(values.get(key) for values in held)
 
 
 def _turned_scans(project: Project, stages: StageSequence) -> tuple[ImageId, ...]:
