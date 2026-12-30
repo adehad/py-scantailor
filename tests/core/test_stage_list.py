@@ -371,8 +371,8 @@ def test_a_proposed_list_tells_what_the_change_brings_and_leaves_the_project_alo
         ),
         (
             Effect.REFUSED,
-            "Rotated or trimmed scans: 1. Reset the rotation and the trim of each "
-            "before removing Fix Orientation.",
+            "Rotated or trimmed scans: 1. Add Fix Orientation back, or "
+            "reset their rotation and trim.",
         ),
         (
             Effect.LOST,

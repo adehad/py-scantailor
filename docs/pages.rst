@@ -56,6 +56,11 @@ Keyboard
    * - :kbd:`O` :kbd:`E` :kbd:`N` :kbd:`V` :kbd:`K` :kbd:`P`
      - Fix Orientation, Split Pages, Deskew, Select Content, Margins and Output,
        wherever they are in the stage list.
+   * - :kbd:`Alt+Up`, :kbd:`Alt+Down`, :kbd:`Delete`
+     - In the stage list, move the selected stage or leave it out. See
+       :ref:`changing-the-stage-list`.
+   * - :kbd:`Ctrl+Z`
+     - Takes back the last change of the stage list.
    * - :kbd:`+`, :kbd:`-`, mouse wheel
      - Zoom the page view. :kbd:`0` fits it to the window.
    * - :kbd:`F5`

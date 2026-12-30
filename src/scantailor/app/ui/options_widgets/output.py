@@ -405,6 +405,8 @@ class OptionsWidget(QWidget):
 
     Carries ``page_id`` (:class:`~scantailor.core.models.PageId`).
     """
+    edit_held = Signal()
+    """Emitted when an edit is stored whose :attr:`params_changed` comes later."""
     apply_group_requested = Signal(object)
     """Emitted when the user clicks the "Apply to..." button of an option group.
 
@@ -1975,6 +1977,7 @@ class OptionsWidget(QWidget):
         if delayed:
             self._pending_page_id = page_id
             self._reload_timer.start()
+            self.edit_held.emit()
         else:
             self._reload_timer.stop()
             self._pending_page_id = None
@@ -2326,3 +2329,4 @@ class OptionsWidget(QWidget):
             self._held_depth = (page_id, params.depth_perception)
         self._filter.set_params(page_id, params.with_depth_perception(depth))
         self.depth_perception_changed.emit(depth)
+        self.edit_held.emit()

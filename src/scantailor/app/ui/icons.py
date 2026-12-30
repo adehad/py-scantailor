@@ -13,7 +13,7 @@ the icon is disabled. A whole glyph can be tinted with a semantic colour.
 import dataclasses
 import functools
 from collections.abc import Callable
-from typing import Literal, cast
+from typing import Literal, cast, get_args
 
 from loguru import logger
 from PySide6 import QtCore, QtGui, QtSvg, QtWidgets
@@ -31,8 +31,8 @@ _RESOURCE_FOLDERS = (":/icons/lucide/", ":/icons/custom/")
 _CURRENT_COLOR = b"currentColor"
 _POSITIVE_MARK = b"#008a1a"
 
-Tint = Literal["danger", "accent"]
-_TINTS = ("danger", "accent")
+Tint = Literal["accent", "positive", "warning", "danger"]
+_TINTS = get_args(Tint)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -40,23 +40,28 @@ class SemanticColors:
     """Colours for glyph parts that carry meaning rather than following the text."""
 
     positive: QtGui.QColor
-    """Replaces the ``#008a1a`` stroke of custom glyphs."""
+    """Replaces the ``#008a1a`` stroke of custom glyphs, or tints a whole glyph."""
+    warning: QtGui.QColor
+    """Tints a whole glyph with ``tint="warning"``."""
     danger: QtGui.QColor
     """Tints a whole glyph with ``tint="danger"``."""
 
 
-_semantic = SemanticColors(QtGui.QColor("#008a1a"), QtGui.QColor("#d92d20"))
+_semantic = SemanticColors(
+    positive=QtGui.QColor("#008a1a"),
+    warning=QtGui.QColor("#c25e00"),
+    danger=QtGui.QColor("#d92d20"),
+)
 
 
-def set_semantic_colors(positive: QtGui.QColor, danger: QtGui.QColor) -> None:
+def set_semantic_colors(colors: SemanticColors) -> None:
     """Choose the semantic glyph colours for the current colour scheme.
 
     Args:
-        positive (QtGui.QColor): Colour for positive accents.
-        danger (QtGui.QColor): Colour for destructive actions.
+        colors (SemanticColors): The colours.
     """
     global _semantic
-    _semantic = SemanticColors(QtGui.QColor(positive), QtGui.QColor(danger))
+    _semantic = colors
 
 
 @functools.cache
@@ -129,11 +134,9 @@ def mode_color(mode: QtGui.QIcon.Mode, tint: Tint | None = None) -> QtGui.QColor
     role = QtGui.QPalette.ColorRole
     if mode == QtGui.QIcon.Mode.Disabled:
         return palette.color(QtGui.QPalette.ColorGroup.Disabled, role.ButtonText)
-    if tint == "danger":
-        return QtGui.QColor(_semantic.danger)
-    if tint == "accent":
-        return palette.color(role.Accent)
-    if mode == QtGui.QIcon.Mode.Active:
+    if tint is not None and tint != "accent":
+        return QtGui.QColor(getattr(_semantic, tint))
+    if tint == "accent" or mode == QtGui.QIcon.Mode.Active:
         return palette.color(role.Accent)
     if mode == QtGui.QIcon.Mode.Selected:
         return palette.color(role.HighlightedText)

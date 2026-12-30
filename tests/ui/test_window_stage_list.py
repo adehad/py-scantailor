@@ -14,21 +14,26 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from scantailor.app.ui import MainWindow as main_window_module
 from scantailor.app.ui import batch_runner
 from scantailor.app.ui.dialogs.pdf_export import PdfExportDialog
+from scantailor.app.ui.dialogs.stage_list_question import StageListQuestion
 from scantailor.app.ui.MainWindow import MainWindowManager
 from scantailor.app.ui.page_renderer import thumbnail_file_digest
+from scantailor.app.ui.stage_list_change import ChangeKind, StageListChange
 from scantailor.cli.run import run_project
 from scantailor.core import pipeline
 from scantailor.core.default_params import DefaultParams, FixOrientationDefaults
 from scantailor.core.image_io import list_image_pages
 from scantailor.core.models import Margins, OrthogonalRotation, SubPage
-from scantailor.core.project import Project, StageListEntry
+from scantailor.core.project import Project, StageListEntry, StageParamsEntry
 from scantailor.core.stage_findings import Finding, Rule, StageListError
-from scantailor.core.stage_list import restore_settings
+from scantailor.core.stage_list import copy_with_settings, restore_settings
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.core.stages import Stage
+from scantailor.filters.output.params import DistortionModelSpec
 from scantailor.filters.page_layout.params import ContentSize
 from scantailor.filters.page_layout.params import Params as MarginsParams
 from scantailor.filters.select_content.content_box import ContentBox
+from scantailor.filters.select_content.detection import ContentDetectionMode
+from scantailor.filters.select_content.params import Params as SelectContentParams
 from tests.core.dark_pages import printed_page
 from tests.ui.conftest import RENDER_TIMEOUT_MS, DialogFactory, settle
 
@@ -144,7 +149,7 @@ def test_a_letter_belongs_to_its_stage_wherever_that_is_in_the_list(open_project
     assert window.filterList.currentIndex().row() == 2
 
 
-def test_a_missing_stage_and_those_that_wait_for_it_cannot_be_selected_and_say_why(
+def test_a_missing_stage_and_those_that_wait_for_it_say_why_when_selected(
     open_project,
 ):
     window = open_project(_with_unknown_stage(3))
@@ -154,11 +159,14 @@ def test_a_missing_stage_and_those_that_wait_for_it_cannot_be_selected_and_say_w
         for row in range(model.rowCount())
     ]
 
-    window.switchFilter3()
-    window.switchFilter4()
-    window.switchFilter5()
+    texts = []
+    for row in (3, 4):
+        window._select_stage_row(row)
+        assert window.current_stage is None
+        assert window.imageFrameLayout.currentWidget() is window.not_ready_widget
+        texts.append(window.not_ready_widget.text())
 
-    assert window.current_stage == FilterStage.DESKEW
+    assert texts == tips[3:5]
     assert _rows(window)[3:5] == ["text recognition", "Select Content"]
     assert tips[:3] == [None] * 3
     assert "cannot run" in tips[3]
@@ -598,3 +606,401 @@ def test_the_window_writes_the_files_the_command_line_writes(
     _show(window, FilterStage.OUTPUT)
     shown = window._panels._stage_image
     assert (shown.shape[1], shown.shape[0]) == ours.size
+
+
+@pytest.fixture
+def questions(main_window: MainWindowManager) -> list[StageListQuestion]:
+    """Collect the questions about a change of the list, answered with yes."""
+    asked: list[StageListQuestion] = []
+    main_window.stage_list_prompt = lambda *args: (
+        asked.append(StageListQuestion(*args)) or True
+    )
+    return asked
+
+
+def _texts(question: QtWidgets.QWidget) -> list[str]:
+    return [label.text() for label in question.findChildren(QtWidgets.QLabel)]
+
+
+def _state(window: MainWindowManager) -> tuple[str, bool]:
+    return window._state_snapshot(), window.modified
+
+
+def _select(window: MainWindowManager, stage: FilterStage) -> None:
+    window._select_stage(stage)
+    settle(window)
+
+
+def test_a_move_says_how_many_pages_change_and_can_be_undone_and_made_again(
+    open_project, questions
+):
+    window = open_project(_entries(*DEFAULT))
+    _select(window, FilterStage.PAGE_LAYOUT)
+    _select(window, FilterStage.SELECT_CONTENT)
+    assert window.save_project()
+    before = _state(window)
+
+    window.filterList.up_button.click()
+    settle(window)
+
+    (question,) = questions
+    texts = _texts(question)
+    assert texts[0] == "Move Select Content?"
+    assert texts[texts.index("Pages that change") + 1] == "up to 1"
+    filled = [
+        button
+        for button in question.findChildren(QtWidgets.QPushButton)
+        if button.isDefault()
+    ]
+    assert [button.text() for button in filled] == ["Move"]
+    assert _rows(window)[2:4] == ["Select Content", "Deskew"]
+    assert window.current_stage == FilterStage.SELECT_CONTENT
+    assert "Select Content moved." in window.message_bar.label.text()
+    after = _state(window)
+    assert after != before
+
+    window.message_bar.action_button.click()
+    settle(window)
+    assert _state(window) == before
+    assert _rows(window)[2:4] == ["Deskew", "Select Content"]
+
+    window.actionRedo.trigger()
+    settle(window)
+    assert _state(window) == after
+    assert _rows(window)[2:4] == ["Select Content", "Deskew"]
+
+
+def test_a_change_the_user_declines_changes_nothing(open_project, questions):
+    window = open_project(_entries(*DEFAULT))
+    _select(window, FilterStage.SELECT_CONTENT)
+    before = _state(window)
+    window.stage_list_prompt = lambda *_args: False
+
+    window.filterList.up_button.click()
+    window.filterList.leave_out_button.click()
+    settle(window)
+
+    assert _state(window) == before
+    assert _rows(window)[2:4] == ["Deskew", "Select Content"]
+    assert not window.message_bar.isVisible()
+
+
+def test_a_question_does_not_stay_in_the_window_once_answered(
+    open_project, monkeypatch
+):
+    asked = []
+    monkeypatch.setattr(StageListQuestion, "exec", lambda self: asked.append(1) or 0)
+    window = open_project(_entries(*DEFAULT))
+    _show(window, FilterStage.PAGE_LAYOUT)
+
+    window.filterList.leave_out_button.click()
+    QtCore.QCoreApplication.sendPostedEvents(
+        None, QtCore.QEvent.Type.DeferredDelete.value
+    )
+
+    assert asked == [1]
+    assert window.ui.findChildren(StageListQuestion) == []
+
+
+def test_a_change_that_alters_no_page_asks_nothing(open_project, questions):
+    window = open_project(_entries(*CONTENT_FIRST))
+    _select(window, FilterStage.OUTPUT)
+    _select(window, FilterStage.PAGE_LAYOUT)
+
+    window.filterList.up_button.click()
+    settle(window)
+
+    assert questions == []
+    assert _rows(window)[2:5] == ["Select Content", "Margins", "Deskew"]
+    assert window.message_bar.label.text() == (
+        "Margins moved. Margins runs after Deskew."
+    )
+
+
+def test_a_refused_change_says_why_without_a_question(open_project, questions):
+    window = open_project(_entries(*DEFAULT))
+    before = _state(window)
+    entries = _entries(*DEFAULT[1:4], DEFAULT[0], *DEFAULT[4:])
+    change = StageListChange(ChangeKind.MOVE, DEFAULT[0].named, entries)
+
+    window.filterList.change_requested.emit(change)
+
+    assert questions == []
+    assert _state(window) == before
+    assert window.message_bar.label.text() == (
+        "Split Pages needs the turn from Fix Orientation, which is further down. "
+        "Move Split Pages below Fix Orientation."
+    )
+    assert not window.message_bar.action_button.isVisible()
+
+
+def test_a_change_that_would_move_boxes_is_refused_without_offering_a_reset(
+    open_project, questions
+):
+    newer = StageListEntry(id=pipeline.deskew.id, version=2)
+    window = open_project([*_entries(*DEFAULT[:2]), newer, *_entries(*DEFAULT[3:])])
+    drawn = SelectContentParams(
+        content_box=ContentBox(x=150, y=200, width=600, height=900),
+        content_detection_mode=ContentDetectionMode.MANUAL,
+    )
+    window.stages.select_content_filter.set_params(window.pages()[0], drawn)
+    listed = window.project.stages
+    window._select_stage_row(2)
+
+    window.filterList.leave_out_button.click()
+
+    assert questions == []
+    assert window.project.stages == listed
+    assert window.message_bar.label.text() == (
+        "Scans whose content boxes would move: 1. This version cannot read the "
+        "settings of Deskew, version 2, which the place of a box depends on."
+    )
+
+
+def test_leaving_fix_orientation_out_resets_the_turned_scans_in_one_step(
+    open_project, questions
+):
+    window = open_project(_entries(*DEFAULT))
+    scan = window.project.images[0].id
+    turned = OrthogonalRotation(degrees=90)
+    window.stages.fix_orientation_filter.set_rotation(scan, turned)
+    _select(window, FilterStage.PAGE_SPLIT)
+    _select(window, FilterStage.FIX_ORIENTATION)
+    assert window.save_project()
+    before = _state(window)
+
+    window.filterList.leave_out_button.click()
+    settle(window)
+
+    texts = _texts(questions[0])
+    assert texts[texts.index("Scans that are reset") + 1] == "1"
+    assert _rows(window)[0] == "Split Pages"
+    reset = window.stages.fix_orientation_filter.get_rotation(scan)
+    assert reset == OrthogonalRotation()
+    assert window.imageFrameLayout.currentWidget() is window._panels.view
+
+    window.actionUndo.trigger()
+    settle(window)
+    assert _state(window) == before
+    assert window.stages.fix_orientation_filter.get_rotation(scan) == turned
+
+
+def test_turned_scans_can_be_reset_where_fix_orientation_is_out_of_the_list(
+    open_project,
+):
+    window = open_project(_entries(*_without(pipeline.fix_orientation)))
+    scan = window.project.images[0].id
+    window.stages.fix_orientation_filter.set_rotation(
+        scan, OrthogonalRotation(degrees=90)
+    )
+    window._recheck_stage_list()
+    settle(window)
+    button = window.not_ready_widget.reset_button
+    assert button.isVisibleTo(window.not_ready_widget)
+
+    button.click()
+    settle(window)
+    assert window.imageFrameLayout.currentWidget() is window._panels.view
+
+    window.actionUndo.trigger()
+    settle(window)
+    assert window.imageFrameLayout.currentWidget() is window.not_ready_widget
+
+
+def test_an_edit_ends_the_offer_to_undo_as_undo_would_take_it_back_too(
+    open_project, questions
+):
+    window = open_project(_entries(*DEFAULT))
+    _select(window, FilterStage.SELECT_CONTENT)
+    window.filterList.up_button.click()
+    settle(window)
+    assert window.actionUndo.isEnabled()
+
+    window._panels._on_content_rect_set(QtCore.QRectF(150, 200, 600, 900))
+    settle(window)
+
+    assert not window.actionUndo.isEnabled()
+    assert not window.message_bar.isVisible()
+
+
+def _edit_zones(window: MainWindowManager) -> None:
+    window._panels.view.zones_changed.emit()
+
+
+def _bend_page(window: MainWindowManager) -> None:
+    edges = DistortionModelSpec(top=((0, 0), (90, 5)), bottom=((0, 90), (90, 90)))
+    window._panels.view.distortion_model_changed.emit(edges)
+
+
+def _move_depth_on_the_dewarping_tab(window: MainWindowManager) -> None:
+    options = window._panels.options
+    options.set_dewarping_tab_active(True)
+    options._depth_slider.setValue(options._depth_slider.value() + 1)
+
+
+EDITS: tuple[tuple[FilterStage, Callable[[MainWindowManager], object]], ...] = (
+    (
+        FilterStage.FIX_ORIENTATION,
+        lambda window: window._panels.options._trim_enabled_check.toggle(),
+    ),
+    (
+        FilterStage.DESKEW,
+        lambda window: window._panels.options._auto_oblique_check.toggle(),
+    ),
+    (
+        FilterStage.PAGE_LAYOUT,
+        lambda window: window.apply_to_pages(
+            FilterStage.PAGE_LAYOUT, window.pages(), part="margins"
+        ),
+    ),
+    (FilterStage.OUTPUT, _edit_zones),
+    (FilterStage.OUTPUT, _bend_page),
+    (FilterStage.OUTPUT, _move_depth_on_the_dewarping_tab),
+    (
+        FilterStage.OUTPUT,
+        lambda window: window._panels.options._window_size_spinbox.stepUp(),
+    ),
+    (FilterStage.OUTPUT, lambda window: window.toggleTwoPageSpreadReadingOrder()),
+    (
+        FilterStage.OUTPUT,
+        lambda window: (
+            window.save_project() and window.open_project_file(Path(window.projectFile))
+        ),
+    ),
+)
+"""What stores something in the project, each with the stage it is done at."""
+
+
+def test_whatever_stores_an_edit_ends_the_offer_to_undo_at_once(open_project):
+    window = open_project(_entries(*DEFAULT))
+
+    kept = []
+    for number, (stage, edit) in enumerate(EDITS):
+        _select(window, stage)
+        window._undo.offer(copy_with_settings(window.project, window.stages))
+        edit(window)
+        if window._undo.step is not None:
+            kept.append(number)
+    settle(window)
+
+    assert kept == []
+
+
+def test_the_start_of_a_batch_ends_the_offer_to_undo(open_project, monkeypatch):
+    window = open_project(_entries(*DEFAULT))
+    _select(window, FilterStage.OUTPUT)
+    window._undo.offer(copy_with_settings(window.project, window.stages))
+    monkeypatch.setattr(window.batch_runner, "start", lambda *_args, **_options: None)
+
+    window.startBatchProcessing()
+
+    assert not window.actionUndo.isEnabled()
+
+
+def test_undo_in_a_text_field_leaves_the_stage_list_alone(
+    open_project, questions, qtbot
+):
+    window = open_project(_entries(*DEFAULT))
+    _select(window, FilterStage.PAGE_LAYOUT)
+    window.filterList.up_button.click()
+    settle(window)
+    moved = _rows(window)
+    field = window._panels.options._top_spinbox
+    field.setFocus()
+    control = QtCore.Qt.KeyboardModifier.ControlModifier
+
+    qtbot.keyClick(field, QtCore.Qt.Key.Key_Z, control)
+    assert _rows(window) == moved
+    assert window.actionUndo.isEnabled()
+
+    qtbot.keyClick(window.filterList, QtCore.Qt.Key.Key_Z, control)
+    settle(window)
+    assert _rows(window) != moved
+
+
+def test_a_stage_left_out_is_offered_below_the_list_and_returns_to_its_place(
+    open_project, questions, qtbot
+):
+    window = open_project(_entries(*DEFAULT))
+    assert not window.left_out_stages.isVisibleTo(window.ui)
+    _select(window, FilterStage.DESKEW)
+
+    window.filterList.leave_out_button.click()
+    settle(window)
+
+    assert "Pages keep their skew." in _texts(questions[0])
+    (button,) = window.left_out_stages.buttons
+    assert button.accessibleName() == "Add Deskew back"
+    button.setFocus()
+    qtbot.keyClick(button, QtCore.Qt.Key.Key_Space)
+    settle(window)
+    assert window.project.stages == _entries(*DEFAULT)
+    assert not window.left_out_stages.isVisibleTo(window.ui)
+    assert window.current_stage == FilterStage.DESKEW
+    assert window.filterList.hasFocus()
+    qtbot.keyClick(window.filterList, QtCore.Qt.Key.Key_Delete)
+    settle(window)
+    assert window.current_stage == FilterStage.SELECT_CONTENT
+
+    window.message_bar.action_button.setFocus()
+    qtbot.keyClick(window.message_bar.action_button, QtCore.Qt.Key.Key_Space)
+    settle(window)
+
+    assert window.current_stage == FilterStage.DESKEW
+    assert window.filterList.hasFocus()
+
+
+def test_a_stage_this_version_lacks_can_be_left_out_and_added_back(
+    open_project, questions
+):
+    window = open_project(_with_unknown_stage(5, writes=("measurement/words",)))
+    listed = window.project.stages
+    page = window.pages()[0]
+    words = StageParamsEntry(page=page, params={"words": 3})
+    window.project.unlisted_params["st-text-recognition"] = [words]
+    window._select_stage_row(5)
+
+    window.filterList.leave_out_button.click()
+    settle(window)
+
+    assert questions[0].windowTitle() == "Leave Out text recognition"
+    assert "Its settings stay in the project." in _texts(questions[0])
+    (button,) = window.left_out_stages.buttons
+    button.click()
+    settle(window)
+    assert sorted(window.project.stages, key=str) == sorted(listed, key=str)
+    assert window.current_stage is None
+
+
+def test_a_list_without_output_says_that_nothing_writes_the_page(
+    open_project, questions
+):
+    window = open_project(_entries(*DEFAULT))
+    _select(window, FilterStage.OUTPUT)
+
+    window.filterList.leave_out_button.click()
+    settle(window)
+
+    assert "No stage writes the page, so there is nothing to export." in _texts(
+        questions[0]
+    )
+    assert _rows(window)[-1] == "Margins"
+
+
+def test_boxes_reach_the_stages_below_a_missing_one_that_was_selected_on_the_way(
+    open_project, monkeypatch
+):
+    listed = _with_unknown_stage(4, writes=("measurement/words",))
+    window = open_project(listed)
+    _select(window, FilterStage.SELECT_CONTENT)
+    passed = []
+    monkeypatch.setattr(
+        main_window_module.propagation,
+        "propagate_content_boxes",
+        lambda *_args: passed.append(True),
+    )
+
+    window._select_stage_row(4)
+    _select(window, FilterStage.PAGE_LAYOUT)
+
+    assert passed == [True]

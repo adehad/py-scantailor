@@ -1668,6 +1668,21 @@
     </message>
 </context>
 <context>
+    <name>LeftOutStages</name>
+    <message>
+        <location filename="../app/ui/widgets/left_out_stages.py" line="51"/>
+        <source>Left out</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Weggelassen</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/widgets/left_out_stages.py" line="62"/>
+        <source>Add {stage} back</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>„{stage}“ wieder hinzufügen</translation>
+    </message>
+</context>
+<context>
     <name>LoadFileTask</name>
     <message>
         <location filename="../app/ui/widgets/error_widget.py" line="77"/>
@@ -2317,6 +2332,69 @@ Jetzt verarbeiten? Exportieren Sie das PDF nach Abschluss der Verarbeitung erneu
         <source>Apply Deskew</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Geraderichten anwenden</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1361"/>
+        <source>{stage} moved.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>„{stage}“ verschoben.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1362"/>
+        <source>{stage} left out.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>„{stage}“ weggelassen.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1363"/>
+        <source>{stage} added.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>„{stage}“ hinzugefügt.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1386"/>
+        <source>Rotation and trim reset. Scans: {count}.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Drehung und Beschnitt zurückgesetzt. Scans: {count}.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1437"/>
+        <source>Undo</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Rückgängig</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1437"/>
+        <source>Redo</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wiederholen</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1454"/>
+        <source>Change undone.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Änderung rückgängig gemacht.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1454"/>
+        <source>Change made again.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Änderung wiederholt.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="2277"/>
+        <source>Reset Rotation and Trim</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Drehung und Beschnitt zurücksetzen</translation>
+    </message>
+</context>
+<context>
+    <name>MessageBar</name>
+    <message>
+        <location filename="../app/ui/widgets/message_card.py" line="120"/>
+        <source>Close</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Schließen</translation>
     </message>
 </context>
 <context>
@@ -3362,139 +3440,133 @@ Sie sollten sie aus dem Projekt entfernen.</translation>
 <context>
     <name>StageFinding</name>
     <message>
-        <location filename="../core/stage_findings.py" line="158"/>
+        <location filename="../core/stage_findings.py" line="168"/>
         <source>The stage list is empty.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Die Liste der Schritte ist leer.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="159"/>
+        <location filename="../core/stage_findings.py" line="169"/>
         <source>{stage} is in the list twice.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>„{stage}“ steht zweimal in der Liste.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="162"/>
+        <location filename="../core/stage_findings.py" line="172"/>
         <source>{stage} cannot take {detail} from itself.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>„{stage}“ kann nicht von sich selbst lesen: {detail}.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="165"/>
+        <location filename="../core/stage_findings.py" line="175"/>
         <source>{stage} needs {detail} from {other}, which is not in the list.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>„{stage}“ benötigt ein Ergebnis von „{other}“: {detail}. Dieser Schritt ist nicht in der Liste.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="169"/>
+        <location filename="../core/stage_findings.py" line="179"/>
         <source>{stage} asks {other} for {detail}, which {other} does not offer.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>„{stage}“ erwartet von „{other}“ ein Ergebnis, das dieser Schritt nicht liefert: {detail}.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="173"/>
+        <location filename="../core/stage_findings.py" line="183"/>
         <source>{stage} needs {detail}, which no stage in the list provides.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>„{stage}“ benötigt ein Ergebnis, das kein Schritt der Liste liefert: {detail}.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="177"/>
+        <location filename="../core/stage_findings.py" line="187"/>
         <source>{stage} works on a page, and {other} below it works on a scan. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>„{stage}“ arbeitet mit einer Seite, „{other}“ darunter mit einem Scan. Verschieben Sie „{stage}“ unter „{other}“.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="182"/>
+        <location filename="../core/stage_findings.py" line="192"/>
         <source>{stage} needs {detail} from {other}, which is further down. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>„{stage}“ benötigt ein Ergebnis von „{other}“ weiter unten: {detail}. Verschieben Sie „{stage}“ unter „{other}“.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="187"/>
+        <location filename="../core/stage_findings.py" line="197"/>
         <source>{other} changes the page, and {stage} above it has already written the page. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>„{other}“ ändert die Seite, aber „{stage}“ darüber hat sie bereits geschrieben. Verschieben Sie „{stage}“ unter „{other}“.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="192"/>
+        <location filename="../core/stage_findings.py" line="202"/>
         <source>{stage} changes the scan, and {other} below it still sets up the page. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>„{stage}“ ändert den Scan, aber „{other}“ darunter richtet die Seite noch ein. Verschieben Sie „{stage}“ unter „{other}“.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="197"/>
-        <source>Rotated or trimmed scans: {count}. Reset the rotation and the trim of each before removing {stage}.</source>
-        <extracomment>Machine draft, pending native review.</extracomment>
-        <translation>Gedrehte oder beschnittene Scans: {count}. Setzen Sie Drehung und Beschnitt bei jedem zurück, bevor Sie „{stage}“ entfernen.</translation>
-    </message>
-    <message>
-        <location filename="../core/stage_findings.py" line="202"/>
+        <location filename="../core/stage_findings.py" line="212"/>
         <source>This version does not have the stage &quot;{stage}&quot;.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Diese Version hat den Schritt „{stage}“ nicht.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="205"/>
+        <location filename="../core/stage_findings.py" line="215"/>
         <source>The pipeline cannot run {stage}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>„{stage}“ kann nicht ausgeführt werden.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="208"/>
+        <location filename="../core/stage_findings.py" line="218"/>
         <source>The project does not have the stage {stage}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Das Projekt enthält den Schritt „{stage}“ nicht.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="211"/>
+        <location filename="../core/stage_findings.py" line="221"/>
         <source>The scan &quot;{scan}&quot; cannot be read, so its content boxes would move.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Der Scan „{scan}“ kann nicht gelesen werden, daher würden sich seine Inhaltsrahmen verschieben.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="215"/>
+        <location filename="../core/stage_findings.py" line="225"/>
         <source>Scans whose content boxes would move: {count}. This version cannot read the settings of {stage}, which the place of a box depends on.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Scans, deren Inhaltsrahmen sich verschieben würden: {count}. Diese Version kann die Einstellungen von „{stage}“ nicht lesen, von denen die Lage eines Rahmens abhängt.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="220"/>
+        <location filename="../core/stage_findings.py" line="230"/>
         <source>{stage} is above {other}. {detail}</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>„{stage}“ steht über „{other}“. {detail}</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="223"/>
+        <location filename="../core/stage_findings.py" line="233"/>
         <source>{stage} runs after {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>„{stage}“ läuft nach „{other}“.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="224"/>
+        <location filename="../core/stage_findings.py" line="234"/>
         <source>{stage} is left out. {detail}</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>„{stage}“ entfällt. {detail}</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="225"/>
+        <location filename="../core/stage_findings.py" line="235"/>
         <source>{stage} is the first stage already.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>„{stage}“ ist bereits der erste Schritt.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="228"/>
+        <location filename="../core/stage_findings.py" line="238"/>
         <source>{stage} is the last stage already.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>„{stage}“ ist bereits der letzte Schritt.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="231"/>
+        <location filename="../core/stage_findings.py" line="241"/>
         <source>{stage} has to stay below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>„{stage}“ muss unter „{other}“ bleiben.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="234"/>
+        <location filename="../core/stage_findings.py" line="244"/>
         <source>{stage} has to stay above {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>„{stage}“ muss über „{other}“ bleiben.</translation>
@@ -3584,31 +3656,136 @@ Sie sollten sie aus dem Projekt entfernen.</translation>
         <translation>Kein Schritt schreibt die Seite, daher gibt es nichts zu exportieren.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="154"/>
+        <location filename="../core/stage_findings.py" line="157"/>
         <source>Its settings stay in the project.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Seine Einstellungen bleiben im Projekt.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="158"/>
+        <location filename="../core/stage_findings.py" line="161"/>
         <source>The project has no settings of it, so you cannot add it back in this version.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Das Projekt hat keine Einstellungen dafür, daher können Sie ihn in dieser Version nicht wieder hinzufügen.</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="207"/>
+        <source>Rotated or trimmed scans: {count}. Add {stage} back, or reset their rotation and trim.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Gedrehte oder beschnittene Scans: {count}. Fügen Sie „{stage}“ wieder hinzu, oder setzen Sie Drehung und Beschnitt zurück.</translation>
     </message>
 </context>
 <context>
     <name>StageListModel</name>
     <message>
-        <location filename="../app/ui/widgets/stage_list_view.py" line="145"/>
+        <location filename="../app/ui/stage_texts.py" line="145"/>
         <source>This stage waits for &quot;{stage}&quot;, which this version does not have.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Dieser Schritt wartet auf „{stage}“. Diesen Schritt gibt es in dieser Version nicht.</translation>
     </message>
     <message>
-        <location filename="../app/ui/widgets/stage_list_view.py" line="151"/>
+        <location filename="../app/ui/stage_texts.py" line="151"/>
         <source>This version cannot run this stage. Its settings stay in the project.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Diese Version kann diesen Schritt nicht ausführen. Seine Einstellungen bleiben im Projekt.</translation>
+    </message>
+</context>
+<context>
+    <name>StageListQuestion</name>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="43"/>
+        <source>Move {stage}?</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>„{stage}“ verschieben?</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="43"/>
+        <source>Move</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Verschieben</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="44"/>
+        <source>Leave out {stage}?</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>„{stage}“ weglassen?</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="44"/>
+        <source>Leave Out</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Weglassen</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="45"/>
+        <source>Add {stage} back?</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>„{stage}“ wieder hinzufügen?</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="45"/>
+        <source>Add</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Hinzufügen</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="48"/>
+        <source>Reset and Leave Out</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Zurücksetzen und weglassen</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="64"/>
+        <source>Some scans are rotated or trimmed. They go back to how they were scanned.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Einige Scans sind gedreht oder beschnitten. Sie werden wieder so, wie sie gescannt wurden.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="81"/>
+        <source>A scan that is not split yet counts as one page.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ein noch nicht geteilter Scan zählt als eine Seite.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="102"/>
+        <source>up to {count}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>bis zu {count}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="107"/>
+        <source>Scans that are reset</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Scans, die zurückgesetzt werden</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="108"/>
+        <source>Pages that change</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Seiten, die sich ändern</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="110"/>
+        <source>Finished pages the next batch renders again</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Fertige Seiten, die der nächste Stapel neu erzeugt</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="45"/>
+        <source>Move {stage}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>„{stage}“ verschieben</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="50"/>
+        <source>Leave Out {stage}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>„{stage}“ weglassen</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="55"/>
+        <source>Add {stage}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>„{stage}“ hinzufügen</translation>
     </message>
 </context>
 <context>
@@ -3617,6 +3794,24 @@ Sie sollten sie aus dem Projekt entfernen.</translation>
         <location filename="../app/ui/widgets/stage_list_view.py" line="240"/>
         <source>Launch batch processing</source>
         <translation>Stapelverarbeitung starten</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="558"/>
+        <source>Move up</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Nach oben</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="558"/>
+        <source>Move down</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Nach unten</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="565"/>
+        <source>Leave out {stage}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>„{stage}“ weglassen</translation>
     </message>
 </context>
 <context>

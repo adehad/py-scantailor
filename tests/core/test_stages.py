@@ -439,8 +439,8 @@ def test_fix_orientation_cannot_be_dropped_while_a_scan_is_turned_or_trimmed():
     refusals = stages.plan(dropped, turned_scans=TURNED).refusals
     assert _told(refusals) == (
         (
-            "Rotated or trimmed scans: 2. Reset the rotation and the trim of each "
-            "before removing Fix Orientation.",
+            "Rotated or trimmed scans: 2. Add Fix Orientation back, or "
+            "reset their rotation and trim.",
             (FIX_ORIENTATION.id,),
         ),
     )

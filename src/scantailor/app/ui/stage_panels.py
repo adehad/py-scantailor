@@ -298,6 +298,10 @@ class StagePanels(QtCore.QObject):
     """The user changed a stage-wide value, which alone does not alter the
     shown page.
     """
+    edit_held = QtCore.Signal()
+    """An edit of the current page is stored, and is reported again once the page is to
+    show it.
+    """
     other_page_edited = QtCore.Signal(object)
     """An edit held back until the user moved on was stored for a page that is no longer
     shown.
@@ -501,6 +505,7 @@ class StagePanels(QtCore.QObject):
             case FilterStage.OUTPUT:
                 widget = output.OptionsWidget(sequence.output_filter)
                 widget.params_changed.connect(self._on_output_params_changed)
+                widget.edit_held.connect(self.edit_held)
         install_help_icons(widget)
         return widget
 

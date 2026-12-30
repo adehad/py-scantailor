@@ -1783,6 +1783,21 @@
     </message>
 </context>
 <context>
+    <name>LeftOutStages</name>
+    <message>
+        <location filename="../app/ui/widgets/left_out_stages.py" line="51"/>
+        <source>Left out</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>뺀 단계</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/widgets/left_out_stages.py" line="62"/>
+        <source>Add {stage} back</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>“{stage}” 단계 다시 추가</translation>
+    </message>
+</context>
+<context>
     <name>LoadFileTask</name>
     <message>
         <location filename="../app/ui/widgets/error_widget.py" line="77"/>
@@ -2432,6 +2447,69 @@ Process them now? Export the PDF again once processing is done.</source>
         <source>Apply Deskew</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>기울기 보정 적용하기</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1361"/>
+        <source>{stage} moved.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>“{stage}” 단계를 옮겼습니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1362"/>
+        <source>{stage} left out.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>“{stage}” 단계를 뺐습니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1363"/>
+        <source>{stage} added.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>“{stage}” 단계를 추가했습니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1386"/>
+        <source>Rotation and trim reset. Scans: {count}.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>회전과 트림을 초기화했습니다. 스캔: {count}개.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1437"/>
+        <source>Undo</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>되돌리기</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1437"/>
+        <source>Redo</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>다시 실행</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1454"/>
+        <source>Change undone.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>변경을 되돌렸습니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="1454"/>
+        <source>Change made again.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>변경을 다시 적용했습니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="2277"/>
+        <source>Reset Rotation and Trim</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>회전과 트림 초기화</translation>
+    </message>
+</context>
+<context>
+    <name>MessageBar</name>
+    <message>
+        <location filename="../app/ui/widgets/message_card.py" line="120"/>
+        <source>Close</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>닫기</translation>
     </message>
 </context>
 <context>
@@ -4272,139 +4350,133 @@ You should remove them from the project.</source>
 <context>
     <name>StageFinding</name>
     <message>
-        <location filename="../core/stage_findings.py" line="158"/>
+        <location filename="../core/stage_findings.py" line="168"/>
         <source>The stage list is empty.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>단계 목록이 비어 있습니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="159"/>
+        <location filename="../core/stage_findings.py" line="169"/>
         <source>{stage} is in the list twice.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계가 목록에 두 번 있습니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="162"/>
+        <location filename="../core/stage_findings.py" line="172"/>
         <source>{stage} cannot take {detail} from itself.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계는 자신의 결과를 읽을 수 없습니다: {detail}.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="165"/>
+        <location filename="../core/stage_findings.py" line="175"/>
         <source>{stage} needs {detail} from {other}, which is not in the list.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계에는 “{other}” 단계의 결과가 필요합니다: {detail}. 그 단계가 목록에 없습니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="169"/>
+        <location filename="../core/stage_findings.py" line="179"/>
         <source>{stage} asks {other} for {detail}, which {other} does not offer.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계가 “{other}” 단계에 없는 결과를 요청합니다: {detail}.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="173"/>
+        <location filename="../core/stage_findings.py" line="183"/>
         <source>{stage} needs {detail}, which no stage in the list provides.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계에 필요한 결과를 만드는 단계가 목록에 없습니다: {detail}.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="177"/>
+        <location filename="../core/stage_findings.py" line="187"/>
         <source>{stage} works on a page, and {other} below it works on a scan. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계는 페이지를 처리하고, 아래의 “{other}” 단계는 스캔을 처리합니다. “{stage}” 단계를 “{other}” 단계 아래로 옮기세요.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="182"/>
+        <location filename="../core/stage_findings.py" line="192"/>
         <source>{stage} needs {detail} from {other}, which is further down. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계에는 더 아래에 있는 “{other}” 단계의 결과가 필요합니다: {detail}. “{stage}” 단계를 “{other}” 단계 아래로 옮기세요.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="187"/>
+        <location filename="../core/stage_findings.py" line="197"/>
         <source>{other} changes the page, and {stage} above it has already written the page. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{other}” 단계가 페이지를 바꾸지만 위의 “{stage}” 단계가 이미 페이지를 저장했습니다. “{stage}” 단계를 “{other}” 단계 아래로 옮기세요.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="192"/>
+        <location filename="../core/stage_findings.py" line="202"/>
         <source>{stage} changes the scan, and {other} below it still sets up the page. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계가 스캔을 바꾸지만 아래의 “{other}” 단계가 아직 페이지를 배치합니다. “{stage}” 단계를 “{other}” 단계 아래로 옮기세요.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="197"/>
-        <source>Rotated or trimmed scans: {count}. Reset the rotation and the trim of each before removing {stage}.</source>
-        <extracomment>Machine draft, pending native review.</extracomment>
-        <translation>회전하거나 트림한 스캔: {count}개. “{stage}” 단계를 제거하기 전에 각 스캔의 회전과 트림을 초기화하세요.</translation>
-    </message>
-    <message>
-        <location filename="../core/stage_findings.py" line="202"/>
+        <location filename="../core/stage_findings.py" line="212"/>
         <source>This version does not have the stage &quot;{stage}&quot;.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>이 버전에는 “{stage}” 단계가 없습니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="205"/>
+        <location filename="../core/stage_findings.py" line="215"/>
         <source>The pipeline cannot run {stage}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계를 실행할 수 없습니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="208"/>
+        <location filename="../core/stage_findings.py" line="218"/>
         <source>The project does not have the stage {stage}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>프로젝트에 “{stage}” 단계가 없습니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="211"/>
+        <location filename="../core/stage_findings.py" line="221"/>
         <source>The scan &quot;{scan}&quot; cannot be read, so its content boxes would move.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>스캔 “{scan}”을(를) 읽을 수 없어 내용 상자가 이동하게 됩니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="215"/>
+        <location filename="../core/stage_findings.py" line="225"/>
         <source>Scans whose content boxes would move: {count}. This version cannot read the settings of {stage}, which the place of a box depends on.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>내용 상자가 이동하게 될 스캔: {count}. 이 버전은 상자의 위치를 결정하는 “{stage}” 단계의 설정을 읽을 수 없습니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="220"/>
+        <location filename="../core/stage_findings.py" line="230"/>
         <source>{stage} is above {other}. {detail}</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계가 “{other}” 단계 위에 있습니다. {detail}</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="223"/>
+        <location filename="../core/stage_findings.py" line="233"/>
         <source>{stage} runs after {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계는 “{other}” 단계 다음에 실행됩니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="224"/>
+        <location filename="../core/stage_findings.py" line="234"/>
         <source>{stage} is left out. {detail}</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계를 뺍니다. {detail}</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="225"/>
+        <location filename="../core/stage_findings.py" line="235"/>
         <source>{stage} is the first stage already.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계는 이미 첫 단계입니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="228"/>
+        <location filename="../core/stage_findings.py" line="238"/>
         <source>{stage} is the last stage already.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계는 이미 마지막 단계입니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="231"/>
+        <location filename="../core/stage_findings.py" line="241"/>
         <source>{stage} has to stay below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계는 “{other}” 단계 아래에 있어야 합니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="234"/>
+        <location filename="../core/stage_findings.py" line="244"/>
         <source>{stage} has to stay above {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계는 “{other}” 단계 위에 있어야 합니다.</translation>
@@ -4494,31 +4566,136 @@ You should remove them from the project.</source>
         <translation>페이지를 저장하는 단계가 없어 내보낼 것이 없습니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="154"/>
+        <location filename="../core/stage_findings.py" line="157"/>
         <source>Its settings stay in the project.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>이 단계의 설정은 프로젝트에 남습니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="158"/>
+        <location filename="../core/stage_findings.py" line="161"/>
         <source>The project has no settings of it, so you cannot add it back in this version.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>프로젝트에 이 단계의 설정이 없으므로 이 버전에서는 다시 추가할 수 없습니다.</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="207"/>
+        <source>Rotated or trimmed scans: {count}. Add {stage} back, or reset their rotation and trim.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>회전하거나 트림한 스캔: {count}개. “{stage}” 단계를 다시 추가하거나 회전과 트림을 초기화하세요.</translation>
     </message>
 </context>
 <context>
     <name>StageListModel</name>
     <message>
-        <location filename="../app/ui/widgets/stage_list_view.py" line="145"/>
+        <location filename="../app/ui/stage_texts.py" line="145"/>
         <source>This stage waits for &quot;{stage}&quot;, which this version does not have.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>이 단계는 이 버전에 없는 &quot;{stage}&quot; 단계를 기다립니다.</translation>
     </message>
     <message>
-        <location filename="../app/ui/widgets/stage_list_view.py" line="151"/>
+        <location filename="../app/ui/stage_texts.py" line="151"/>
         <source>This version cannot run this stage. Its settings stay in the project.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>이 버전에서는 이 단계를 실행할 수 없습니다. 단계 설정은 프로젝트에 그대로 남습니다.</translation>
+    </message>
+</context>
+<context>
+    <name>StageListQuestion</name>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="43"/>
+        <source>Move {stage}?</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>“{stage}” 단계를 옮길까요?</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="43"/>
+        <source>Move</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>옮기기</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="44"/>
+        <source>Leave out {stage}?</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>“{stage}” 단계를 뺄까요?</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="44"/>
+        <source>Leave Out</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>빼기</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="45"/>
+        <source>Add {stage} back?</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>“{stage}” 단계를 다시 추가할까요?</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="45"/>
+        <source>Add</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>추가</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="48"/>
+        <source>Reset and Leave Out</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>초기화하고 빼기</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="64"/>
+        <source>Some scans are rotated or trimmed. They go back to how they were scanned.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>일부 스캔이 회전되었거나 트림되었습니다. 스캔한 그대로 되돌아갑니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="81"/>
+        <source>A scan that is not split yet counts as one page.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>아직 분할하지 않은 스캔은 한 페이지로 셉니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="102"/>
+        <source>up to {count}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>최대 {count}</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="107"/>
+        <source>Scans that are reset</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>초기화되는 스캔</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="108"/>
+        <source>Pages that change</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>바뀌는 페이지</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="110"/>
+        <source>Finished pages the next batch renders again</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>다음 일괄 처리에서 다시 만드는 완료된 페이지</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="45"/>
+        <source>Move {stage}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>“{stage}” 단계 옮기기</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="50"/>
+        <source>Leave Out {stage}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>“{stage}” 단계 빼기</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/dialogs/stage_list_question.py" line="55"/>
+        <source>Add {stage}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>“{stage}” 단계 추가</translation>
     </message>
 </context>
 <context>
@@ -4527,6 +4704,24 @@ You should remove them from the project.</source>
         <location filename="../app/ui/widgets/stage_list_view.py" line="240"/>
         <source>Launch batch processing</source>
         <translation>일괄 작업 실행하기</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="558"/>
+        <source>Move up</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>위로 이동</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="558"/>
+        <source>Move down</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>아래로 이동</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="565"/>
+        <source>Leave out {stage}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>“{stage}” 단계 빼기</translation>
     </message>
 </context>
 <context>

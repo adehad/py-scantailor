@@ -206,8 +206,8 @@ _WORDS: Final[dict[Rule, str]] = {
     ),
     Rule.SCANS_STAY_TURNED: QT_TRANSLATE_NOOP(
         "StageFinding",
-        "Rotated or trimmed scans: {count}. Reset the rotation and the trim of each "
-        "before removing {stage}.",
+        "Rotated or trimmed scans: {count}. Add {stage} back, or reset their rotation "
+        "and trim.",
     ),
     Rule.NOT_IN_THIS_VERSION: QT_TRANSLATE_NOOP(
         "StageFinding", 'This version does not have the stage "{stage}".'
