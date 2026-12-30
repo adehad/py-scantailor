@@ -1322,7 +1322,12 @@ def _turn_pixels(state: _PageState, turn: Turn, options: PipelineOptions) -> Non
     state.turn_source(lambda source: orient(source, turn.degrees), turn.degrees)
 
 
-@declared_stage(id="st-fix-orientation", name="Fix Orientation", scope=Scope.SCAN)
+@declared_stage(
+    id="st-fix-orientation",
+    name="Fix Orientation",
+    scope=Scope.SCAN,
+    left_out=QT_TRANSLATE_NOOP("StageFinding", "Scans stay as they were scanned."),
+)
 def fix_orientation(run: PageRun) -> Turn:
     """Return the turn and the trim stored for the page's scan.
 
@@ -1342,7 +1347,12 @@ def fix_orientation(run: PageRun) -> Turn:
     return Turn(degrees=rotation.degrees, trim=_polygon(trim_area))
 
 
-@declared_stage(id="st-split-pages", name="Split Pages", scope=Scope.SCAN)
+@declared_stage(
+    id="st-split-pages",
+    name="Split Pages",
+    scope=Scope.SCAN,
+    left_out=QT_TRANSLATE_NOOP("StageFinding", "Each scan becomes one page."),
+)
 def split_pages(run: PageRun, scan: ScanViews, turn: Turn | None) -> SplitLine:
     """Find or read the scan's layout and return this page's region of it."""
     state, page_id, detect = scan.state, run.page_id, run.detect
@@ -1412,7 +1422,12 @@ def _cutters_x(layout: PageLayout) -> list[tuple[float, float]]:
     return spans
 
 
-@declared_stage(id="st-deskew", name="Deskew", scope=Scope.PAGE)
+@declared_stage(
+    id="st-deskew",
+    name="Deskew",
+    scope=Scope.PAGE,
+    left_out=QT_TRANSLATE_NOOP("StageFinding", "Pages keep their skew."),
+)
 def deskew(run: PageRun, scan: ScanViews, turn: Turn | None) -> Skew:
     """Find or read the angles that straighten the page."""
     state, page_id, options, detect = scan.state, run.page_id, run.options, run.detect
@@ -1494,6 +1509,7 @@ def _outside_source_key(state: _PageState) -> tuple:
             ),
         ),
     ),
+    left_out=QT_TRANSLATE_NOOP("StageFinding", "The whole page counts as content."),
 )
 def select_content(run: PageRun, scan: ScanViews) -> ContentArea:
     """Find or read the page's boxes, in the view the stages above leave.
@@ -1600,7 +1616,14 @@ def _debug_select_content(
         )
 
 
-@declared_stage(id="st-margins", name="Margins", scope=Scope.PAGE)
+@declared_stage(
+    id="st-margins",
+    name="Margins",
+    scope=Scope.PAGE,
+    left_out=QT_TRANSLATE_NOOP(
+        "StageFinding", "Pages get no margins and keep their own sizes."
+    ),
+)
 def margins(run: PageRun, area: ContentArea | None) -> Sheet:
     """Lay the page out around its content.
 
@@ -1676,7 +1699,14 @@ def _as_content_rect(rect: Rect) -> ContentRect:
     return ContentRect(x=rect.x, y=rect.y, width=rect.width, height=rect.height)
 
 
-@declared_stage(id="st-output", name="Output", scope=Scope.PAGE)
+@declared_stage(
+    id="st-output",
+    name="Output",
+    scope=Scope.PAGE,
+    left_out=QT_TRANSLATE_NOOP(
+        "StageFinding", "No stage writes the page, so there is nothing to export."
+    ),
+)
 def output(
     run: PageRun, scan: ScanViews, selected: ContentArea | None, sheet: Sheet | None
 ) -> OutputPage:

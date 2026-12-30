@@ -13,7 +13,14 @@ from scantailor.core.default_params import (
     PageLayoutDefaults,
     apply_default_params,
 )
-from scantailor.core.models import Dpi, ImageId, Margins, PageId, SubPage
+from scantailor.core.models import (
+    Dpi,
+    ImageId,
+    Margins,
+    OrthogonalRotation,
+    PageId,
+    SubPage,
+)
 from scantailor.core.project import (
     ImageInfo,
     ImageMetadata,
@@ -23,10 +30,11 @@ from scantailor.core.project import (
 )
 from scantailor.core.project_migrations import SPLIT_PAGES, STAGE_PARAMS_KEYS
 from scantailor.core.propagation import seed_new_pages, set_page_count
-from scantailor.core.stage_findings import StageListError, in_words
+from scantailor.core.stage_findings import Effect, StageListError, in_words
 from scantailor.core.stage_list import (
     StageList,
     change_stage_list,
+    propose_stage_list,
     restore_settings,
     stages_of,
     store_settings,
@@ -313,6 +321,107 @@ def test_no_stage_runs_when_all_wait_or_the_order_is_refused(listed, refusal):
 
     assert in_words(*stage_list.refusals).endswith(refusal)
     assert stage_list.runnable == stage_list.order == ()
+
+
+def _proposed(
+    project: Project, listed: list[Stage | StageListEntry], stages: StageSequence
+) -> list[tuple[Effect, str]]:
+    """Return what a change to another list would bring, in words.
+
+    Args:
+        project (Project): The project.
+        listed (list[Stage | StageListEntry]): The proposed list.
+        stages (StageSequence): The project's settings.
+    """
+    entries = [e if isinstance(e, StageListEntry) else _entries(e)[0] for e in listed]
+    found = propose_stage_list(project, stages, entries).findings
+    return [(each.effect, in_words(each)) for each in found]
+
+
+def test_a_proposed_list_tells_what_the_change_brings_and_leaves_the_project_alone():
+    project = Project(stages=_entries(*_CONTENT_FIRST))
+    stages = StageSequence()
+    image = ImageId(file_path=Path("turned.png"))
+    project.add_image(image, ImageMetadata())
+    stages.fix_orientation_filter.set_rotation(image, OrthogonalRotation(degrees=90))
+    before = project.model_copy(deep=True)
+
+    assert _proposed(project, [_CONTENT, _OUTPUT, _DESKEW], stages) == [
+        (
+            Effect.REFUSED,
+            "Deskew changes the page, and Output above it has already written the "
+            "page. Move Output below Deskew.",
+        ),
+        (
+            Effect.REFUSED,
+            "Rotated or trimmed scans: 1. Reset the rotation and the trim of each "
+            "before removing Fix Orientation.",
+        ),
+        (
+            Effect.LOST,
+            "Fix Orientation is left out. Scans stay as they were scanned.",
+        ),
+        (Effect.LOST, "Split Pages is left out. Each scan becomes one page."),
+    ]
+    assert project == before
+
+
+@pytest.mark.parametrize(
+    ("missing", "listed", "found"),
+    [
+        (
+            _missing("dye", "pixels/scan"),
+            [_FIX, _missing("dye", "pixels/scan"), _MARGINS, _OUTPUT],
+            "dye changes the scan, and Margins below it still sets up the page. "
+            "Move dye below Margins.",
+        ),
+        (
+            _newer(_CONTENT),
+            [_FIX, _MARGINS, _CONTENT, _OUTPUT],
+            "Margins needs the content box from Select Content, version 2, which is "
+            "further down. Move Margins below Select Content, version 2.",
+        ),
+        (_SILENT, [_SILENT], 'This version does not have the stage "ocr".'),
+    ],
+    ids=["unknown", "newer", "nothing left to run"],
+)
+def test_a_stage_this_version_lacks_is_checked_by_what_the_project_says_of_it(
+    missing, listed, found
+):
+    project = Project(
+        stages=_entries(_FIX, _MARGINS, _OUTPUT), unlisted_stages=[missing]
+    )
+
+    assert _proposed(project, listed, StageSequence())[0] == (Effect.REFUSED, found)
+
+
+def test_a_change_is_not_blamed_for_what_was_wrong_with_the_list_before():
+    project = Project(stages=[*_entries(_OUTPUT, _DESKEW), _SILENT])
+
+    assert _proposed(project, [_FIX, _OUTPUT, _DESKEW], StageSequence()) == [
+        (Effect.LOST, "ocr is left out.")
+    ]
+
+
+def test_a_refusal_that_only_names_another_stage_than_before_is_not_new():
+    project = Project(stages=_entries(_DESKEW, _FIX))
+    (before,) = StageList.of(project, StageSequence()).refusals
+
+    entries = _entries(_DESKEW, _FIX, _SPLIT)
+    (after,) = StageList.of(Project(stages=entries), StageSequence()).refusals
+
+    assert before.stages != after.stages
+    assert _proposed(project, [_DESKEW, _FIX, _SPLIT], StageSequence()) == []
+
+
+def test_a_list_with_a_stage_twice_is_not_taken():
+    project = Project()
+    before = project.model_copy(deep=True)
+
+    with pytest.raises(StageListError, match="Deskew is in the list twice"):
+        change_stage_list(project, StageSequence(), _entries(_FIX, _DESKEW, _DESKEW))
+
+    assert project == before
 
 
 def test_the_file_says_what_each_stage_writes_and_keeps_what_a_later_version_said(
@@ -683,7 +792,7 @@ def test_a_box_whose_image_was_unread_at_opening_stays_put_once_its_size_is_know
 
     project.store_source_size(image.id, 1100, 1500)
     readable = restore_settings(project).select_content_filter.get_params(page)
-    change_stage_list(project, stages, _entries(*_CONTENT_FIRST, pipeline.output))
+    change_stage_list(project, stages, _entries(*_CONTENT_FIRST[:-1]))
 
     placed = stages.select_content_filter.get_params(page)
     assert placed == readable
@@ -723,19 +832,62 @@ def test_saving_again_does_not_try_an_unreadable_image_again(tmp_path, monkeypat
     assert tried == [image.id]
 
 
-def test_a_box_stays_without_a_view_below_a_stage_whose_numbers_are_not_read(
-    tmp_path, path
-):
+@pytest.fixture
+def below_newer_deskew(tmp_path):
+    """A project with a drawn box without a view, below a newer version of Deskew.
+
+    Returns the project, its settings and its page.
+    """
     metadata = ImageMetadata(width=1100, height=1500, dpi=Dpi.uniform(300))
     image = ImageInfo(id=ImageId(file_path=tmp_path / "a.png"), metadata=metadata)
     listed = [_newer(_DESKEW), *_entries(_CONTENT, _OUTPUT)]
     project, stages = Project(images=[image], stages=listed), StageSequence()
     (page,) = project.get_pages()
     stages.select_content_filter.set_params(page, _DRAWN)
+    return project, stages, page
+
+
+def test_a_box_stays_without_a_view_below_a_stage_whose_numbers_are_not_read(
+    below_newer_deskew, path
+):
+    project, stages, page = below_newer_deskew
 
     loaded = restore_settings(_reloaded(project, stages, path))
 
     assert loaded.select_content_filter.get_params(page) == _DRAWN
+
+
+@pytest.mark.parametrize(
+    "proposed",
+    [(_CONTENT, _OUTPUT), (_CONTENT, _DESKEW, _OUTPUT)],
+    ids=["left out", "moved below"],
+)
+def test_a_stage_stays_while_boxes_depend_on_numbers_that_are_not_read(
+    below_newer_deskew, proposed
+):
+    project, stages, page = below_newer_deskew
+    listed, entries = list(project.stages), _entries(*proposed)
+
+    (refusal,) = propose_stage_list(project, stages, entries).refusals
+    with pytest.raises(StageListError, match=r"would move: 1\. .* Deskew, version 2"):
+        change_stage_list(project, stages, entries)
+
+    assert (refusal.rule, refusal.scans) == (
+        Rule.BOXES_OF_UNKNOWN_VIEW,
+        (page.image_id,),
+    )
+    assert project.stages == listed
+
+
+def test_a_stage_whose_numbers_are_not_read_can_leave_when_boxes_have_a_view(
+    below_newer_deskew,
+):
+    project, stages, page = below_newer_deskew
+    stages.select_content_filter.set_params(page, _DRAWN.in_view(np.eye(3).tolist()))
+
+    after = change_stage_list(project, stages, _entries(_CONTENT, _OUTPUT))
+
+    assert after.runnable == (_CONTENT, _OUTPUT)
 
 
 def test_pages_that_leave_with_split_pages_do_not_count_for_the_shared_size(spread):
