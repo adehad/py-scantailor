@@ -1,4 +1,4 @@
-"""A page that leaves the page list no longer counts for the size the others share."""
+"""A render that ends late stores no size that a change of the pages cleared."""
 
 import pytest
 
@@ -75,6 +75,26 @@ def test_a_render_that_ends_after_its_page_left_stores_no_size(
 
     assert page not in window.pages()
     assert layout.get_params(page).content_size_mm == ContentSize()
+
+
+def test_a_render_that_ends_after_automatic_margins_were_copied_stores_no_size(
+    project_window, hold_measuring
+):
+    window = project_window
+    window._select_stage_row(int(FilterStage.PAGE_LAYOUT))
+    settle(window)
+    target, source = window.pages()[:2]
+    layout = window.stages.page_layout_filter.settings
+    layout.set_params(source, layout.get_params(source).with_auto_margins())
+    layout.set_params(target, MarginsParams(hard_margins_mm=Margins.uniform(7)))
+    hold_measuring(window, "thumbnails")
+    window._current_page = source
+
+    window.apply_to_pages(FilterStage.PAGE_LAYOUT, [target])
+    window.thumbnails.model.wait_for_idle()
+
+    assert layout.get_params(target).content_size_mm == ContentSize()
+    settle(window)
 
 
 def test_the_page_on_screen_is_rendered_again_after_another_one_is_removed(
