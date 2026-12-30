@@ -120,3 +120,30 @@ class TestAutoMarginsAggregateBefore:
         )
 
         assert update.aggregate_before == update.aggregate_after
+
+
+def test_a_left_out_page_counts_again_once_the_block_ends():
+    settings = Settings()
+    page, other = _page("a"), _page("b")
+    _update(settings, page, 90.0, 90.0)
+    alone = _update(settings, other, 10.0, 10.0).params
+
+    with settings.leave_out([page]):
+        update = _update(settings, page, 90.0, 90.0)
+        shared = settings.get_aggregate_hard_size_mm()
+
+    assert shared.width_mm == alone.hard_width_mm()
+    assert update.params.content_size_mm.width_mm == 90.0
+    assert not settings.get_params(page).is_measured()
+    assert _update(settings, page, 90.0, 90.0).aggregate_after.width_mm == 110.0
+
+
+def test_no_source_is_remembered_for_a_left_out_page():
+    settings = Settings()
+    page = _page("a")
+
+    with settings.leave_out([page]), settings.recording_geometry_source(page, "source"):
+        _update(settings, page, 90.0, 90.0)
+        _update(settings, _page("b"), 10.0, 10.0)
+
+    assert not settings.has_geometry_from(page, "source")

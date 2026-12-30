@@ -18,12 +18,14 @@ from scantailor.core.batch import (
     PagesListed,
     run_batch,
 )
-from scantailor.core.image_io import list_image_pages
+from scantailor.core.image_io import list_image_pages, read_image_metadata
 from scantailor.core.models import ImageId, OrthogonalRotation, PageId, SubPage
 from scantailor.core.project import ImageMetadata, Project
 from scantailor.core.propagation import ProjectPageLister
 from scantailor.core.stage_params import collect_stage_params
 from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.filters.page_layout.params import ContentSize
+from scantailor.filters.page_layout.params import Params as LayoutParams
 from scantailor.filters.page_split.layout_type import LayoutType
 from scantailor.filters.select_content.content_box import ContentBox
 from scantailor.filters.select_content.params import ContentDetectionMode, Params
@@ -431,3 +433,33 @@ def test_cancelling_after_the_first_scan_leaves_the_second_unsplit(spread_projec
     assert events[0] == PagesListed((*halves, second))
     assert [event.page for event in events[1:]] == result.detected == halves
     assert result.cancelled == [second]
+
+
+@pytest.mark.slow
+def test_a_half_outside_the_batch_does_not_size_the_page_its_scan_becomes(
+    spread_project, tmp_path
+):
+    """Only the left half is in the batch, which finds that the scan is one page."""
+    spread_project.images[0].num_sub_pages = 2
+    left, right = _halves(spread_project)
+    stages = StageSequence()
+    stages.page_split_filter.set_layout_type(
+        PageId(image_id=left.image_id), LayoutType.SINGLE_PAGE_UNCUT
+    )
+    layout = stages.page_layout_filter
+    layout.set_params(
+        right, LayoutParams(content_size_mm=ContentSize(width_mm=900, height_mm=10))
+    )
+
+    result = run_batch(
+        stages,
+        [left],
+        tmp_path / "out",
+        max_workers=1,
+        page_lister=ProjectPageLister(spread_project, stages),
+    )
+
+    [(page, path)] = result.written.items()
+    output = read_image_metadata(ImageId(file_path=path))
+    width_mm = output.width / output.dpi.horizontal * 25.4
+    assert width_mm == pytest.approx(layout.get_params(page).hard_width_mm(), abs=0.1)

@@ -59,6 +59,8 @@ class Settings(BaseModel):
     )
     """What a page's geometry was worked out from, and the parameters that left."""
     _geometry_updates: int = PrivateAttr(default=0)
+    _left_out: frozenset[PageId] = PrivateAttr(default=frozenset())
+    """Pages whose geometry is not stored, see :meth:`leave_out`."""
     _guides: tuple[Guide, ...] = PrivateAttr(default=())
     _middle_rect_shown: bool = PrivateAttr(default=True)
 
@@ -253,6 +255,28 @@ class Settings(BaseModel):
             with self._lock:
                 self._held_aggregate_mm = None
 
+    @contextmanager
+    def leave_out(self, pages: Iterable[PageId]) -> Iterator[None]:
+        """Keep pages from counting for the aggregate hard size during a block.
+
+        Their measured geometry is forgotten, and an update of it by any thread
+        returns its result but stores nothing.
+
+        Args:
+            pages (Iterable[PageId]): The pages, such as those a running batch
+                replaced and that other threads may still render.
+        """
+        with self._lock:
+            outside = self._left_out
+            self._left_out = outside | frozenset(pages)
+            for page_id in self._left_out:
+                self._forget_geometry_locked(page_id)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._left_out = outside
+
     def get_guides(self) -> tuple[Guide, ...]:
         """Return the alignment guides, which belong to the project, not to a page."""
         with self._lock:
@@ -293,7 +317,8 @@ class Settings(BaseModel):
 
         Other threads cannot change any page between the update and the
         aggregate reads, so the returned aggregate is the one that includes
-        exactly this update.
+        exactly this update. For a page that is left out nothing is stored, and
+        both aggregates are without it.
 
         Args:
             page_id (PageId): Page to update; created with default layout
@@ -309,6 +334,7 @@ class Settings(BaseModel):
             aggregate hard size before and after it.
         """
         with self._lock:
+            stores = page_id not in self._left_out
             existing = self.params.get(page_id)
             if (
                 existing is not None
@@ -318,7 +344,8 @@ class Settings(BaseModel):
                 existing = existing.model_copy(
                     update={"hard_margins_mm": auto_margins_mm}
                 )
-                self.params[page_id] = existing
+                if stores:
+                    self.params[page_id] = existing
             before = self._aggregate_hard_size_locked()
             params = (existing or Params()).model_copy(
                 update={
@@ -327,6 +354,8 @@ class Settings(BaseModel):
                     "content_size_mm": content_size_mm,
                 }
             )
+            if not stores:
+                return ContentSizeUpdate(params, before, before)
             self.params[page_id] = params
             self._geometry_updates += 1
             after = self._aggregate_hard_size_locked()
@@ -339,7 +368,8 @@ class Settings(BaseModel):
         """Remember what the geometry a block stores for a page is worked out from.
 
         Nothing is remembered when another thread stored geometry during the
-        block, because the page's may then come from an older source.
+        block, because the page's may then come from an older source, nor for a
+        page that is left out, as :meth:`leave_out` stores none.
 
         Args:
             page_id (PageId): The page whose geometry the block updates once.
@@ -350,7 +380,7 @@ class Settings(BaseModel):
             before = self._geometry_updates
         yield
         with self._lock:
-            if self._geometry_updates == before + 1:
+            if self._geometry_updates == before + 1 and page_id not in self._left_out:
                 self._geometry_sources[page_id] = (source, self.params[page_id])
 
     def has_geometry_from(self, page_id: PageId, source: object) -> bool:
@@ -403,16 +433,20 @@ class Settings(BaseModel):
             page_id (PageId): The page to invalidate.
         """
         with self._lock:
-            existing = self.params.get(page_id)
-            if existing is None:
-                return
-            self.params[page_id] = existing.model_copy(
-                update={
-                    "page_rect": ContentRect(),
-                    "content_rect": ContentRect(),
-                    "content_size_mm": ContentSize(),
-                }
-            )
+            self._forget_geometry_locked(page_id)
+
+    def _forget_geometry_locked(self, page_id: PageId) -> None:
+        """Forget a page's measured geometry; the caller must hold the lock."""
+        existing = self.params.get(page_id)
+        if existing is None:
+            return
+        self.params[page_id] = existing.model_copy(
+            update={
+                "page_rect": ContentRect(),
+                "content_rect": ContentRect(),
+                "content_size_mm": ContentSize(),
+            }
+        )
 
     def _aggregate_hard_size_locked(self) -> ContentSize:
         """Aggregate hard size, frozen, held or neither; the caller holds the lock."""
