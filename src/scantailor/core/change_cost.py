@@ -1,14 +1,16 @@
 """What another stage list would do to the pages of a project, from stored numbers."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from scantailor.core.models import PageId
+from scantailor.core.models import ImageId, PageId, SubPage
 from scantailor.core.project import Project, StageListEntry
+from scantailor.core.propagation import images_after_reset
 from scantailor.core.stage_findings import StageName
 from scantailor.core.stage_list import StageList, entries_as_stored
 from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.filters.page_split.layout_type import LayoutType
 from scantailor.filters.page_split.page_layout import PageLayout, PageLayoutType
 
 
@@ -16,8 +18,8 @@ from scantailor.filters.page_split.page_layout import PageLayout, PageLayoutType
 class ChangeCost:
     """How many pages a change of stage list reaches.
 
-    No more pages change than :attr:`changed` and :attr:`unmeasured` together, except
-    that a scan Split Pages has not seen counts as one page and can become two.
+    No more pages change than :attr:`changed` and :attr:`unmeasured` together, where
+    each of :attr:`unsplit` counts as one page and can become two.
     """
 
     changed: int = 0
@@ -36,11 +38,18 @@ class ChangeCost:
     """
     unmeasured: int = 0
     """Pages that may change, as a stage has something to detect on them."""
+    unsplit: int = 0
+    """Scans that count as one page and that Split Pages can still cut in two."""
 
     @property
     def may_change_pages(self) -> bool:
         """Whether any page may come out different."""
-        return self.changed > 0 or self.unmeasured > 0
+        return self.most_pages > 0
+
+    @property
+    def most_pages(self) -> int:
+        """The most pages that can come out different, as the pages are now."""
+        return self.changed + self.unmeasured
 
 
 class _Shape(NamedTuple):
@@ -56,7 +65,10 @@ class _Shape(NamedTuple):
 
 
 def cost_of_change(
-    project: Project, stages: StageSequence, entries: Sequence[StageListEntry]
+    project: Project,
+    stages: StageSequence,
+    entries: Sequence[StageListEntry],
+    reset: Collection[ImageId] = (),
 ) -> ChangeCost:
     """Work out what another stage list would do to the pages, without making it.
 
@@ -66,12 +78,18 @@ def cost_of_change(
         project (Project): The project.
         stages (StageSequence): The project's settings.
         entries (Sequence[StageListEntry]): The proposed list, which
-            :func:`~scantailor.core.stage_list.propose_stage_list` does not refuse.
+            :func:`~scantailor.core.stage_list.propose_stage_list` does not refuse
+            once ``reset`` is done.
+        reset (Collection[ImageId]): Scans that lose their turn and trim with it.
     """
     proposed = project.model_copy(
-        update={"stages": entries_as_stored(project, entries)}
+        update={
+            "stages": entries_as_stored(project, entries),
+            "images": images_after_reset(project, stages, reset),
+        }
     )
-    before, after = StageList.of(project, stages), StageList.of(proposed, stages)
+    before = StageList.of(project, stages)
+    after = StageList.of(proposed, stages, reset)
     listed, pages = set(project.get_pages()), proposed.get_pages()
     kept = [page for page in pages if page in listed]
 
@@ -81,6 +99,7 @@ def cost_of_change(
         running = {*placing, *placing_then}
         unmeasured = {p for p in kept if not _is_measured(p, running, stages)}
     changed = set(pages) - listed
+    changed |= {page for page in kept if page.image_id in reset} - unmeasured
     changed |= {
         page
         for page in kept
@@ -101,12 +120,29 @@ def cost_of_change(
             changed |= aligned & set(kept) - unmeasured
 
     again = before.order != after.order and FilterStage.OUTPUT in after.order
+    splits = FilterStage.PAGE_SPLIT in after.order
+    split_again = unmeasured | {page for page in pages if page.image_id in reset}
     with_output = project.output_record_map().keys() & set(pages)
     return ChangeCost(
         changed=len(changed),
         rendered_again=len(with_output) if again else 0,
         unmeasured=len(unmeasured),
+        unsplit=_count_unsplit(split_again, reset, stages) if splits else 0,
     )
+
+
+def _count_unsplit(
+    pages: Iterable[PageId], reset: Collection[ImageId], stages: StageSequence
+) -> int:
+    split = stages.page_split_filter
+
+    def is_open(page: PageId) -> bool:
+        is_auto = split.get_layout_type(page) is LayoutType.AUTO_LAYOUT_TYPE
+        return split.get_page_layout(page) is None or (
+            page.image_id in reset and is_auto
+        )
+
+    return sum(page.sub_page is SubPage.SINGLE_PAGE and is_open(page) for page in pages)
 
 
 def _placing(stage_list: StageList) -> list[FilterStage]:

@@ -3562,6 +3562,18 @@ You should remove them from the project.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Ни один этап не записывает страницу, поэтому экспортировать нечего.</translation>
     </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="154"/>
+        <source>Its settings stay in the project.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Его настройки остаются в проекте.</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="158"/>
+        <source>The project has no settings of it, so you cannot add it back in this version.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>В проекте нет настроек этого этапа, поэтому в этой версии его нельзя будет вернуть.</translation>
+    </message>
 </context>
 <context>
     <name>StageListModel</name>

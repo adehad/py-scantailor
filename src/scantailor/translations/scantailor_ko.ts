@@ -4493,6 +4493,18 @@ You should remove them from the project.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>페이지를 저장하는 단계가 없어 내보낼 것이 없습니다.</translation>
     </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="154"/>
+        <source>Its settings stay in the project.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>이 단계의 설정은 프로젝트에 남습니다.</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="158"/>
+        <source>The project has no settings of it, so you cannot add it back in this version.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>프로젝트에 이 단계의 설정이 없으므로 이 버전에서는 다시 추가할 수 없습니다.</translation>
+    </message>
 </context>
 <context>
     <name>StageListModel</name>

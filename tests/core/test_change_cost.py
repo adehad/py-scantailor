@@ -6,15 +6,17 @@ from PIL import Image
 
 from scantailor.core.change_cost import ChangeCost, cost_of_change
 from scantailor.core.image_io import list_image_pages
-from scantailor.core.models import ImageId
+from scantailor.core.models import Dpi, ImageId, OrthogonalRotation, PageId, SubPage
 from scantailor.core.pipeline import DEFAULT_STAGES, PipelineOptions, process_page
 from scantailor.core.project import (
     FileStamp,
     ImageInfo,
+    ImageMetadata,
     PageOutputRecord,
     Project,
     StageListEntry,
 )
+from scantailor.core.propagation import reset_orientation
 from scantailor.core.stage_list import change_stage_list
 from scantailor.core.stage_sequence import StageSequence
 from scantailor.core.stages import Stage
@@ -67,24 +69,24 @@ def book(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("listed", "changed", "rendered_again", "unmeasured"),
+    ("listed", "changed", "rendered_again", "unmeasured", "unsplit"),
     [
-        (DEFAULT_STAGES, 0, 0, 0),
-        (CONTENT_FIRST, 1, 2, 1),
-        (_without(FIX), 0, 2, 0),
-        (_without(SPLIT), 0, 2, 1),
-        (_without(DESKEW), 1, 2, 1),
-        (_without(CONTENT), 2, 2, 1),
-        (_without(OUTPUT), 0, 0, 0),
+        (DEFAULT_STAGES, 0, 0, 0, 0),
+        (CONTENT_FIRST, 1, 2, 1, 1),
+        (_without(FIX), 0, 2, 0, 0),
+        (_without(SPLIT), 0, 2, 1, 0),
+        (_without(DESKEW), 1, 2, 1, 1),
+        (_without(CONTENT), 2, 2, 1, 1),
+        (_without(OUTPUT), 0, 0, 0, 0),
     ],
     ids=["same", "content first", *(f"no {s.name}" for s in _without(MARGINS))],
 )
 def test_only_pages_whose_stored_numbers_the_change_reaches_count(
-    book, listed, changed, rendered_again, unmeasured
+    book, listed, changed, rendered_again, unmeasured, unsplit
 ):
     cost = cost_of_change(*book, _entries(*listed))
 
-    assert cost == ChangeCost(changed, rendered_again, unmeasured)
+    assert cost == ChangeCost(changed, rendered_again, unmeasured, unsplit)
     assert cost.may_change_pages == (changed + unmeasured > 0)
 
 
@@ -107,6 +109,42 @@ def test_a_page_that_shares_its_size_with_a_changed_one_counts_unless_it_is_froz
     assert cost_of_change(*book, _entries(*_without(DESKEW))).changed == changed
 
 
+def test_a_scan_that_loses_its_turn_with_the_stage_counts(book):
+    project, stages = book
+    turned = project.images[1].id
+    stages.fix_orientation_filter.set_rotation(turned, OrthogonalRotation(degrees=90))
+
+    cost = cost_of_change(*book, _entries(*_without(FIX)), reset=[turned])
+
+    assert cost == ChangeCost(changed=1, rendered_again=2, unsplit=1)
+
+
+def test_halves_that_return_as_a_scan_loses_its_turn_count(book):
+    project, stages = book
+    spread = project.images[1]
+    spread.metadata = ImageMetadata(width=2000, height=1000, dpi=Dpi.uniform(300))
+    stages.fix_orientation_filter.set_rotation(
+        spread.id, OrthogonalRotation(degrees=90)
+    )
+    records = project.output_record_map()
+    (record, *_) = records.values()
+    halves = [
+        PageId(image_id=spread.id, sub_page=half)
+        for half in (SubPage.LEFT_PAGE, SubPage.RIGHT_PAGE)
+    ]
+    records |= {half: record.model_copy(update={"page": half}) for half in halves}
+    project.set_output_records(records)
+    entries = _entries(*_without(FIX))
+
+    cost = cost_of_change(project, stages, entries, reset=[spread.id])
+    assert spread.num_sub_pages == 1
+    reset_orientation(project, stages, [spread.id])
+
+    assert set(halves) <= set(project.get_pages())
+    # The two halves, and the skewed page has output too.
+    assert cost == ChangeCost(changed=2, rendered_again=3)
+
+
 def test_a_page_that_shares_its_size_with_an_unmeasured_one_counts(book):
     project, stages = book
     for page in project.get_pages():
@@ -116,14 +154,16 @@ def test_a_page_that_shares_its_size_with_an_unmeasured_one_counts(book):
 
 
 @pytest.mark.parametrize(
-    ("reset", "stage"),
+    ("reset", "stage", "unsplit"),
     [
-        (lambda stages, page: stages.deskew_filter.redetect_rotation(page), DESKEW),
-        (lambda stages, page: stages.page_split_filter.reset_to_auto(page), SPLIT),
+        (lambda stages, page: stages.deskew_filter.redetect_rotation(page), DESKEW, 0),
+        (lambda stages, page: stages.page_split_filter.reset_to_auto(page), SPLIT, 2),
     ],
     ids=["Deskew", "Split Pages"],
 )
-def test_a_page_that_waits_to_be_detected_again_is_unmeasured(book, reset, stage):
+def test_a_page_that_waits_to_be_detected_again_is_unmeasured(
+    book, reset, stage, unsplit
+):
     project, stages = book
     _, straight, _unseen = project.get_pages()
     reset(stages, straight)
@@ -132,7 +172,7 @@ def test_a_page_that_waits_to_be_detected_again_is_unmeasured(book, reset, stage
     cost = cost_of_change(project, stages, _entries(stage, OUTPUT))
 
     # The straight page and the unseen one.
-    assert cost.unmeasured == 2
+    assert (cost.unmeasured, cost.unsplit) == (2, unsplit)
 
 
 def test_halves_that_return_with_output_are_rendered_again(book):

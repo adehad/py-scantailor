@@ -3571,6 +3571,18 @@ Debería elimnarlos del proyecto.</translation>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Ninguna etapa escribe la página, así que no hay nada que exportar.</translation>
     </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="154"/>
+        <source>Its settings stay in the project.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Sus ajustes se conservan en el proyecto.</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="158"/>
+        <source>The project has no settings of it, so you cannot add it back in this version.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>El proyecto no tiene ajustes de esta etapa, así que no podrá volver a añadirla en esta versión.</translation>
+    </message>
 </context>
 <context>
     <name>StageListModel</name>

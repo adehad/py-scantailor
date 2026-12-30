@@ -30,8 +30,14 @@ from scantailor.core.project import (
     StageParamsEntry,
 )
 from scantailor.core.project_migrations import SPLIT_PAGES, STAGE_PARAMS_KEYS
-from scantailor.core.propagation import seed_new_pages, set_page_count
+from scantailor.core.propagation import (
+    reset_orientation,
+    seed_new_pages,
+    set_page_count,
+)
 from scantailor.core.stage_findings import (
+    CANNOT_RETURN,
+    SETTINGS_STAY,
     Effect,
     Finding,
     Rule,
@@ -40,7 +46,10 @@ from scantailor.core.stage_findings import (
 )
 from scantailor.core.stage_list import (
     StageList,
+    add_stage,
     change_stage_list,
+    copy_with_settings,
+    left_out_stages,
     move_stage,
     propose_stage_list,
     restore_settings,
@@ -407,7 +416,7 @@ def test_a_change_is_not_blamed_for_what_was_wrong_with_the_list_before():
     project = Project(stages=[*_entries(_OUTPUT, _DESKEW), _SILENT])
 
     assert _proposed(project, [_FIX, _OUTPUT, _DESKEW], StageSequence()) == [
-        (Effect.LOST, "ocr is left out.")
+        (Effect.LOST, f"ocr is left out. {CANNOT_RETURN}")
     ]
 
 
@@ -503,6 +512,85 @@ def test_a_move_keeps_every_list_running_and_the_other_arrow_takes_it_back():
                 alone.insert(row - 1 if up else row + 1, alone.pop(row))
                 if moved == alone:
                     assert _pressed(moved, stage, up=not up) == list(order)
+
+
+@pytest.mark.parametrize("stage", pipeline.DEFAULT_STAGES, ids=lambda s: s.name)
+def test_a_stage_that_left_the_default_list_is_added_where_it_was(stage):
+    rest = [each for each in pipeline.DEFAULT_STAGES if each is not stage]
+    project = Project(stages=_entries(*rest))
+
+    assert left_out_stages(project) == [stage.named]
+    assert add_stage(project, stage.id) == _entries(*pipeline.DEFAULT_STAGES)
+
+
+def test_a_stage_is_added_where_the_other_stages_let_it_work_best():
+    entries = [*_entries(_CONTENT, _MARGINS), _missing("words"), *_entries(_OUTPUT)]
+
+    project = Project(stages=entries)
+
+    assert add_stage(project, _DESKEW.id) == [*_entries(_DESKEW), *entries]
+    assert add_stage(project, _FIX.id) == [*_entries(_FIX), *entries]
+
+
+@pytest.mark.parametrize(
+    ("entry", "key", "name"),
+    [
+        (StageListEntry(id=_DESKEW.id, version=9), "deskew", "Deskew, version 9"),
+        (_missing("words"), "st-words", "words"),
+    ],
+    ids=["newer version", "unknown stage"],
+)
+def test_a_stage_this_version_lacks_returns_only_if_it_has_settings(entry, key, name):
+    rest = _entries(_FIX, _SPLIT, _CONTENT, _MARGINS, _OUTPUT)
+    page = PageId(image_id=ImageId(file_path=Path("a.png")))
+    stored = {key: [StageParamsEntry(page=page, params={"words": 3})]}
+
+    def loss_and_return(project):
+        plan = propose_stage_list(project, StageSequence(), rest)
+        change_stage_list(project, StageSequence(), rest)
+        return plan.losses[0].detail, [each.name for each in left_out_stages(project)]
+
+    empty = Project(stages=[*rest, entry])
+    kept = Project(stages=[*rest, entry], unlisted_params=stored)
+    detail, offered = loss_and_return(empty)
+    assert detail == CANNOT_RETURN
+    assert name not in offered
+
+    detail, offered = loss_and_return(kept)
+    assert detail == SETTINGS_STAY
+    assert name in offered
+    assert entry in add_stage(kept, entry.id)
+
+
+def test_a_copy_gives_back_the_settings_from_before_a_reset_and_a_change(path):
+    turned = ImageInfo(id=ImageId(file_path=path.with_name("a.png")))
+    project, stages = Project(images=[turned]), StageSequence()
+    (page,) = project.get_pages()
+    quarter = OrthogonalRotation(degrees=90)
+    stages.fix_orientation_filter.set_rotation(turned.id, quarter)
+    stages.deskew_filter.set_manual_angle(page, 5.0)
+    before = copy_with_settings(project, stages)
+
+    reset_orientation(project, stages, [turned.id])
+    change_stage_list(project, stages, _entries(_SPLIT, _OUTPUT))
+
+    assert StageList.of(project, stages).refusals == ()
+    assert copy_with_settings(project, stages) != before
+    restored = restore_settings(before)
+    assert restored.fix_orientation_filter.get_rotation(turned.id) == quarter
+    assert copy_with_settings(before, restored) == before
+
+
+def test_a_reset_counts_the_pages_of_no_other_scan_again():
+    wide = ImageMetadata(width=2000, height=1000, dpi=Dpi.uniform(300))
+    turned, other = (
+        ImageInfo(id=ImageId(file_path=Path(name)), metadata=wide)
+        for name in ("a.png", "b.png")
+    )
+
+    reset_orientation(Project(images=[turned, other]), StageSequence(), [turned.id])
+
+    assert (turned.num_sub_pages, other.num_sub_pages) == (2, 1)
 
 
 def test_an_arrow_passes_a_stage_this_version_lacks_where_nothing_depends_on_it():
