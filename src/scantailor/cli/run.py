@@ -5,6 +5,8 @@ Importing this module loads neither NumPy nor OpenCV, so the workers start first
 
 from pathlib import Path
 
+from loguru import logger
+
 from scantailor.cli.errors import CliError, ExitCode
 from scantailor.cli.project_file import (
     output_directory_of,
@@ -63,8 +65,9 @@ def run_project(
             ProjectPageLister,
             adopt_stored_page_counts,
         )
+        from scantailor.core.stage_findings import StageListError, in_words
         from scantailor.core.stage_list import stages_of
-        from scantailor.core.stages import StageListError
+        from scantailor.core.stages import plan
 
         warn_of_unknown_parts(loaded, project_path, refuse_unknown=not force)
         if loaded.stage_list_is_broken:
@@ -74,6 +77,9 @@ def run_project(
         out_dir = output_directory_of(project, project_path)
         out_dir.mkdir(parents=True, exist_ok=True)
         try:
+            stage_list = stages_of(project)
+            for warning in plan(stage_list).warnings:
+                logger.warning("{}", in_words(warning))
             result = run_batch(
                 stages,
                 project.get_pages(),
@@ -86,7 +92,7 @@ def run_project(
                 output_records=records_with_text_geometry(project),
                 page_lister=ProjectPageLister(project, stages),
                 keep_scans=keep_scans,
-                stage_list=stages_of(project),
+                stage_list=stage_list,
             )
         except StageListError as error:
             msg = f"cannot run the stages of {project_path}: {error}"

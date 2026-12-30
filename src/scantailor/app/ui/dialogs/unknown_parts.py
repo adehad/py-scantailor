@@ -8,7 +8,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from scantailor.__about__ import APP_NAME, __version__
 from scantailor.app.ui.icons import IconLabel, Tint, icon
-from scantailor.app.ui.widgets.stage_list_view import translated_stage_names
+from scantailor.app.ui.stage_texts import translated_stage_names
 from scantailor.core.known_values import Loss
 from scantailor.core.project_migrations import PROJECT_FORMAT
 from scantailor.core.stage_sequence import FilterStage

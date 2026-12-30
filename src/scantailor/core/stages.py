@@ -36,8 +36,15 @@ from typing import (
 import numpy as np
 from pydantic import BaseModel, ConfigDict
 
-from scantailor.core.models import OrthogonalDegrees, PageId
+from scantailor.core.models import ImageId, OrthogonalDegrees, PageId
 from scantailor.core.page_geometry import PageFrame, PageGeometry, boxes_seen_in
+from scantailor.core.stage_findings import (
+    QT_TRANSLATE_NOOP,
+    Effect,
+    Finding,
+    Rule,
+    StageName,
+)
 from scantailor.core.transformation import ImageTransformation, Rect
 from scantailor.filters.page_layout.params import Params as MarginsParams
 from scantailor.filters.select_content.params import Params as SelectContentParams
@@ -46,7 +53,7 @@ if TYPE_CHECKING:
     from scantailor.core.pipeline import PipelineOptions
     from scantailor.core.stage_sequence import StageSequence
 
-_FIX_ORIENTATION = "st-fix-orientation"
+_FIX_ORIENTATION: Final = StageName("st-fix-orientation", "Fix Orientation")
 
 type Polygon = tuple[tuple[float, float], ...]
 """Corners as x and y, in the pixels of the scan after Fix Orientation."""
@@ -66,10 +73,6 @@ class Scope(StrEnum):
     """
     PAGE = "page"
     """Once for each page, so each half of a spread has its own result."""
-
-
-class StageListError(ValueError):
-    """A stage list that cannot run. The message tells the user why."""
 
 
 class StageOutput(BaseModel):
@@ -130,7 +133,7 @@ class Scan(Pixels, provided=True):
     stage that writes them replaces the pixels.
     """
 
-    label = "the scan"
+    label = QT_TRANSLATE_NOOP("StageFinding", "the scan")
 
 
 class Turn(Transformation):
@@ -140,7 +143,7 @@ class Turn(Transformation):
     output is in the pixels of the turned scan.
     """
 
-    label = "the turn"
+    label = QT_TRANSLATE_NOOP("StageFinding", "the turn")
     degrees: OrthogonalDegrees
     """Clockwise rotation."""
     trim: Polygon | None = None
@@ -156,7 +159,7 @@ class Turn(Transformation):
 class SplitLine(Transformation):
     """Where a scan is cut into its pages."""
 
-    label = "the split line"
+    label = QT_TRANSLATE_NOOP("StageFinding", "the split line")
     page_area: Polygon | None = None
     """The part of the scan that is this page; None is the whole scan."""
 
@@ -170,7 +173,7 @@ class SplitLine(Transformation):
 class Skew(Transformation):
     """The rotation and the shear that straighten a page."""
 
-    label = "the angle"
+    label = QT_TRANSLATE_NOOP("StageFinding", "the angle")
     rotation_deg: float
     oblique_deg: float
 
@@ -188,7 +191,7 @@ class ContentArea(Measurement):
     of it.
     """
 
-    label = "the content box"
+    label = QT_TRANSLATE_NOOP("StageFinding", "the content box")
     selection: SelectContentParams
     """The boxes, with the drawings they come from when the user drew them."""
     view: tuple[tuple[float, float, float], ...]
@@ -213,7 +216,7 @@ class Sheet(Transformation):
     It is the content with its margins, aligned in the size the pages share.
     """
 
-    label = "the margins"
+    label = QT_TRANSLATE_NOOP("StageFinding", "the margins")
     content: tuple[float, float, float, float]
     """Left, top, width and height of the content in the view Margins works in."""
     margins: MarginsParams
@@ -233,7 +236,7 @@ class Sheet(Transformation):
 class OutputPage(Pixels):
     """The page as it is written to the output folder."""
 
-    label = "the output page"
+    label = QT_TRANSLATE_NOOP("StageFinding", "the output page")
 
 
 _STORED_NAMES: Final[Mapping[str, type[StageOutput]]] = {
@@ -378,6 +381,11 @@ class Stage:
     """The outputs the function returns."""
     prefers: tuple[Prefers, ...] = ()
     """Stages it works better below."""
+
+    @property
+    def named(self) -> StageName:
+        """How a finding names the stage."""
+        return StageName(self.id, self.name)
 
     @property
     def reads(self) -> tuple[Read, ...]:
@@ -574,29 +582,27 @@ def arguments(
 
 
 @dataclass(frozen=True)
-class Finding:
-    """One thing :func:`plan` has to say about a stage list."""
-
-    message: str
-    """What is wrong and which move mends it, for the user."""
-    stages: tuple[str, ...]
-    """Ids of the stages the message is about.
-
-    For a move, the stage to move and then the stage it has to pass.
-    """
-
-
-@dataclass(frozen=True)
 class Plan:
     """What :func:`plan` found out about one stage list."""
 
-    refusals: tuple[Finding, ...]
-    """Why the list cannot run; empty when it can."""
-    warnings: tuple[Finding, ...]
-    """What works in this order but gives a worse result."""
+    findings: tuple[Finding, ...] = ()
+    """Everything there is to say; empty when the list runs as well as it can."""
+
+    @property
+    def refusals(self) -> tuple[Finding, ...]:
+        """Why the list cannot run; empty when it can."""
+        return self._with(Effect.REFUSED)
+
+    @property
+    def warnings(self) -> tuple[Finding, ...]:
+        """What works in this order but gives a worse result."""
+        return self._with(Effect.WORSE)
+
+    def _with(self, effect: Effect) -> tuple[Finding, ...]:
+        return tuple(each for each in self.findings if each.effect is effect)
 
 
-def plan(order: Sequence[Stage], turned_scans: int = 0) -> Plan:
+def plan(order: Sequence[Stage], turned_scans: Sequence[ImageId] = ()) -> Plan:
     """Check a proposed stage list.
 
     A stage that sits too high gets one refusal, which names the furthest stage
@@ -605,47 +611,36 @@ def plan(order: Sequence[Stage], turned_scans: int = 0) -> Plan:
 
     Args:
         order (Sequence[Stage]): The stages, first to last.
-        turned_scans (int): How many scans of the project have a turn or a trim
-            stored. Every stored coordinate is in the turned scan's pixels, so
+        turned_scans (Sequence[ImageId]): The scans of the project with a turn or a
+            trim stored. Every stored coordinate is in the turned scan's pixels, so
             such a project cannot lose Fix Orientation, which applies them.
 
     Returns:
         Plan: The refusals and the warnings.
     """
     if not order:
-        return Plan((Finding("The stage list is empty", ()),), ())
-    refusals = [*_repeats(order), *_unmet_reads(order)]
+        return Plan((Finding(Rule.EMPTY_LIST),))
+    findings = [*_repeats(order), *_unmet_reads(order)]
     for index, stage in enumerate(order):
         below = order[index + 1 :]
         too_high = _must_pass(stage, order[:index], below)
         if too_high:
             # ``max`` keeps the first of equals, so the first rule gives the reason.
-            reason, passed = max(too_high, key=lambda found: below.index(found[1]))
-            refusals.append(
-                Finding(
-                    f"{reason}. Move {stage.name} below {passed.name}",
-                    (stage.id, passed.id),
-                )
-            )
-    if turned_scans and all(stage.id != _FIX_ORIENTATION for stage in order):
-        scans = "1 scan is" if turned_scans == 1 else f"{turned_scans} scans are"
-        refusals.append(
+            _, finding = max(too_high, key=lambda found: below.index(found[0]))
+            findings.append(finding)
+    if turned_scans and all(stage.id != _FIX_ORIENTATION.id for stage in order):
+        findings.append(
             Finding(
-                f"{scans} turned or trimmed. Reset every turn and trim before "
-                "removing Fix Orientation",
-                (_FIX_ORIENTATION,),
+                Rule.SCANS_STAY_TURNED, (_FIX_ORIENTATION,), scans=tuple(turned_scans)
             )
         )
-    return Plan(tuple(refusals), tuple(_broken_preferences(order)))
+    return Plan((*findings, *_broken_preferences(order)))
 
 
 def _repeats(order: Sequence[Stage]) -> list[Finding]:
     ids = [stage.id for stage in order]
     repeated = {stage.id: stage for stage in order if ids.count(stage.id) > 1}
-    return [
-        Finding(f"{stage.name} is in the list twice", (stage.id,))
-        for stage in repeated.values()
-    ]
+    return [Finding(Rule.LISTED_TWICE, (stage.named,)) for stage in repeated.values()]
 
 
 def _unmet_reads(order: Sequence[Stage]) -> list[Finding]:
@@ -658,44 +653,26 @@ def _unmet_reads(order: Sequence[Stage]) -> list[Finding]:
     for index, stage in enumerate(order):
         others = [*order[:index], *order[index + 1 :]]
         for read in stage.reads:
-            label, source = read.output.label, read.source
-            needs = f"{stage.name} needs {label}"
+            source = read.source
             named = [other for other in others if source and other.id == source.id]
+            rule, about = None, (stage.named,)
             if source and source.id == stage.id:
-                found.append(
-                    Finding(
-                        f"{stage.name} cannot take {label} from itself",
-                        (stage.id,),
-                    )
-                )
+                rule = Rule.READS_FROM_ITSELF
             elif source and not named:
                 if not read.optional:
-                    found.append(
-                        Finding(
-                            f"{needs} from {source.name}, which is not in the list",
-                            (stage.id,),
-                        )
-                    )
+                    rule, about = Rule.SOURCE_NOT_LISTED, (stage.named, source.named)
             elif named and not _offering(named, read):
-                found.append(
-                    Finding(
-                        f"{stage.name} asks {named[0].name} for {label}, "
-                        f"which {named[0].name} does not offer",
-                        (stage.id, named[0].id),
-                    )
-                )
+                rule, about = Rule.SOURCE_LACKS_OUTPUT, (stage.named, named[0].named)
             elif not (read.optional or _provided(read) or _offering(others, read)):
-                found.append(
-                    Finding(
-                        f"{needs}, which no stage in the list provides", (stage.id,)
-                    )
-                )
+                rule = Rule.NOTHING_WRITES_INPUT
+            if rule is not None:
+                found.append(Finding(rule, about, detail=read.output.label))
     return found
 
 
 def _must_pass(
     stage: Stage, above: Sequence[Stage], below: Sequence[Stage]
-) -> list[tuple[str, Stage]]:
+) -> list[tuple[Stage, Finding]]:
     """Return why a stage cannot sit above stages that are below it now.
 
     Args:
@@ -704,51 +681,32 @@ def _must_pass(
         below (Sequence[Stage]): The stages listed below it.
 
     Returns:
-        list[tuple[str, Stage]]: A reason and the stage it names, rule by rule.
+        list[tuple[Stage, Finding]]: A stage to pass and why, rule by rule.
     """
     scopes = list(Scope)
     found = [
-        (
-            f"{stage.name} works on a {stage.scope}, and {other.name} below it "
-            f"works on a {other.scope}",
-            other,
-        )
+        (Rule.PAGE_ABOVE_SCAN, other, "")
         for other in below
         if scopes.index(other.scope) < scopes.index(stage.scope)
     ]
     for read in stage.reads:
         makers = _offering(below, read)
         if makers and not _offering(above, read):
-            found.append(
-                (
-                    f"{stage.name} needs {read.output.label} from "
-                    f"{makers[0].name}, which is further down",
-                    makers[0],
-                )
-            )
+            found.append((Rule.READS_FROM_BELOW, makers[0], read.output.label))
     for other in below:
         if _offers(stage, OutputPage) and (
             _offers(other, Transformation) or _offers(other, Scan)
         ):
-            found.append(
-                (
-                    f"{other.name} changes the page, and {stage.name} above it "
-                    "has already written the page",
-                    other,
-                )
-            )
+            found.append((Rule.CHANGES_WRITTEN_PAGE, other, ""))
         # Every stage that places the page runs before any page is rendered,
         # on a shrunk gray scan. Margins is one of them, because the size the
         # pages share has to be known by then.
         if _offers(stage, Scan) and _offers(other, Transformation):
-            found.append(
-                (
-                    f"{stage.name} changes the scan, and {other.name} below it "
-                    "still sets up the page",
-                    other,
-                )
-            )
-    return found
+            found.append((Rule.CHANGES_SCAN_TOO_EARLY, other, ""))
+    return [
+        (other, Finding(rule, (stage.named, other.named), detail))
+        for rule, other, detail in found
+    ]
 
 
 def _offers(stage: Stage, output: type[StageOutput]) -> bool:
@@ -833,10 +791,6 @@ def _broken_preferences(order: Sequence[Stage]) -> list[Finding]:
         for preferred in stage.prefers:
             below = [s for s in order[index + 1 :] if s.id == preferred.stage.id]
             if below:
-                found.append(
-                    Finding(
-                        f"{stage.name} is above {below[0].name}. {preferred.reason}",
-                        (stage.id, below[0].id),
-                    )
-                )
+                about = (stage.named, below[0].named)
+                found.append(Finding(Rule.BETTER_BELOW, about, preferred.reason))
     return found

@@ -119,7 +119,7 @@ def test_the_turned_scans_of_the_batch_keep_fix_orientation_in_the_list(
             page.image_id, OrthogonalRotation(degrees=90)
         )
 
-    with pytest.raises(ValueError, match="2 scans are turned or trimmed"):
+    with pytest.raises(ValueError, match="Rotated or trimmed scans: 2"):
         run_batch(
             sequence,
             pages,

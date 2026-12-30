@@ -89,7 +89,7 @@ def test_a_turned_page_does_not_run_without_fix_orientation():
         PAGE.image_id, OrthogonalRotation(degrees=90)
     )
 
-    with pytest.raises(ValueError, match="1 scan is turned or trimmed"):
+    with pytest.raises(ValueError, match="Rotated or trimmed scans: 1"):
         _run(_without(pipeline.fix_orientation), sequence)
 
 
@@ -413,7 +413,7 @@ def test_a_batch_checks_the_list_for_every_page_before_it_stores_anything():
     )
     options = PipelineOptions(dpi=300.0, stages=_without(pipeline.fix_orientation))
 
-    with pytest.raises(ValueError, match="1 scan is turned or trimmed"):
+    with pytest.raises(ValueError, match="Rotated or trimmed scans: 1"):
         process_batch([(SCAN, PAGE), (SCAN, turned)], sequence, options)
 
     assert not sequence.select_content_filter.is_params_set(PAGE)
@@ -432,7 +432,7 @@ def test_a_list_whose_run_would_do_nothing_is_still_checked():
     sequence.fix_orientation_filter.set_rotation(
         PAGE.image_id, OrthogonalRotation(degrees=90)
     )
-    with pytest.raises(ValueError, match="1 scan is turned or trimmed"):
+    with pytest.raises(ValueError, match="Rotated or trimmed scans: 1"):
         detect_geometry(SCAN, PAGE, sequence, output_only)
 
 

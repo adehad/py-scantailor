@@ -2140,12 +2140,6 @@ To determine it, run batch processing at &quot;Margins&quot;.</source>
 Чтобы их определить, запустите пакетную обработку на этапе &quot;Поля&quot;.</translation>
     </message>
     <message>
-        <location filename="../app/ui/MainWindow.py" line="2543"/>
-        <source>The project does not have the stage Output.</source>
-        <extracomment>Machine draft, pending native review.</extracomment>
-        <translation>В проекте нет этапа &quot;Вывод&quot;.</translation>
-    </message>
-    <message>
         <location filename="../app/ui/MainWindow.py" line="2548"/>
         <source>The PDF was not exported.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
@@ -3342,6 +3336,153 @@ You should remove them from the project.</source>
         <source>A batch to black and white output decodes each scan once instead of twice. It keeps a gray copy of about 9 MB for a 300 dpi page in the temporary folder until the batch ends.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Пакетная обработка с чёрно-белым выводом декодирует каждый скан один раз вместо двух. Серая копия, около 9 МБ на страницу 300 dpi, хранится во временной папке до конца обработки.</translation>
+    </message>
+</context>
+<context>
+    <name>StageFinding</name>
+    <message>
+        <location filename="../core/stage_findings.py" line="131"/>
+        <source>The stage list is empty.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Список этапов пуст.</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="132"/>
+        <source>{stage} is in the list twice.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Этап «{stage}» указан в списке дважды.</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="135"/>
+        <source>{stage} cannot take {detail} from itself.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Этап «{stage}» не может читать собственный результат: {detail}.</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="138"/>
+        <source>{stage} needs {detail} from {other}, which is not in the list.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Этапу «{stage}» нужен результат этапа «{other}»: {detail}. Этого этапа нет в списке.</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="142"/>
+        <source>{stage} asks {other} for {detail}, which {other} does not offer.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Этап «{stage}» запрашивает у этапа «{other}» результат, которого тот не даёт: {detail}.</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="146"/>
+        <source>{stage} needs {detail}, which no stage in the list provides.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Этапу «{stage}» нужен результат, которого не даёт ни один этап в списке: {detail}.</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="150"/>
+        <source>{stage} works on a page, and {other} below it works on a scan. Move {stage} below {other}.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Этап «{stage}» работает со страницей, а этап «{other}» ниже него — со сканом. Переместите этап «{stage}» под этап «{other}».</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="155"/>
+        <source>{stage} needs {detail} from {other}, which is further down. Move {stage} below {other}.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Этапу «{stage}» нужен результат этапа «{other}», который находится ниже: {detail}. Переместите этап «{stage}» под этап «{other}».</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="160"/>
+        <source>{other} changes the page, and {stage} above it has already written the page. Move {stage} below {other}.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Этап «{other}» изменяет страницу, но этап «{stage}» выше уже записал её. Переместите этап «{stage}» под этап «{other}».</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="165"/>
+        <source>{stage} changes the scan, and {other} below it still sets up the page. Move {stage} below {other}.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Этап «{stage}» изменяет скан, но этап «{other}» ниже ещё размечает страницу. Переместите этап «{stage}» под этап «{other}».</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="170"/>
+        <source>Rotated or trimmed scans: {count}. Reset the rotation and the trim of each before removing {stage}.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Повёрнутые или подрезанные сканы: {count}. Сбросьте поворот и подрезку каждого, прежде чем убирать этап «{stage}».</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="175"/>
+        <source>This version does not have the stage &quot;{stage}&quot;.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>В этой версии нет этапа «{stage}».</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="178"/>
+        <source>The pipeline cannot run {stage}.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Невозможно выполнить этап «{stage}».</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="181"/>
+        <source>The project does not have the stage {stage}.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>В проекте нет этапа «{stage}».</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="184"/>
+        <source>The scan &quot;{scan}&quot; cannot be read, so its content boxes would move.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Скан «{scan}» не читается, поэтому рамки содержимого сместились бы.</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="188"/>
+        <source>{stage} is above {other}. {detail}</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Этап «{stage}» находится над этапом «{other}». {detail}</translation>
+    </message>
+    <message>
+        <location filename="../core/stages.py" line="136"/>
+        <source>the scan</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>скан</translation>
+    </message>
+    <message>
+        <location filename="../core/stages.py" line="146"/>
+        <source>the turn</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>поворот</translation>
+    </message>
+    <message>
+        <location filename="../core/stages.py" line="162"/>
+        <source>the split line</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>линия разреза</translation>
+    </message>
+    <message>
+        <location filename="../core/stages.py" line="176"/>
+        <source>the angle</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>угол</translation>
+    </message>
+    <message>
+        <location filename="../core/stages.py" line="194"/>
+        <source>the content box</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>рамка содержимого</translation>
+    </message>
+    <message>
+        <location filename="../core/stages.py" line="219"/>
+        <source>the margins</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>поля</translation>
+    </message>
+    <message>
+        <location filename="../core/stages.py" line="239"/>
+        <source>the output page</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>выходная страница</translation>
+    </message>
+    <message>
+        <location filename="../core/pipeline.py" line="1490"/>
+        <source>The content box comes out looser when the page is not straight yet.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Рамка содержимого получается свободнее, пока страница не выровнена.</translation>
     </message>
 </context>
 <context>
