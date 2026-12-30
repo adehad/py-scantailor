@@ -1523,10 +1523,11 @@ class MainWindowManager:
 
     @contextlib.contextmanager
     def _renders_stopped(self) -> Iterator[None]:
-        """Stop rendering pages while the page list changes, and resume after it.
+        """Stop rendering pages during a change that clears sizes, and resume after it.
 
-        A render stores the size it measures on its page. A page that has left the
-        list must not get one, as it would count for the size the others share.
+        A render stores the size it measures on its page. One that ends after the
+        change would store a size from before it, which counts for the size that the
+        pages share.
         """
         interrupted = self._render_pending
         if interrupted:
@@ -2302,7 +2303,8 @@ class MainWindowManager:
             case FilterStage.PAGE_LAYOUT if part == "alignment":
                 propagation.apply_alignment(stages, source, targets)
             case FilterStage.PAGE_LAYOUT:
-                propagation.apply_margins(stages, source, targets, sides)
+                with self._renders_stopped():
+                    propagation.apply_margins(stages, source, targets, sides)
             case FilterStage.OUTPUT:
                 propagation.apply_output(stages, source, targets, ApplyGroup(part))
             case _:
