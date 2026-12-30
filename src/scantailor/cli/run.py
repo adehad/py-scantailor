@@ -78,8 +78,11 @@ def run_project(
         out_dir.mkdir(parents=True, exist_ok=True)
         try:
             stage_list = stages_of(project)
-            for warning in plan(stage_list).warnings:
+            checked = plan(stage_list)
+            for warning in checked.warnings:
                 logger.warning("{}", in_words(warning))
+            for note in checked.notes:
+                logger.info("{}", in_words(note))
             result = run_batch(
                 stages,
                 project.get_pages(),

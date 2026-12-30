@@ -3341,100 +3341,106 @@ You should remove them from the project.</source>
 <context>
     <name>StageFinding</name>
     <message>
-        <location filename="../core/stage_findings.py" line="131"/>
+        <location filename="../core/stage_findings.py" line="136"/>
         <source>The stage list is empty.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Список этапов пуст.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="132"/>
+        <location filename="../core/stage_findings.py" line="137"/>
         <source>{stage} is in the list twice.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Этап «{stage}» указан в списке дважды.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="135"/>
+        <location filename="../core/stage_findings.py" line="140"/>
         <source>{stage} cannot take {detail} from itself.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Этап «{stage}» не может читать собственный результат: {detail}.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="138"/>
+        <location filename="../core/stage_findings.py" line="143"/>
         <source>{stage} needs {detail} from {other}, which is not in the list.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Этапу «{stage}» нужен результат этапа «{other}»: {detail}. Этого этапа нет в списке.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="142"/>
+        <location filename="../core/stage_findings.py" line="147"/>
         <source>{stage} asks {other} for {detail}, which {other} does not offer.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Этап «{stage}» запрашивает у этапа «{other}» результат, которого тот не даёт: {detail}.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="146"/>
+        <location filename="../core/stage_findings.py" line="151"/>
         <source>{stage} needs {detail}, which no stage in the list provides.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Этапу «{stage}» нужен результат, которого не даёт ни один этап в списке: {detail}.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="150"/>
+        <location filename="../core/stage_findings.py" line="155"/>
         <source>{stage} works on a page, and {other} below it works on a scan. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Этап «{stage}» работает со страницей, а этап «{other}» ниже него — со сканом. Переместите этап «{stage}» под этап «{other}».</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="155"/>
+        <location filename="../core/stage_findings.py" line="160"/>
         <source>{stage} needs {detail} from {other}, which is further down. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Этапу «{stage}» нужен результат этапа «{other}», который находится ниже: {detail}. Переместите этап «{stage}» под этап «{other}».</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="160"/>
+        <location filename="../core/stage_findings.py" line="165"/>
         <source>{other} changes the page, and {stage} above it has already written the page. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Этап «{other}» изменяет страницу, но этап «{stage}» выше уже записал её. Переместите этап «{stage}» под этап «{other}».</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="165"/>
+        <location filename="../core/stage_findings.py" line="170"/>
         <source>{stage} changes the scan, and {other} below it still sets up the page. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Этап «{stage}» изменяет скан, но этап «{other}» ниже ещё размечает страницу. Переместите этап «{stage}» под этап «{other}».</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="170"/>
+        <location filename="../core/stage_findings.py" line="175"/>
         <source>Rotated or trimmed scans: {count}. Reset the rotation and the trim of each before removing {stage}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Повёрнутые или подрезанные сканы: {count}. Сбросьте поворот и подрезку каждого, прежде чем убирать этап «{stage}».</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="175"/>
+        <location filename="../core/stage_findings.py" line="180"/>
         <source>This version does not have the stage &quot;{stage}&quot;.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>В этой версии нет этапа «{stage}».</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="178"/>
+        <location filename="../core/stage_findings.py" line="183"/>
         <source>The pipeline cannot run {stage}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Невозможно выполнить этап «{stage}».</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="181"/>
+        <location filename="../core/stage_findings.py" line="186"/>
         <source>The project does not have the stage {stage}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>В проекте нет этапа «{stage}».</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="184"/>
+        <location filename="../core/stage_findings.py" line="189"/>
         <source>The scan &quot;{scan}&quot; cannot be read, so its content boxes would move.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Скан «{scan}» не читается, поэтому рамки содержимого сместились бы.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="188"/>
+        <location filename="../core/stage_findings.py" line="193"/>
         <source>{stage} is above {other}. {detail}</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Этап «{stage}» находится над этапом «{other}». {detail}</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="196"/>
+        <source>{stage} runs after {other}.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Этап «{stage}» выполняется после этапа «{other}».</translation>
     </message>
     <message>
         <location filename="../core/stages.py" line="136"/>
@@ -3479,7 +3485,7 @@ You should remove them from the project.</source>
         <translation>выходная страница</translation>
     </message>
     <message>
-        <location filename="../core/pipeline.py" line="1490"/>
+        <location filename="../core/pipeline.py" line="1491"/>
         <source>The content box comes out looser when the page is not straight yet.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Рамка содержимого получается свободнее, пока страница не выровнена.</translation>

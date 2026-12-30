@@ -74,6 +74,7 @@ from scantailor.core.stages import (
     Transformation,
     Turn,
     arguments,
+    in_run_order,
     plan,
 )
 from scantailor.core.stages import stage as declared_stage
@@ -1879,30 +1880,11 @@ FILTER_STAGES = {
 """
 
 
-def in_run_order(stage_list: Sequence[Stage]) -> list[Stage]:
-    """Return the stages of a list in the order they run.
-
-    Margins listed above Deskew runs just after it, because the sheet is laid
-    out in the view Deskew leaves.
-
-    Args:
-        stage_list (Sequence[Stage]): The stages, first to last. They need not be
-            ones the pipeline can run.
-    """
-    order = list(stage_list)
-    ids = [stage.id for stage in order]
-    if margins.id in ids and deskew.id in ids[ids.index(margins.id) :]:
-        moved = order.pop(ids.index(margins.id))
-        ids.remove(margins.id)
-        order.insert(ids.index(deskew.id) + 1, moved)
-    return order
-
-
 def run_order(stage_list: Sequence[Stage]) -> list[FilterStage]:
     """Return the built-in stages a stage list names, in the order they run.
 
-    That is the order of :func:`in_run_order`. Lists with the same run order give
-    the same pages.
+    That is the order of :func:`~scantailor.core.stages.in_run_order`. Lists with the
+    same run order give the same pages.
 
     Args:
         stage_list (Sequence[Stage]): The stages, first to last.

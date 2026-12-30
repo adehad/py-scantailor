@@ -22,6 +22,8 @@ class Effect(Enum):
     """The list cannot run."""
     WORSE = auto()
     """The list runs, but gives a worse result."""
+    NOTE = auto()
+    """The list runs and the result is as good, but a user may expect another order."""
 
 
 class Rule(Enum):
@@ -63,10 +65,13 @@ class Rule(Enum):
     """The one scan in :attr:`Finding.scans` cannot be read, so its boxes would move."""
     BETTER_BELOW = auto()
     """It is above the other stage. :attr:`Finding.detail` says what that costs."""
+    RUNS_LATER = auto()
+    """It is listed above the other stage, and runs after it."""
 
 
 _EFFECTS: Final = {
     Rule.BETTER_BELOW: Effect.WORSE,
+    Rule.RUNS_LATER: Effect.NOTE,
 }
 
 
@@ -188,6 +193,7 @@ _WORDS: Final[dict[Rule, str]] = {
     Rule.BETTER_BELOW: QT_TRANSLATE_NOOP(
         "StageFinding", "{stage} is above {other}. {detail}"
     ),
+    Rule.RUNS_LATER: QT_TRANSLATE_NOOP("StageFinding", "{stage} runs after {other}."),
 }
 
 

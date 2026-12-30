@@ -16,7 +16,6 @@ from scantailor.core.models import ImageId, PageId, SubPage
 from scantailor.core.pipeline import (
     DEFAULT_STAGES,
     FILTER_STAGES,
-    in_run_order,
     run_order,
     turned_scans,
 )
@@ -52,6 +51,7 @@ from scantailor.core.stages import (
     Stage,
     StageOutput,
     dependents,
+    in_run_order,
     outputs_named,
     plan,
     stored_names,
@@ -104,6 +104,8 @@ class StageList:
     """Why no page can run through any stage of the list; empty when one can."""
     warnings: tuple[Finding, ...] = ()
     """What works in this order but gives a worse result."""
+    notes: tuple[Finding, ...] = ()
+    """What a user may not expect of this order, though the result is as good."""
     runnable: tuple[Stage, ...] = ()
     """The stages that run, first to last; empty when the list is refused.
 
@@ -128,8 +130,9 @@ class StageList:
             return cls(rows, tuple(_lacking(missing)))
         found = plan(runnable, _turned_scans(project, stages))
         if found.refusals:
-            return cls(rows, found.refusals, found.warnings)
-        return cls(rows, (), found.warnings, runnable, tuple(run_order(runnable)))
+            return cls(rows, found.refusals, found.warnings, found.notes)
+        order = tuple(run_order(runnable))
+        return cls(rows, (), found.warnings, found.notes, runnable, order)
 
     def refusals_of(self, stage: FilterStage) -> tuple[Finding, ...]:
         """Return why no page can run to a stage.

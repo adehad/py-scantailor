@@ -4272,100 +4272,106 @@ You should remove them from the project.</source>
 <context>
     <name>StageFinding</name>
     <message>
-        <location filename="../core/stage_findings.py" line="131"/>
+        <location filename="../core/stage_findings.py" line="136"/>
         <source>The stage list is empty.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>단계 목록이 비어 있습니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="132"/>
+        <location filename="../core/stage_findings.py" line="137"/>
         <source>{stage} is in the list twice.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계가 목록에 두 번 있습니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="135"/>
+        <location filename="../core/stage_findings.py" line="140"/>
         <source>{stage} cannot take {detail} from itself.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계는 자신의 결과를 읽을 수 없습니다: {detail}.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="138"/>
+        <location filename="../core/stage_findings.py" line="143"/>
         <source>{stage} needs {detail} from {other}, which is not in the list.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계에는 “{other}” 단계의 결과가 필요합니다: {detail}. 그 단계가 목록에 없습니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="142"/>
+        <location filename="../core/stage_findings.py" line="147"/>
         <source>{stage} asks {other} for {detail}, which {other} does not offer.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계가 “{other}” 단계에 없는 결과를 요청합니다: {detail}.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="146"/>
+        <location filename="../core/stage_findings.py" line="151"/>
         <source>{stage} needs {detail}, which no stage in the list provides.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계에 필요한 결과를 만드는 단계가 목록에 없습니다: {detail}.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="150"/>
+        <location filename="../core/stage_findings.py" line="155"/>
         <source>{stage} works on a page, and {other} below it works on a scan. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계는 페이지를 처리하고, 아래의 “{other}” 단계는 스캔을 처리합니다. “{stage}” 단계를 “{other}” 단계 아래로 옮기세요.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="155"/>
+        <location filename="../core/stage_findings.py" line="160"/>
         <source>{stage} needs {detail} from {other}, which is further down. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계에는 더 아래에 있는 “{other}” 단계의 결과가 필요합니다: {detail}. “{stage}” 단계를 “{other}” 단계 아래로 옮기세요.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="160"/>
+        <location filename="../core/stage_findings.py" line="165"/>
         <source>{other} changes the page, and {stage} above it has already written the page. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{other}” 단계가 페이지를 바꾸지만 위의 “{stage}” 단계가 이미 페이지를 저장했습니다. “{stage}” 단계를 “{other}” 단계 아래로 옮기세요.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="165"/>
+        <location filename="../core/stage_findings.py" line="170"/>
         <source>{stage} changes the scan, and {other} below it still sets up the page. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계가 스캔을 바꾸지만 아래의 “{other}” 단계가 아직 페이지를 배치합니다. “{stage}” 단계를 “{other}” 단계 아래로 옮기세요.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="170"/>
+        <location filename="../core/stage_findings.py" line="175"/>
         <source>Rotated or trimmed scans: {count}. Reset the rotation and the trim of each before removing {stage}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>회전하거나 트림한 스캔: {count}개. “{stage}” 단계를 제거하기 전에 각 스캔의 회전과 트림을 초기화하세요.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="175"/>
+        <location filename="../core/stage_findings.py" line="180"/>
         <source>This version does not have the stage &quot;{stage}&quot;.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>이 버전에는 “{stage}” 단계가 없습니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="178"/>
+        <location filename="../core/stage_findings.py" line="183"/>
         <source>The pipeline cannot run {stage}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계를 실행할 수 없습니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="181"/>
+        <location filename="../core/stage_findings.py" line="186"/>
         <source>The project does not have the stage {stage}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>프로젝트에 “{stage}” 단계가 없습니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="184"/>
+        <location filename="../core/stage_findings.py" line="189"/>
         <source>The scan &quot;{scan}&quot; cannot be read, so its content boxes would move.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>스캔 “{scan}”을(를) 읽을 수 없어 내용 상자가 이동하게 됩니다.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="188"/>
+        <location filename="../core/stage_findings.py" line="193"/>
         <source>{stage} is above {other}. {detail}</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>“{stage}” 단계가 “{other}” 단계 위에 있습니다. {detail}</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="196"/>
+        <source>{stage} runs after {other}.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>“{stage}” 단계는 “{other}” 단계 다음에 실행됩니다.</translation>
     </message>
     <message>
         <location filename="../core/stages.py" line="136"/>
@@ -4410,7 +4416,7 @@ You should remove them from the project.</source>
         <translation>출력 페이지</translation>
     </message>
     <message>
-        <location filename="../core/pipeline.py" line="1490"/>
+        <location filename="../core/pipeline.py" line="1491"/>
         <source>The content box comes out looser when the page is not straight yet.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>페이지가 아직 똑바르지 않으면 내용 상자가 더 느슨해집니다.</translation>

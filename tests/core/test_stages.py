@@ -475,6 +475,29 @@ def test_select_content_above_deskew_runs_with_a_warning():
     )
 
 
+def test_a_sheet_above_the_stage_that_straightens_the_page_is_said_to_run_after_it():
+    order = [*BUILT_IN[:2], SELECT_CONTENT, MARGINS, DESKEW, OUTPUT]
+
+    assert _told(stages.plan(order).notes) == (
+        ("Margins runs after Deskew.", (MARGINS.id, DESKEW.id)),
+    )
+    assert stages.in_run_order(order) == _moved(SELECT_CONTENT, above=DESKEW)
+
+
+def test_stages_that_run_after_the_same_one_keep_their_order():
+    finder = stages.Stage(
+        id="st-finder",
+        name="Finder",
+        scope=stages.Scope.PAGE,
+        run=lambda run: None,
+        writes=(stages.Sheet, stages.ContentArea),
+    )
+
+    order = stages.in_run_order([finder, MARGINS, DESKEW, OUTPUT])
+
+    assert order == [DESKEW, finder, MARGINS, OUTPUT]
+
+
 def test_a_dropped_deskew_is_no_warning_for_select_content():
     assert stages.plan(_without(DESKEW)).warnings == ()
 
