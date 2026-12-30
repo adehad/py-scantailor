@@ -10,7 +10,7 @@ is not there yet.
 """
 
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import cast
 
@@ -62,6 +62,7 @@ from scantailor.core.page_geometry import (
     build_transformation,
     content_rect_of,
     transformation_dpi,
+    view_above,
     view_dpi,
 )
 from scantailor.core.page_source import DpiOverrides, load_page
@@ -346,6 +347,7 @@ class StagePanels(QtCore.QObject):
         self,
         stage: FilterStage,
         sequence: StageSequence,
+        order: Sequence[FilterStage],
         parent: QtCore.QObject | None = None,
     ) -> None:
         """Build the widgets of ``stage``.
@@ -353,10 +355,12 @@ class StagePanels(QtCore.QObject):
         Args:
             stage (FilterStage): The stage to show.
             sequence (StageSequence): Stages whose settings the options edit.
+            order (Sequence[FilterStage]): The stages of the project as they run.
             parent (QtCore.QObject | None): Owner of this object.
         """
         super().__init__(parent)
         self.stage = stage
+        self._order = order
         self.sequence = sequence
         self.options: QtWidgets.QWidget = self._build_options(stage, sequence)
         self.view: ImageViewBase = _VIEW_CLASSES[stage]()
@@ -893,19 +897,20 @@ class StagePanels(QtCore.QObject):
         oriented = self._turned(source.pixels, rotation.degrees)
         oriented_size = (oriented.shape[1], oriented.shape[0])
         if isinstance(view, DeskewImageView):
-            through = FilterStage.PAGE_SPLIT
             params = self.sequence.deskew_filter.get_params(page)
             view.set_deskew_angle(params.deskew_angle_deg)
             view.set_oblique_angle(params.oblique_angle_deg)
-        elif isinstance(view, PageSplitImageView):
-            through = FilterStage.FIX_ORIENTATION
-        else:
-            through = FilterStage.DESKEW
         view.set_image(
             numpy_to_qimage(oriented, bgr=True),
-            transformation=build_transformation(
-                self.sequence, page, oriented_size, source.dpi, through
-            ),
+            transformation=self._view_of_stage(page, oriented_size, source.dpi),
+        )
+
+    def _view_of_stage(
+        self, page: PageId, oriented_size: tuple[int, int], dpi: Dpi
+    ) -> ImageTransformation:
+        """Return the transformation to the view the shown stage works in."""
+        return view_above(
+            self.sequence, page, oriented_size, dpi, self.stage, self._order
         )
 
     def _refresh_geometry(self) -> None:
@@ -933,9 +938,7 @@ class StagePanels(QtCore.QObject):
             )
         elif isinstance(view, DeskewImageView):
             view.set_transformation(
-                build_transformation(
-                    sequence, page, oriented_size, source.dpi, FilterStage.PAGE_SPLIT
-                )
+                self._view_of_stage(page, oriented_size, source.dpi)
             )
             params = sequence.deskew_filter.get_params(page)
             view.set_deskew_angle(params.deskew_angle_deg)
@@ -1009,9 +1012,7 @@ class StagePanels(QtCore.QObject):
         dpi: Dpi,
     ) -> None:
         params = self.sequence.select_content_filter.get_params(page)
-        xform = build_transformation(
-            self.sequence, page, oriented_size, dpi, FilterStage.DESKEW
-        )
+        xform = self._view_of_stage(page, oriented_size, dpi)
         view.set_transformation(xform)
         view.set_content_mask_provider(self._content_mask_provider(page, dpi, xform))
         view.set_page_rect_enabled(not params.is_page_disabled())
@@ -1033,16 +1034,16 @@ class StagePanels(QtCore.QObject):
     ) -> None:
         sequence = self.sequence
         filter_ = sequence.page_layout_filter
-        xform = build_transformation(
-            sequence, page, oriented_size, dpi, FilterStage.DESKEW
-        )
+        xform = self._view_of_stage(page, oriented_size, dpi)
         view.set_transformation(xform)
         view.set_content_mask_provider(self._content_mask_provider(page, dpi, xform))
 
         mm_x, mm_y = rect_size_mm(xform, Rect(x=0, y=0, width=1, height=1))
         view.set_mm_per_pixel(mm_x, mm_y)
         view.set_aligned(filter_.get_params(page).alignment.aligned_with_others())
-        content = adapt_content_rect(xform, content_rect_of(sequence, page))
+        content = adapt_content_rect(
+            xform, content_rect_of(sequence, page, oriented_size, dpi, self._order)
+        )
         hard = filter_.get_margins(page)
         soft = filter_.calculate_soft_margins(page)
 
@@ -1059,7 +1060,12 @@ class StagePanels(QtCore.QObject):
         dpi: Dpi,
     ) -> None:
         xform = build_transformation(
-            self.sequence, page, oriented_size, dpi, FilterStage.PAGE_LAYOUT
+            self.sequence,
+            page,
+            oriented_size,
+            dpi,
+            FilterStage.PAGE_LAYOUT,
+            self._order,
         )
         image = self._stage_image
         assert image is not None
@@ -1096,20 +1102,25 @@ class StagePanels(QtCore.QObject):
     ) -> QtCore.QRectF | None:
         """Return the page's content box in the Output view's pixels.
 
-        Select Content stores the box after deskewing, which differs from the
-        Output transformation by the crop to the page, so the box goes through
-        the source image to get there.
+        The box is in the view Margins works in, which differs from the Output
+        transformation by the crop to the page, so it goes through the source
+        image to get there. Without Select Content it is that whole view.
 
         Returns:
             QtCore.QRectF | None: The box; None when the page has no content.
         """
-        content = content_rect_of(self.sequence, page)
+        content = content_rect_of(self.sequence, page, oriented_size, dpi, self._order)
         if content.is_empty():
             return None
-        selected = build_transformation(
-            self.sequence, page, oriented_size, dpi, FilterStage.DESKEW
+        laid_out = view_above(
+            self.sequence,
+            page,
+            oriented_size,
+            dpi,
+            FilterStage.PAGE_LAYOUT,
+            self._order,
         )
-        source = selected.map_polygon_back(content.to_polygon())
+        source = laid_out.map_polygon_back(content.to_polygon())
         corners = xform.map_polygon(source) * scale
         (left, top), (right, bottom) = corners.min(axis=0), corners.max(axis=0)
         return QtCore.QRectF(

@@ -139,8 +139,18 @@ that differs from most others reads ``600 dpi (most pages 300 dpi)``.
 The stage list
 --------------
 
-The stage list is beside the image. It shows the six stages in order, each with
-its options below the list. See :doc:`stages/index`.
+The stage list is beside the image. It shows the project's stages, and the options of
+the selected one below. Stages run from top to bottom, except that Margins listed above
+Deskew runs right after it. See :doc:`stages/index`.
+
+A project from a newer version of ScanTailor can list a stage that this version does
+not have, or a newer version of a stage it has, such as "Deskew, version 2". That stage
+is greyed, and so are the stages that need its result. You cannot select or run them,
+and their settings stay in the project when you save. All other stages work, but their
+pictures do not show what the missing stage would change. A missing text recognition
+greys only its own row, for example, but a newer Deskew also greys Select Content,
+Margins and Output. Hover over a greyed row to see which stage it waits for. When no
+stage can run, ScanTailor says why in place of the image. See :ref:`newer-projects`.
 
 Click the title of an options group to fold it. A :icon:`lucide/chevron-down`
 down arrow means open, a :icon:`lucide/chevron-right` right arrow folded.

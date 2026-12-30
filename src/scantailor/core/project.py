@@ -12,10 +12,21 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ModelWrapValidatorHandler,
+    PrivateAttr,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    ValidationError,
+    model_serializer,
+    model_validator,
+)
 
 from scantailor.__about__ import __version__
 from scantailor.core.known_values import Loss, LostPart, read_known_values
@@ -192,6 +203,36 @@ class StageListEntry(BaseModel):
     """The stage's name in a stage list, :attr:`~scantailor.core.stages.Stage.id`."""
     version: int = 1
     """The :attr:`~scantailor.core.stages.Stage.version` its values were saved by."""
+    writes: tuple[str, ...] | None = Field(
+        default=None, exclude_if=lambda names: names is None
+    )
+    """What the stage writes, by :func:`~scantailor.core.stages.stored_names`.
+
+    A version without the stage finds out from it which other stages can run. None
+    when the file does not say.
+    """
+    _unknown: dict[str, Any] = PrivateAttr(default_factory=dict)
+
+    @property
+    def unknown(self) -> Mapping[str, Any]:
+        """What the file says of the stage that this version has no field for."""
+        return self._unknown
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _gather_unknown(
+        cls, data: Any, handler: ModelWrapValidatorHandler[Self]
+    ) -> Self:
+        if not isinstance(data, dict):
+            return handler(data)
+        fields = cls.model_fields
+        entry = handler({name: data[name] for name in data if name in fields})
+        entry._unknown.update((name, data[name]) for name in data if name not in fields)
+        return entry
+
+    @model_serializer(mode="wrap")
+    def _with_unknown(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return {**handler(self), **self._unknown}
 
 
 def _default_stages() -> list[StageListEntry]:
@@ -428,6 +469,11 @@ class Project(BaseModel):
             and (page := PageId(image_id=info.id, sub_page=sub_page)) not in listed
         ]
 
+    @property
+    def splits_pages(self) -> bool:
+        """Whether Split Pages is in :attr:`stages`."""
+        return any(stage.id == SPLIT_PAGES for stage in self.stages)
+
     def pages_of_image(self, image_info: ImageInfo) -> list[PageId]:
         """List the pages one image contributes, in display order.
 
@@ -441,7 +487,7 @@ class Project(BaseModel):
         Returns:
             list[PageId]: One page, or the two halves in reading order.
         """
-        if all(stage.id != SPLIT_PAGES for stage in self.stages):
+        if not self.splits_pages:
             return [PageId(image_id=image_info.id)]
         if image_info.num_sub_pages == 1:
             if image_info.left_half_removed:

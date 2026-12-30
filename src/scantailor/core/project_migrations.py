@@ -46,7 +46,8 @@ def version_for_1_0_0(stages: list[dict[str, Any]]) -> int | str:
     Returns:
         int | str: A number 1.0.0 opens, or a text its error message shows.
     """
-    return 1 if stages == default_stage_list() else _NEEDS_A_LATER_VERSION
+    listed = [{"id": stage["id"], "version": stage["version"]} for stage in stages]
+    return 1 if listed == default_stage_list() else _NEEDS_A_LATER_VERSION
 
 
 def migrate_project_data(data: ProjectData) -> None:

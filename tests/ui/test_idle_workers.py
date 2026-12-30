@@ -14,6 +14,7 @@ from scantailor.app.ui.batch_runner import IDLE_SECONDS, BatchRunner
 from scantailor.app.ui.dialogs import project_files
 from scantailor.app.ui.MainWindow import MainWindowManager
 from scantailor.core.batch import BatchResult
+from scantailor.core.pipeline import DEFAULT_STAGES
 from scantailor.core.settings import ApplicationSettings
 from scantailor.core.stage_sequence import StageSequence
 from scantailor.core.worker_pool import spawn_pool
@@ -71,7 +72,7 @@ class _Bench:
 
     def batch(self) -> _Pool:
         """Run a batch to its end and return its pool."""
-        self.runner.start(StageSequence(), [], Path())
+        self.runner.start(StageSequence(), [], Path(), stage_list=DEFAULT_STAGES)
         self._qtbot.waitUntil(lambda: not self.runner.is_running, timeout=10_000)
         return self.used[-1]
 

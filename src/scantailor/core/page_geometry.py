@@ -6,14 +6,20 @@ and :func:`build_transformation` fills it from stored parameters, without
 detection and without touching pixels, so it is cheap enough for the GUI thread.
 """
 
-from collections.abc import Collection
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
 from numpy.typing import NDArray
 
 from scantailor.core.models import Dpi, PageId, SubPage
-from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.core.stage_sequence import (
+    DEFAULT_ORDER,
+    FilterStage,
+    StageSequence,
+    stages_above,
+    stages_through,
+)
 from scantailor.core.transformation import ImageTransformation, Rect
 from scantailor.filters.fix_orientation.image_trim import merge_with_trim
 from scantailor.filters.page_layout.page_rect import (
@@ -38,7 +44,7 @@ class PageFrame:
     """What Page Layout makes the final page from."""
 
     content_rect: Rect
-    """Content rectangle in the view Deskew leaves.
+    """Content rectangle in the view Margins works in.
 
     It is empty when the page has no content.
     """
@@ -164,7 +170,7 @@ def build_transformation(
     oriented_size: tuple[int, int],
     dpi: Dpi | float,
     through: FilterStage,
-    listed: Collection[FilterStage] = tuple(FilterStage),
+    order: Sequence[FilterStage] = DEFAULT_ORDER,
 ) -> ImageTransformation:
     """Build the transformation defined by the stages up to ``through``.
 
@@ -180,42 +186,76 @@ def build_transformation(
             trim when the image has one, ``PAGE_SPLIT`` adds the crop to the
             page, ``DESKEW`` adds the rotation and ``PAGE_LAYOUT`` adds the
             crop to the final page.
-        listed (Collection[FilterStage]): The stages of the stage list. The
+        order (Sequence[FilterStage]): The stages of the project as they run. The
             numbers of a stage that is not among them are left out.
 
     Returns:
         ImageTransformation: Maps oriented source pixels to the coordinates the
         stages after ``through`` work in.
     """
+    placed_by = stages_through(order, through)
+    return _placed(sequence, page_id, oriented_size, dpi, placed_by).compose()
+
+
+def view_above(
+    sequence: StageSequence,
+    page_id: PageId,
+    oriented_size: tuple[int, int],
+    dpi: Dpi | float,
+    stage: FilterStage,
+    order: Sequence[FilterStage],
+) -> ImageTransformation:
+    """Build the transformation to the view a stage works in.
+
+    Args:
+        sequence (StageSequence): As for :func:`build_transformation`.
+        page_id (PageId): The page.
+        oriented_size (tuple[int, int]): As for :func:`build_transformation`.
+        dpi (Dpi | float): As for :func:`build_transformation`.
+        stage (FilterStage): The stage. The numbers of the stages that run before
+            it are included.
+        order (Sequence[FilterStage]): As for :func:`build_transformation`.
+    """
+    placed_by = stages_above(order, stage)
+    return _placed(sequence, page_id, oriented_size, dpi, placed_by).compose()
+
+
+def _placed(
+    sequence: StageSequence,
+    page_id: PageId,
+    oriented_size: tuple[int, int],
+    dpi: Dpi | float,
+    placed_by: Sequence[FilterStage],
+) -> PageGeometry:
+    """Collect the numbers that the stages of ``placed_by`` stored for a page."""
     orientation = sequence.fix_orientation_filter
     geometry = PageGeometry(
         oriented_size,
         transformation_dpi(dpi, orientation.get_rotation(page_id.image_id).degrees),
         trim_area=orientation.trim_crop_area(page_id.image_id, oriented_size),
     )
-    included = [stage for stage in listed if stage <= through]
-    if FilterStage.PAGE_SPLIT in included:
+    if FilterStage.PAGE_SPLIT in placed_by:
         layout = sequence.page_split_filter.get_params(page_id).page_layout
         if layout is not None:
             area = page_crop_area(layout, page_id.sub_page, oriented_size)
             geometry = replace(geometry, page_area=area)
-    if FilterStage.DESKEW in included:
+    if FilterStage.DESKEW in placed_by:
         deskew = sequence.deskew_filter.get_params(page_id)
         geometry = replace(
             geometry,
             rotation_deg=deskew.deskew_angle_deg,
             oblique_deg=deskew.oblique_angle_deg,
         )
-    if FilterStage.PAGE_LAYOUT in included:
+    if FilterStage.PAGE_LAYOUT in placed_by:
         layout_filter = sequence.page_layout_filter
         aggregate = layout_filter.get_aggregate_hard_size()
         frame = PageFrame(
-            content_rect_of(sequence, page_id),
+            content_rect_of(sequence, page_id, oriented_size, dpi, placed_by),
             layout_filter.get_params(page_id),
             (aggregate.width_mm, aggregate.height_mm),
         )
         geometry = replace(geometry, frame=frame)
-    return geometry.compose()
+    return geometry
 
 
 def page_crop_area(
@@ -251,21 +291,69 @@ def page_crop_area(
     return clipped
 
 
-def content_rect_of(sequence: StageSequence, page_id: PageId) -> Rect:
-    """Return the stored content box of a page.
+def content_rect_of(
+    sequence: StageSequence,
+    page_id: PageId,
+    oriented_size: tuple[int, int],
+    dpi: Dpi | float,
+    order: Sequence[FilterStage],
+) -> Rect:
+    """Return the content of a page in the view Margins works in.
 
     Args:
-        sequence (StageSequence): Stages holding the page's parameters.
+        sequence (StageSequence): As for :func:`build_transformation`.
         page_id (PageId): The page.
+        oriented_size (tuple[int, int]): As for :func:`build_transformation`.
+        dpi (Dpi | float): As for :func:`build_transformation`.
+        order (Sequence[FilterStage]): As for :func:`build_transformation`.
 
     Returns:
-        Rect: The box in the coordinates of the Select Content stage; empty
-        when no content was found or selected.
+        Rect: The content box, moved from the view it is stored in when Deskew
+        runs in between; empty when no content was found or selected. The whole
+        view when Select Content is left out.
     """
-    return selection_rects(
+    above = stages_above(order, FilterStage.PAGE_LAYOUT)
+    xform = _placed(sequence, page_id, oriented_size, dpi, above).compose()
+    if FilterStage.SELECT_CONTENT not in above:
+        return xform.resulting_rect
+    found_in = view_above(
+        sequence, page_id, oriented_size, dpi, FilterStage.SELECT_CONTENT, above
+    )
+    return boxes_seen_in(
         sequence.select_content_filter.get_params(page_id),
-        Rect(x=0, y=0, width=0, height=0),
+        found_in.transform,
+        xform,
     )[1]
+
+
+def boxes_seen_in(
+    selection: SelectContentParams,
+    found_in: NDArray[np.float64],
+    xform: ImageTransformation,
+) -> tuple[Rect, Rect]:
+    """Return the boxes of Select Content in another view.
+
+    When that view is not the one the boxes were found in, a box the user drew is
+    the smallest upright one around the drawing, and a found box the smallest
+    around where it went.
+
+    Args:
+        selection (SelectContentParams): The page's Select Content parameters.
+        found_in (NDArray[np.float64]): The 3x3 matrix from the scan's pixels to the
+            view Select Content works in.
+        xform (ImageTransformation): The transformation to the other view.
+
+    Returns:
+        tuple[Rect, Rect]: The page box, which is the whole view when none is
+        stored, and the content box.
+    """
+    view, now = xform.resulting_rect, xform.transform
+    if np.array_equal(now, found_in):
+        # The boxes are read as stored, also when a run that detected nothing
+        # left the view they are stored with stale.
+        return selection_rects(selection, view)
+    moved = selection.in_view(now.tolist())
+    return selection_rects(moved.ensure_content_within_page(), view)
 
 
 def selection_rects(

@@ -14,8 +14,8 @@ from typing import Any
 
 from scantailor.core.known_values import Loss, LostPart, read_known_values
 from scantailor.core.project import LoadedProject, Project
-from scantailor.core.project_migrations import PROJECT_FORMAT
-from scantailor.core.stage_list import kept_stages
+from scantailor.core.project_migrations import PROJECT_FORMAT, STAGE_PARAMS_KEYS
+from scantailor.core.stage_list import kept_stages, missing_name
 from scantailor.core.stage_params import (
     STAGE_KEYS,
     StageDefaults,
@@ -113,7 +113,7 @@ def find_unknown_parts(loaded: LoadedProject) -> list[UnknownPart]:
     project = loaded.project
     return [
         *_newer_format(project.format),
-        *_unknown_project_parts(loaded.lost),
+        *_unknown_project_parts((*loaded.lost, *_lost_of_known_stages(project))),
         *_kept_stages(project),
         *_unreadable_stages(loaded.unreadable_stages),
         *_unknown_stage_settings(project),
@@ -135,6 +135,14 @@ def _unknown_project_parts(lost: tuple[LostPart, ...]) -> Iterator[UnknownPart]:
         yield replace(part, count=count) if can_repeat else part
 
 
+def _lost_of_known_stages(project: Project) -> Iterator[LostPart]:
+    """Yield what saving leaves out of the entries of the stages this version has."""
+    for entry in project.stages:
+        if missing_name(entry) is None:
+            for name, value in entry.unknown.items():
+                yield LostPart(("stages", name), value, Loss.UNKNOWN_NAME)
+
+
 def _can_repeat(part: LostPart) -> bool:
     return len(part.path) > 1 or part.loss is Loss.REJECTED_ENTRY
 
@@ -148,6 +156,9 @@ def _kept_stages(project: Project) -> Iterator[UnknownPart]:
             count=len(entries) if entries else None,
             kept=True,
         )
+    for entry in project.stages:
+        if entry.id in STAGE_PARAMS_KEYS.values():
+            yield UnknownPart(Place.UNKNOWN_STAGE, (_as_words(entry.id),), kept=True)
 
 
 def _unreadable_stages(stages: dict[str, Any]) -> Iterator[UnknownPart]:

@@ -22,7 +22,7 @@ from scantailor.app.ui.page_renderer import (
 from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.page_source import LoadedPage
-from scantailor.core.pipeline import OutputMemo
+from scantailor.core.pipeline import DEFAULT_STAGES, OutputMemo
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.output.generator import OutputSteps
 from scantailor.filters.page_layout.params import ContentRect, ContentSize
@@ -52,7 +52,7 @@ def _stages(page: PageId) -> StageSequence:
 
 def _render(qtbot: QtBot, renderer: PageRenderer, *args, **kwargs) -> np.ndarray:
     with qtbot.waitSignal(renderer.render_done, timeout=RENDER_TIMEOUT_MS) as blocker:
-        renderer.request(*args, **kwargs)
+        renderer.request(*args, stage_list=DEFAULT_STAGES, **kwargs)
     renderer.wait_for_done()
     return blocker.args[1]
 
@@ -215,7 +215,13 @@ def test_a_source_replaced_while_it_loads_leaves_no_steps(monkeypatch, page):
         return loaded
 
     monkeypatch.setattr(page_renderer, "load_page", load_then_replace)
-    render_page_with_model(page, _stages(page), FilterStage.OUTPUT, output_memo=memo)
+    render_page_with_model(
+        page,
+        _stages(page),
+        FilterStage.OUTPUT,
+        output_memo=memo,
+        stage_list=DEFAULT_STAGES,
+    )
 
     assert memo.last is None
 
@@ -231,7 +237,11 @@ def test_a_source_replaced_on_disk_is_rendered_anew(tmp_path):
         write_image(path, pixels, Dpi.uniform(300))
         os.utime(path, (level, level))
         return render_page_with_model(
-            page, stages, FilterStage.OUTPUT, output_memo=output_memo
+            page,
+            stages,
+            FilterStage.OUTPUT,
+            output_memo=output_memo,
+            stage_list=DEFAULT_STAGES,
         )[0]
 
     before = render(10, memo)

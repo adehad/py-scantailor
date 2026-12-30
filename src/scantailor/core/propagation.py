@@ -12,14 +12,27 @@ from enum import Enum, auto
 from typing import Any
 
 import numpy as np
+from loguru import logger
 
 from scantailor.core.batch import DEFAULT_DPI, substitute_pages
 from scantailor.core.default_params import DefaultParams
+from scantailor.core.image_io import ImageLoadError, read_image_metadata
 from scantailor.core.models import Dpi, ImageId, OrthogonalRotation, PageId, SubPage
-from scantailor.core.page_geometry import build_transformation
-from scantailor.core.pipeline import PipelineOptions, fix_aggregate_page_size
+from scantailor.core.page_geometry import view_above
+from scantailor.core.pipeline import (
+    DEFAULT_STAGES,
+    PipelineOptions,
+    fix_aggregate_page_size,
+    run_order,
+)
 from scantailor.core.project import ImageInfo, ImageMetadata, Project
-from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.core.stage_sequence import (
+    FilterStage,
+    StageSequence,
+    stages_above,
+)
+from scantailor.core.stages import Stage
+from scantailor.core.transformation import ImageTransformation
 from scantailor.filters.output.params import ApplyGroup
 from scantailor.filters.page_layout.settings import MARGIN_SIDES
 from scantailor.filters.page_split.dependencies import (
@@ -121,7 +134,8 @@ def propagate_page_orientations(
 
     Images whose layout type was set by hand keep their page count. When the
     count changes, an automatically detected split is dropped so it is detected
-    again for the new orientation.
+    again for the new orientation. Without Split Pages in the project's list,
+    nothing changes.
 
     Args:
         project (Project): The open project; page counts are updated in place.
@@ -130,6 +144,8 @@ def propagate_page_orientations(
     Returns:
         list[ImageId]: Images whose page count changed.
     """
+    if not project.splits_pages:
+        return []
     rotations = stages.fix_orientation_filter.settings
     split = stages.page_split_filter.settings
     changed: list[ImageId] = []
@@ -242,7 +258,8 @@ def adopt_stored_page_counts(
     Used after detection ran, and when entering a later stage, so the page list
     shows two pages for a detected spread. Layouts that no longer match the
     image's size or orientation, and images without a layout, are left alone.
-    A layout whose cutters cut nothing counts as a single page.
+    A layout whose cutters cut nothing counts as a single page. Without Split
+    Pages in the project's list, nothing changes.
 
     Args:
         project (Project): The open project; page counts are updated in place.
@@ -252,6 +269,8 @@ def adopt_stored_page_counts(
     Returns:
         list[ImageId]: Images whose page count changed.
     """
+    if not project.splits_pages:
+        return []
     info_of = {info.id: info for info in project.images}
     changed: list[ImageId] = []
     for image_id in images:
@@ -386,46 +405,80 @@ def _stored_page_count(
     return correct_page_layout_type(params.page_layout).num_sub_pages
 
 
-def propagate_content_boxes(project: Project, stages: StageSequence) -> None:
+def propagate_content_boxes(
+    project: Project,
+    stages: StageSequence,
+    stage_list: Sequence[Stage] = DEFAULT_STAGES,
+) -> None:
     """Record every page's content geometry in the Page Layout settings.
 
-    Pages that Select Content has already measured have their geometry worked
-    out from the stored parameters, without detection and without reading
-    pixels. Pages it has not measured lose any geometry recorded earlier, so
-    the output size is known to be incomplete. Pages that nothing changed for
-    since the last call are left as they are.
+    Pages that Select Content and the last detecting stage above Margins have
+    already measured have their geometry worked out from the stored parameters,
+    without detection and without reading pixels. Other pages lose any geometry
+    recorded earlier, so the output size is known to be incomplete. Pages that
+    nothing changed for since the last call are left as they are, and so are all
+    pages when Margins is left out.
 
     Args:
         project (Project): The open project.
         stages (StageSequence): Source of the stored parameters; the Page
             Layout settings are updated.
+        stage_list (Sequence[Stage]): The stages the project runs.
     """
+    if FilterStage.PAGE_LAYOUT not in run_order(stage_list):
+        return
     metadata_of = {info.id: info.metadata for info in project.images}
     # No size found here depends on the largest page.
     with stages.page_layout_filter.settings.hold_aggregate_hard_size():
         for page in project.get_pages():
-            _propagate_content_box(stages, page, metadata_of[page.image_id])
+            _propagate_content_box(
+                stages, page, metadata_of[page.image_id], tuple(stage_list)
+            )
 
 
 def _propagate_content_box(
-    stages: StageSequence, page: PageId, metadata: ImageMetadata
+    stages: StageSequence,
+    page: PageId,
+    metadata: ImageMetadata,
+    stage_list: tuple[Stage, ...],
 ) -> None:
     """Record one page's content geometry in the Page Layout settings."""
-    if not stages.select_content_filter.is_params_set(page) or not (
+    above = stages_above(run_order(stage_list), FilterStage.PAGE_LAYOUT)
+    if not _is_measured(stages, page, above) or not (
         metadata.width and metadata.height
     ):
         forget_measured_sizes(stages, [page])
         return
     dpi = metadata.dpi if metadata.is_dpi_ok() else DEFAULT_DPI
-    source = _geometry_source(stages, page, metadata, dpi)
+    source = (above, *_geometry_source(stages, page, metadata, dpi))
     layout = stages.page_layout_filter.settings
     if layout.has_geometry_from(page, source):
         return
-    stored_only = PipelineOptions(start_stage=FilterStage.OUTPUT, dpi=dpi)
+    stored_only = PipelineOptions(
+        stages=stage_list, start_stage=FilterStage.OUTPUT, dpi=dpi
+    )
     # Only the image size matters when nothing is detected.
     blank = np.zeros((metadata.height, metadata.width), dtype=np.uint8)
     with layout.recording_geometry_source(page, source):
         fix_aggregate_page_size([(blank, page)], stages, stored_only)
+
+
+def _is_measured(
+    stages: StageSequence, page: PageId, above_margins: Sequence[FilterStage]
+) -> bool:
+    """Tell whether the stages above Margins that the size depends on saw the page.
+
+    These are Select Content, which finds the box, and the last stage that detects.
+    """
+    detectors: dict[FilterStage, Any] = {
+        FilterStage.PAGE_SPLIT: stages.page_split_filter.settings,
+        FilterStage.DESKEW: stages.deskew_filter.settings,
+        FilterStage.SELECT_CONTENT: stages.select_content_filter.settings,
+    }
+    present = [stage for stage in above_margins if stage in detectors]
+    needed = {stage for stage in present if stage is FilterStage.SELECT_CONTENT}
+    needed.update(present[-1:])
+    return all(detectors[stage].is_params_set(page) for stage in needed)
 
 
 def _geometry_source(
@@ -557,44 +610,122 @@ def apply_deskew(
 
 
 def _polygon_bounds(points: Sequence[Sequence[float]]) -> ContentBox:
+    if not points:
+        return ContentBox()
     xs = [float(point[0]) for point in points]
     ys = [float(point[1]) for point in points]
     return ContentBox.from_ltrb(min(xs), min(ys), max(xs), max(ys))
 
 
-def _select_content_image(
+def _in_current_view(
     stages: StageSequence,
     page: PageId,
-    params: SelectContentParams,
     metadata_of: Mapping[ImageId, ImageMetadata],
-) -> tuple[ContentBox, list[list[float]]]:
-    """Bounds of the image Select Content shows for a page, and the view they are in.
+    order: Sequence[FilterStage],
+) -> tuple[SelectContentParams, ContentBox]:
+    """Return a page's boxes in the view Select Content now has of it.
 
-    A page Select Content has processed recorded both. For any other page they
-    are worked out from the image size the project stores and the page's Fix
-    Orientation, Page Split and Deskew settings, the same transformation the
-    pipeline builds.
+    The last run recorded that view and the bounds of the image in it. For a page
+    without a run, or whose view changed since, both are worked out from the
+    image size the project stores and the page's settings at the stages above
+    Select Content, with the transformation the pipeline builds.
 
     Returns:
-        tuple[ContentBox, list[list[float]]]: The bounds, empty if unknown, and
-            the 3x3 matrix from source pixels to the view, empty if unknown.
+        tuple[SelectContentParams, ContentBox]: The parameters, and the bounds of
+            the image, empty if unknown.
     """
+    params = stages.select_content_filter.get_params(page)
     recorded = params.dependencies
-    if recorded.rotated_page_outline:
-        return _polygon_bounds(recorded.rotated_page_outline), recorded.view_transform
+    image = _polygon_bounds(recorded.rotated_page_outline)
     metadata = metadata_of.get(page.image_id)
     if metadata is None or not (metadata.width and metadata.height):
-        return ContentBox(), recorded.view_transform
+        return params, image
+    xform = _select_content_view(stages, page, metadata, order)
+    current = params.in_view(xform.transform.tolist())
+    if not image.is_empty() and (current is params or not recorded.view_transform):
+        return params, image
+    return current, _polygon_bounds(xform.resulting_pre_crop_area.tolist())
+
+
+def _select_content_view(
+    stages: StageSequence,
+    page: PageId,
+    metadata: ImageMetadata,
+    order: Sequence[FilterStage],
+) -> ImageTransformation:
+    """Return the view Select Content works in, from the stored parameters."""
     rotation = stages.fix_orientation_filter.get_rotation(page.image_id)
     oriented = rotation.rotate_dimensions(metadata.width, metadata.height)
     dpi = metadata.dpi if metadata.is_dpi_ok() else DEFAULT_DPI
-    xform = build_transformation(
-        stages, page, (int(oriented[0]), int(oriented[1])), dpi, FilterStage.DESKEW
+    return view_above(
+        stages,
+        page,
+        (int(oriented[0]), int(oriented[1])),
+        dpi,
+        FilterStage.SELECT_CONTENT,
+        order,
     )
-    return (
-        _polygon_bounds(xform.resulting_pre_crop_area.tolist()),
-        xform.transform.tolist(),
-    )
+
+
+def record_box_views(
+    project: Project, stages: StageSequence, order: Sequence[FilterStage]
+) -> dict[ImageId, tuple[FilterStage, ...]]:
+    """Record the view of every Select Content box that has none yet.
+
+    A box without a view is read in the view of the next run, whatever stages run
+    by then. With its view recorded it stays on the content it is around. The view
+    depends on the size of the image, which is read from the file and stored when
+    the project does not have it. The files of the images in
+    :attr:`~scantailor.core.stage_sequence.StageSequence.unread_images` are not tried
+    again, and their boxes keep the stages recorded there.
+
+    Args:
+        project (Project): Supplies the images, whose halves are all looked at.
+        stages (StageSequence): The stages whose Select Content settings are updated.
+        order (Sequence[FilterStage]): The stages the boxes were placed under, as
+            they run.
+
+    Returns:
+        dict[ImageId, tuple[FilterStage, ...]]: The images whose boxes still have no
+            view, because their size cannot be read, with the stages those boxes
+            were placed under.
+    """
+    settings = stages.select_content_filter.settings
+    unread: dict[ImageId, tuple[FilterStage, ...]] = {}
+    for info in project.images:
+        viewless = {
+            page: params
+            for page in _sub_pages_of(info)
+            if not (params := settings.get_params(page)).dependencies.view_transform
+            and not (params.content_box.is_empty() and params.page_box.is_empty())
+        }
+        if not viewless:
+            continue
+        placed_under = stages.unread_images.get(info.id, tuple(order))
+        may_read = info.id not in stages.unread_images
+        if not _has_size(project, info, may_read=may_read):
+            unread[info.id] = placed_under
+            continue
+        for page, params in viewless.items():
+            view = _select_content_view(stages, page, info.metadata, placed_under)
+            settings.replace_params(
+                page, params, params.in_view(view.transform.tolist())
+            )
+    return unread
+
+
+def _has_size(project: Project, info: ImageInfo, *, may_read: bool) -> bool:
+    """Tell whether an image's size is stored, after reading it if it may be read."""
+    if not (info.metadata.width and info.metadata.height):
+        if not may_read:
+            return False
+        try:
+            found = read_image_metadata(info.id)
+        except (OSError, ImageLoadError) as error:
+            logger.warning("Cannot read the size of an image: {}", error)
+            return False
+        project.store_source_size(info.id, found.width, found.height)
+    return True
 
 
 def _centre_shift(source: ContentBox, target: ContentBox) -> tuple[float, float]:
@@ -631,6 +762,7 @@ def apply_select_content(
     apply_content_box: bool = True,
     apply_page_box: bool = True,
     project: Project | None = None,
+    stage_list: Sequence[Stage] = DEFAULT_STAGES,
 ) -> None:
     """Copy the source page's content and page detection settings.
 
@@ -655,13 +787,14 @@ def apply_select_content(
         apply_page_box (bool): Copy a manually set page box.
         project (Project | None): Supplies the image sizes of targets Select
             Content has not processed.
+        stage_list (Sequence[Stage]): The stages the project runs.
     """
+    order = run_order(stage_list)
     settings = stages.select_content_filter.settings
     metadata_of = (
         {} if project is None else {info.id: info.metadata for info in project.images}
     )
-    original = settings.get_params(source)
-    source_image, _ = _select_content_image(stages, source, original, metadata_of)
+    original, source_image = _in_current_view(stages, source, metadata_of, order)
     template = original.model_copy(
         update={"content_drawing": None, "page_drawing": None}
     )
@@ -669,8 +802,8 @@ def apply_select_content(
         if page == source:
             continue
         known = settings.is_params_set(page)
-        old = settings.get_params(page)
-        target_image, view = _select_content_image(stages, page, old, metadata_of)
+        old, target_image = _in_current_view(stages, page, metadata_of, order)
+        view = old.dependencies.view_transform
         params = template.model_copy(
             update={"dependencies": Dependencies(view_transform=view)}
         )

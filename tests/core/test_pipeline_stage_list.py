@@ -9,6 +9,7 @@ from numpy.typing import NDArray
 
 from scantailor.core import pipeline, stages
 from scantailor.core.models import ImageId, OrthogonalRotation, PageId
+from scantailor.core.page_geometry import build_transformation
 from scantailor.core.pipeline import (
     PipelineOptions,
     PipelineResult,
@@ -286,6 +287,36 @@ def test_a_run_to_margins_lays_the_sheet_out_after_a_deskew_listed_below_it():
     below = _run(CONTENT_FIRST, **to_margins)
     assert above.stages_completed == below.stages_completed
     assert above.metadata["PAGE_LAYOUT"] == below.metadata["PAGE_LAYOUT"]
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        CONTENT_FIRST,
+        MARGINS_FIRST,
+        _without(pipeline.split_pages),
+        _without(pipeline.deskew),
+        _without(pipeline.select_content),
+        _without(pipeline.margins),
+    ],
+    ids=lambda order: "+".join(stage.id for stage in order),
+)
+def test_the_stored_numbers_give_the_view_each_stage_left(order):
+    sequence = StageSequence()
+    _run(pipeline.DEFAULT_STAGES, sequence)
+    _run(order, sequence)
+    size = (SCAN.shape[1], SCAN.shape[0])
+    running = pipeline.run_order(order)
+
+    for stage in running[:-1]:
+        left = _run(order, sequence, end_stage=stage).transformation
+        built = build_transformation(sequence, PAGE, size, 300.0, stage, running)
+
+        assert left is not None
+        np.testing.assert_allclose(built.transform, left.transform, atol=1e-9)
+        np.testing.assert_allclose(
+            built.resulting_rect.to_polygon(), left.resulting_rect.to_polygon()
+        )
 
 
 def test_a_stage_the_pipeline_cannot_run_is_named():

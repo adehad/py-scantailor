@@ -5,6 +5,7 @@ filter pipeline: Fix Orientation -> Page Split -> Deskew -> Select Content
 -> Page Layout -> Output.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
@@ -12,6 +13,7 @@ from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 if TYPE_CHECKING:
     from pydantic import BaseModel
 
+    from scantailor.core.models import ImageId
     from scantailor.filters.deskew.filter import Filter as DeskewFilter
     from scantailor.filters.fix_orientation.filter import Filter as FixOrientationFilter
     from scantailor.filters.output.filter import Filter as OutputFilter
@@ -38,6 +40,40 @@ class FilterStage(IntEnum):
         spread is one entry there and one per page at the later stages.
         """
         return self in (FilterStage.FIX_ORIENTATION, FilterStage.PAGE_SPLIT)
+
+
+DEFAULT_ORDER = tuple(FilterStage)
+"""The stages in the order a new project runs them."""
+
+
+def stages_above(
+    order: Sequence[FilterStage], stage: FilterStage
+) -> tuple[FilterStage, ...]:
+    """Return the stages that run before a stage.
+
+    Args:
+        order (Sequence[FilterStage]): The stages of a project as they run, see
+            :func:`~scantailor.core.pipeline.run_order`.
+        stage (FilterStage): The stage. One that ``order`` leaves out has the place
+            of the first stage there that :data:`DEFAULT_ORDER` puts after it.
+    """
+    if stage in order:
+        return tuple(order[: order.index(stage)])
+    place = next((i for i, listed in enumerate(order) if listed > stage), len(order))
+    return tuple(order[:place])
+
+
+def stages_through(
+    order: Sequence[FilterStage], stage: FilterStage
+) -> tuple[FilterStage, ...]:
+    """Return the stages that have run once a stage has, itself among them.
+
+    Args:
+        order (Sequence[FilterStage]): As for :func:`stages_above`.
+        stage (FilterStage): As for :func:`stages_above`. It is not among the stages
+            when ``order`` leaves it out.
+    """
+    return (*stages_above(order, stage), *([stage] if stage in order else []))
 
 
 @runtime_checkable
@@ -89,6 +125,12 @@ class StageSequence:
     new_page_params: dict[FilterStage, BaseModel] = field(default_factory=dict)
     """What the default profile gave every page of a new scan; see
     :attr:`~scantailor.core.project.Project.new_page_params`.
+    """
+    unread_images: dict[ImageId, tuple[FilterStage, ...]] = field(default_factory=dict)
+    """Images whose size could not be read when the project was opened or saved.
+
+    Each has the stages that its boxes without a view were placed under, as they
+    run. Once the size is known, the view of those boxes comes from these stages.
     """
 
     # Individual filter instances (lazy initialization supported)

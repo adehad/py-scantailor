@@ -15,7 +15,7 @@ from scantailor.core.page_geometry import (
     transformation_dpi,
 )
 from scantailor.core.pipeline import PipelineOptions, process_page
-from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.core.stage_sequence import DEFAULT_ORDER, FilterStage, StageSequence
 from scantailor.core.transformation import Rect
 from scantailor.filters.fix_orientation.image_trim import ImageTrim
 from scantailor.filters.page_split.layout_type import LayoutType
@@ -204,7 +204,7 @@ def test_content_rect_of_returns_the_stored_box():
     page = _page()
     sequence = _sequence_with_manual_geometry(page, 0.0)
 
-    rect = content_rect_of(sequence, page)
+    rect = content_rect_of(sequence, page, (WIDTH, HEIGHT), DPI, order=DEFAULT_ORDER)
 
     assert (rect.x, rect.y, rect.width, rect.height) == (60, 80, 400, 600)
 

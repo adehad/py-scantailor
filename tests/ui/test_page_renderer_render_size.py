@@ -10,6 +10,7 @@ from scantailor.app.ui.source_cache import SourceCache
 from scantailor.core import pipeline
 from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi, ImageId, PageId
+from scantailor.core.pipeline import DEFAULT_STAGES
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.page_split.layout_type import LayoutType
 from scantailor.filters.select_content.content_box import ContentBox
@@ -55,6 +56,7 @@ def _resampled_sizes(
         FilterStage.PAGE_LAYOUT,
         sources=SourceCache(),
         pixels=pixels,
+        stage_list=DEFAULT_STAGES,
     )
     return sizes
 
@@ -71,7 +73,11 @@ def test_a_render_that_is_not_drawn_skips_resampling_the_final_page(
 
 def test_a_render_that_is_not_drawn_returns_an_empty_image(page: PageId) -> None:
     image, _model = render_page_with_model(
-        page, _stored(page), FilterStage.PAGE_LAYOUT, pixels=False
+        page,
+        _stored(page),
+        FilterStage.PAGE_LAYOUT,
+        pixels=False,
+        stage_list=DEFAULT_STAGES,
     )
 
     assert image.size == 0

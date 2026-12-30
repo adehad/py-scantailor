@@ -129,7 +129,7 @@ def output_params_hash(
             del entry["params"]["dependencies"][name]
         for name in KEPT_DETECTIONS:
             del entry["params"][name]
-    if not _deskew_follows_select_content(order):
+    if not deskew_follows_select_content(order):
         for entry in params[STAGE_KEYS[FilterStage.SELECT_CONTENT]]:
             for name in DRAWING_FIELDS:
                 del entry["params"][name]
@@ -161,11 +161,14 @@ def output_params_hash(
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
-def _deskew_follows_select_content(order: Sequence[FilterStage]) -> bool:
+def deskew_follows_select_content(order: Sequence[FilterStage]) -> bool:
     """Tell whether Deskew turns the view after Select Content.
 
     The boxes are then taken from the drawings again, in the turned view, so the
     stored boxes alone do not decide the page.
+
+    Args:
+        order (Sequence[FilterStage]): The stages as they run.
     """
     select_content, deskew = FilterStage.SELECT_CONTENT, FilterStage.DESKEW
     return select_content in order and deskew in order[order.index(select_content) :]

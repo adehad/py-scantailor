@@ -15,6 +15,7 @@ from scantailor.app.ui.source_cache import SourceCache
 from scantailor.app.ui.stage_panels import StagePanels
 from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi, ImageId, OrthogonalRotation, PageId
+from scantailor.core.pipeline import DEFAULT_STAGES
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.fix_orientation import filter as fix_orientation_filter
 from scantailor.filters.page_split.layout_type import LayoutType
@@ -57,7 +58,7 @@ def decodes(monkeypatch: pytest.MonkeyPatch) -> list[ImageId]:
 
 def _render(qtbot: QtBot, renderer: PageRenderer, *args, **kwargs) -> object:
     with qtbot.waitSignal(renderer.render_done, timeout=RENDER_TIMEOUT_MS) as blocker:
-        renderer.request(*args, **kwargs)
+        renderer.request(*args, stage_list=DEFAULT_STAGES, **kwargs)
     renderer.wait_for_done()
     return blocker.args[1]
 
@@ -221,7 +222,7 @@ class TestYieldingToTheRenderTheUserWaitsFor:
 
         monkeypatch.setattr(page_renderer.pipeline, "process_page", slow)
 
-        renderer.request(page, stages, FilterStage.DESKEW)
+        renderer.request(page, stages, FilterStage.DESKEW, stage_list=DEFAULT_STAGES)
         assert entered.wait(timeout=10)
         waiting = renderer.wait_until_idle(0.05)
         release.set()
@@ -246,7 +247,9 @@ class TestYieldingToTheRenderTheUserWaitsFor:
             return real(image, page_id, sequence, options)
 
         monkeypatch.setattr(page_renderer.pipeline, "process_page", slow)
-        renderer.request(page, _stages(page), FilterStage.DESKEW)
+        renderer.request(
+            page, _stages(page), FilterStage.DESKEW, stage_list=DEFAULT_STAGES
+        )
         assert entered.wait(timeout=10)
 
         renderer.cancel()
@@ -262,7 +265,9 @@ class TestYieldingToTheRenderTheUserWaitsFor:
         renderer = PageRenderer()
 
         with qtbot.waitSignal(renderer.render_failed, timeout=RENDER_TIMEOUT_MS):
-            renderer.request(page, StageSequence(), FilterStage.DESKEW)
+            renderer.request(
+                page, StageSequence(), FilterStage.DESKEW, stage_list=DEFAULT_STAGES
+            )
         renderer.wait_for_done()
 
         assert renderer.wait_until_idle(0.0)
@@ -288,7 +293,12 @@ def test_a_settled_page_on_screen_is_not_shrunk_for_detection_again(
     for _ in range(2):
         sources = SourceCache() if cached else None
         page_renderer.render_page_with_model(
-            page, stages, FilterStage.DESKEW, overrides, sources=sources
+            page,
+            stages,
+            FilterStage.DESKEW,
+            overrides,
+            sources=sources,
+            stage_list=DEFAULT_STAGES,
         )
         seen.append(len(shrinks))
 

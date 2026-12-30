@@ -6,6 +6,8 @@ from PySide6 import QtGui, QtWidgets
 from scantailor.app.ui import theme
 from scantailor.app.ui.theme.tokens import DARK, LIGHT
 from scantailor.app.ui.widgets.stage_list_view import StageListView
+from scantailor.core.project import Project, StageListEntry
+from scantailor.core.stage_list import StageList
 from scantailor.core.stage_sequence import StageSequence
 from tests.ui.conftest import flush_events
 
@@ -14,7 +16,7 @@ from tests.ui.conftest import flush_events
 def stage_list(qtbot) -> StageListView:
     view = StageListView()
     qtbot.addWidget(view)
-    view.set_stages(StageSequence())
+    view.set_stages(StageList.of(Project(), StageSequence()).rows)
     view.resize(320, view.height())
     view.show()
     qtbot.waitExposed(view)
@@ -67,7 +69,7 @@ def test_the_selected_stage_is_a_neutral_fill_with_an_accent_bar(qapp, qtbot, sc
     view = StageListView()
     view.setObjectName("filterList")
     qtbot.addWidget(view)
-    view.set_stages(StageSequence())
+    view.set_stages(StageList.of(Project(), StageSequence()).rows)
     view.resize(320, view.height())
     view.show()
     qtbot.waitExposed(view)
@@ -85,3 +87,33 @@ def test_the_selected_stage_is_a_neutral_fill_with_an_accent_bar(qapp, qtbot, sc
     assert abs(fill.hue() - accent.hue()) > 60 or fill.saturation() < 40
     assert fill != unselected
     assert bar == accent
+
+
+@pytest.mark.parametrize("scheme", theme.SCHEMES)
+def test_a_stage_that_cannot_run_is_written_in_the_disabled_ink(qapp, qtbot, scheme):
+    theme.apply_theme(qapp, scheme)
+    tokens = DARK if scheme == "dark" else LIGHT
+    view = StageListView()
+    view.setObjectName("filterList")
+    qtbot.addWidget(view)
+    project = Project()
+    project.stages.insert(1, StageListEntry(id="st-ocr"))
+    view.set_stages(StageList.of(project, StageSequence()).rows)
+    view.resize(320, view.height())
+    view.show()
+    qtbot.waitExposed(view)
+    flush_events()
+    image = view.viewport().grab().toImage()
+
+    def colours(row: int) -> set[str]:
+        top = view.rowViewportPosition(row)
+        return {
+            image.pixelColor(x, y).name()
+            for x in range(4, view.columnWidth(0) - 4)
+            for y in range(top + 4, top + view.rowHeight(row) - 4)
+        }
+
+    normal = QtGui.QColor(tokens.text).name()
+    disabled = QtGui.QColor(tokens.text_disabled).name()
+    inks = [colours(row) & {normal, disabled} for row in range(3)]
+    assert inks == [{normal}, {disabled}, {disabled}]

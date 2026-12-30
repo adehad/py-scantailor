@@ -5,6 +5,7 @@ from typing import Any
 
 from scantailor.app.ui.page_renderer import PageRenderer
 from scantailor.core.models import ImageId, PageId, SubPage
+from scantailor.core.pipeline import DEFAULT_STAGES
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 
 
@@ -18,7 +19,9 @@ def test_a_failed_render_is_logged_with_the_page_name(
     )
 
     with qtbot.waitSignal(renderer.render_failed, timeout=10_000):
-        renderer.request(page, StageSequence(), FilterStage.DESKEW)
+        renderer.request(
+            page, StageSequence(), FilterStage.DESKEW, stage_list=DEFAULT_STAGES
+        )
     renderer.wait_for_done()
 
     [failure] = [r for r in log_records if r["message"].startswith("Cannot render")]

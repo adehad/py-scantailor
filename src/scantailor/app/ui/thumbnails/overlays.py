@@ -11,7 +11,7 @@ thumbnail outlives a scheme change, and the overlay sits on the page's own
 paper either way.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from PySide6.QtCore import QLineF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QTransform
@@ -22,8 +22,12 @@ from scantailor.app.ui.theme.tokens import LIGHT, qcolor
 from scantailor.app.ui.thumbnails.cache import record_overlay_side
 from scantailor.core.models import Dpi, PageId, SubPage
 from scantailor.core.page_geometry import build_transformation, content_rect_of
-from scantailor.core.stage_sequence import FilterStage, StageSequence
-from scantailor.core.transformation import ImageTransformation
+from scantailor.core.stage_sequence import (
+    DEFAULT_ORDER,
+    FilterStage,
+    StageSequence,
+)
+from scantailor.core.transformation import ImageTransformation, Rect
 
 __all__ = ["paint_stage_overlay", "view_stage"]
 
@@ -47,21 +51,12 @@ _OUTLINE_INSET = 0.4
 
 _GRID_ALPHA = 70
 
-_SHOWN_THROUGH = {
-    FilterStage.PAGE_SPLIT: FilterStage.FIX_ORIENTATION,
-    FilterStage.DESKEW: FilterStage.DESKEW,
-    FilterStage.SELECT_CONTENT: FilterStage.DESKEW,
-    FilterStage.PAGE_LAYOUT: FilterStage.PAGE_LAYOUT,
-}
-"""Geometry that each stage's thumbnail shows.
-
-Page Split shows the whole image, as its view does, so that both pages and the cutters
-are visible.
-"""
-
 
 def view_stage(stage: FilterStage) -> FilterStage:
     """Return the stage whose geometry a thumbnail of ``stage`` is rendered with.
+
+    Page Split shows the whole image, as its view does, so that both pages and the
+    cutters are visible.
 
     Args:
         stage (FilterStage): The stage the thumbnail is shown at.
@@ -81,6 +76,7 @@ def paint_stage_overlay(
     source: tuple[tuple[int, int], Dpi],
     removed_halves: tuple[bool, bool] = (False, False),
     drawn_size: QSize | None = None,
+    order: Sequence[FilterStage] = DEFAULT_ORDER,
 ) -> QImage:
     """Return a copy of a thumbnail with the stage's result drawn over it.
 
@@ -100,12 +96,14 @@ def paint_stage_overlay(
         drawn_size (QSize | None): Box the thumbnail is fitted into on screen, in
             logical pixels, so that lines look equally wide however many pixels
             the thumbnail has; None when it is drawn pixel for pixel.
+        order (Sequence[FilterStage]): The stages of the project as they run.
 
     Returns:
         QImage: The overlaid copy in an RGB format, which records the size its
         lines were drawn for, or ``thumbnail`` itself for a stage without an
         overlay or a page without a result there.
     """
+    oriented_size, dpi = source
     painters: dict[FilterStage, Callable[[QPainter, _Frame], bool]] = {
         FilterStage.PAGE_SPLIT: lambda painter, frame: _paint_split(
             painter, frame, sequence, page_id, removed_halves
@@ -115,15 +113,18 @@ def paint_stage_overlay(
             painter, frame, sequence, page_id
         ),
         FilterStage.PAGE_LAYOUT: lambda painter, frame: _paint_margins(
-            painter, frame, sequence, page_id
+            painter,
+            frame,
+            sequence,
+            page_id,
+            content_rect_of(sequence, page_id, oriented_size, dpi, order),
         ),
     }
     paint = painters.get(stage)
     if paint is None or thumbnail.isNull():
         return thumbnail
-    oriented_size, dpi = source
     xform = build_transformation(
-        sequence, page_id, oriented_size, dpi, _SHOWN_THROUGH[stage]
+        sequence, page_id, oriented_size, dpi, view_stage(stage), order
     )
     image = thumbnail.convertToFormat(QImage.Format.Format_RGB32)
     pixels_per_logical = (
@@ -260,7 +261,11 @@ def _paint_boxes(
 
 
 def _paint_margins(
-    painter: QPainter, frame: _Frame, sequence: StageSequence, page_id: PageId
+    painter: QPainter,
+    frame: _Frame,
+    sequence: StageSequence,
+    page_id: PageId,
+    content: Rect,
 ) -> bool:
     aligned = sequence.page_layout_filter.get_params(
         page_id
@@ -268,7 +273,6 @@ def _paint_margins(
     # Pages matched to the others' size get the outer rectangle's colour, the
     # ones left at their own size the content's, as in the Margins view.
     role = "margin_outer" if aligned else "margin_inner"
-    content = content_rect_of(sequence, page_id)
     inset = _OUTLINE_INSET * frame.pixels_per_logical
     outline = QRectF(frame.bounds).adjusted(inset, inset, -inset, -inset)
     fill = _color(f"{role}_fill", _FILL_ALPHA)

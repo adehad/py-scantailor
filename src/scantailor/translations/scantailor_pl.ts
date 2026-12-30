@@ -2093,6 +2093,26 @@ To determine it, run batch processing at &quot;Select Content&quot; or &quot;Mar
 Aby go ustalić, uruchom przetwarzanie wsadowe na etapie „Wybór zawartości” lub „Marginesy”.</translation>
     </message>
     <message>
+        <location filename="../app/ui/MainWindow.py" line="1773"/>
+        <source>Output is not yet possible, as the final size of pages is not yet known.
+To determine it, run batch processing at &quot;Margins&quot;.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Wyjście nie jest jeszcze możliwe, ponieważ końcowy rozmiar stron nie jest jeszcze znany.
+Aby go ustalić, uruchom przetwarzanie wsadowe na etapie „Marginesy”.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="2543"/>
+        <source>The project does not have the stage Output.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Projekt nie zawiera etapu „Wyjście”.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="2548"/>
+        <source>The PDF was not exported.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Plik PDF nie został wyeksportowany.</translation>
+    </message>
+    <message>
         <location filename="../app/ui/MainWindow.py" line="1538"/>
         <source>Unnamed</source>
         <translation>Bez nazwy</translation>
@@ -3300,6 +3320,21 @@ Należy je usunąć z projektu.</translation>
         <source>A batch to black and white output decodes each scan once instead of twice. It keeps a gray copy of about 9 MB for a 300 dpi page in the temporary folder until the batch ends.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Przetwarzanie wsadowe z czarno-białym wynikiem dekoduje każdy skan raz zamiast dwóch razy. Do końca przetwarzania trzyma w folderze tymczasowym szarą kopię o wielkości około 9 MB na stronę 300 dpi.</translation>
+    </message>
+</context>
+<context>
+    <name>StageListModel</name>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="145"/>
+        <source>This stage waits for &quot;{stage}&quot;, which this version does not have.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ten etap czeka na „{stage}”, którego nie ma w tej wersji.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="151"/>
+        <source>This version cannot run this stage. Its settings stay in the project.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ta wersja nie może uruchomić tego etapu. Jego ustawienia pozostają w projekcie.</translation>
     </message>
 </context>
 <context>
