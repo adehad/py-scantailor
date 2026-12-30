@@ -1107,6 +1107,7 @@ def _run_stages(
     detect_from: FilterStage,
     render: bool = True,
     full_size: tuple[int, int] | None = None,
+    quiet: bool = False,
 ) -> PipelineResult:
     """Run every stage up to options.end_stage, detecting only from detect_from on.
 
@@ -1128,6 +1129,7 @@ def _run_stages(
         full_size: Width and height of the decoded image ``image`` was shrunk
             from; None when ``image`` is that image. Only a run that stops
             before Output and does not render can take a shrunk image.
+        quiet: Log no line per stage.
 
     Returns:
         PipelineResult for the stages from options.start_stage on.
@@ -1190,7 +1192,7 @@ def _run_stages(
                     kept_areas = _kept_areas(state, params, rendered.content)
                 if position < first_reported:
                     continue
-                if not render or stage == options.end_stage:
+                if not quiet and (not render or stage == options.end_stage):
                     _log_stage(
                         stage,
                         stage_meta,
@@ -2220,6 +2222,7 @@ def detect_geometry(
     sequence: StageSequence,
     options: PipelineOptions,
     full_size: tuple[int, int] | None = None,
+    quiet: bool = False,
 ) -> MeasuredPolarity | None:
     """Run one page's stages above Output, storing what detection settles.
 
@@ -2244,6 +2247,7 @@ def detect_geometry(
         full_size (tuple[int, int] | None): Width and height of the decoded
             image ``image`` was shrunk from, or has when it was not shrunk;
             None takes it from ``image``, which is then read at once.
+        quiet (bool): Log no line per stage.
 
     Returns:
         MeasuredPolarity | None: As in :attr:`PipelineResult.polarity`.
@@ -2267,4 +2271,39 @@ def detect_geometry(
         detect_from=options.start_stage,
         render=False,
         full_size=full_size,
+        quiet=quiet,
     ).polarity
+
+
+class _PixelsWantedError(Exception):
+    """A stage asked for the pixels of a page that was to be judged without them."""
+
+
+def is_settled(
+    page_id: PageId,
+    sequence: StageSequence,
+    options: PipelineOptions,
+    full_size: tuple[int, int],
+) -> bool:
+    """Tell whether :func:`detect_geometry` would leave a page's pixels unread.
+
+    It runs the same stages, and stops at the first one that has something to detect.
+    Nothing is logged per stage.
+
+    Args:
+        page_id (PageId): The page.
+        sequence (StageSequence): Stages holding the page's parameters. What a run
+            stores without looking at the page is stored in them.
+        options (PipelineOptions): As for :func:`detect_geometry`, without debug
+            images.
+        full_size (tuple[int, int]): As for :func:`detect_geometry`.
+    """
+
+    def pixels() -> NDArray[np.uint8]:
+        raise _PixelsWantedError
+
+    try:
+        detect_geometry(pixels, page_id, sequence, options, full_size, quiet=True)
+    except _PixelsWantedError:
+        return False
+    return True

@@ -1974,6 +1974,30 @@
         <translation>Wstaw po...</translation>
     </message>
     <message>
+        <location filename="../app/ui/thumbnails/model.py" line="701"/>
+        <source>not processed yet</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>jeszcze nieprzetworzona</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/thumbnails/model.py" line="703"/>
+        <source>out of date</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>nieaktualna</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/thumbnails/model.py" line="718"/>
+        <source>Not processed yet. Launch batch processing at this stage to process the page.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Jeszcze nieprzetworzona. Uruchom przetwarzanie wsadowe na tym etapie, aby przetworzyć stronę.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/thumbnails/model.py" line="724"/>
+        <source>Out of date. Something this result depends on has changed. Launch batch processing at this stage to process the page again.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Nieaktualna. Zmieniło się coś, od czego zależy ten wynik. Uruchom przetwarzanie wsadowe na tym etapie, aby ponownie przetworzyć stronę.</translation>
+    </message>
+    <message>
         <location filename="../app/ui/thumbnails/widget.py" line="578"/>
         <source>Remove from project ...</source>
         <translation>Usuń z projektu...</translation>

@@ -1,5 +1,6 @@
-"""Thumbnail sort orders of each stage, the sort direction and the incomplete marker."""
+"""Sort orders of each stage, the sort direction and the marks on the thumbnails."""
 
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import numpy as np
@@ -10,14 +11,13 @@ from PySide6.QtWidgets import QStyleOptionViewItem, QWidget
 from pytestqt.qtbot import QtBot
 
 from scantailor.app.ui.thumbnails import PictureSize, ThumbnailListWidget
-from scantailor.app.ui.thumbnails.model import IncompleteRole
+from scantailor.app.ui.thumbnails.model import _PAGES_PER_TURN, StatusRole
 from scantailor.app.ui.thumbnails.stage_orders import (
-    completeness_provider,
-    is_page_incomplete,
     stage_page_orders,
 )
 from scantailor.app.ui.thumbnails.widget import ThumbnailDelegate
 from scantailor.core.models import ImageId, PageId
+from scantailor.core.page_status import PageStatus, RunSetup
 from scantailor.core.project import ImageMetadata, Project
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.deskew.params import Params as DeskewParams
@@ -27,6 +27,7 @@ from scantailor.filters.page_split.page_layout import PageLayout
 from scantailor.filters.page_split.params import Params as SplitParams
 from scantailor.filters.select_content.content_box import PhysicalSize
 from scantailor.filters.select_content.params import Params as ContentParams
+from tests.ui.conftest import finish_checks, flush_events
 from tests.ui.hosting import show_in_host
 
 COUNT = 5
@@ -63,16 +64,36 @@ def _names(sequence: StageSequence, stage: FilterStage) -> list[str]:
     return [order.name for order in stage_page_orders(sequence, stage)]
 
 
+def _status_in(
+    statuses: Mapping[PageId, PageStatus],
+) -> Callable[[PageId], PageStatus]:
+    return lambda page: statuses.get(page, PageStatus.UP_TO_DATE)
+
+
 def _widget(
     qtbot: QtBot,
     host: QWidget,
     project: Project,
     sequence: StageSequence,
     stage: FilterStage,
+    statuses: Mapping[PageId, PageStatus] | None = None,
 ) -> ThumbnailListWidget:
+    """Show a project's pages at a stage.
+
+    Args:
+        qtbot (QtBot): Waits for the window.
+        host (QWidget): Parent of the list.
+        project (Project): The project.
+        sequence (StageSequence): The stages whose settings the orders read.
+        stage (FilterStage): The stage shown.
+        statuses (Mapping[PageId, PageStatus] | None): Statuses to show in place of the
+            ones the settings give; pages that are not in it are up to date.
+    """
     widget = ThumbnailListWidget(_renderer, project, stage=str(int(stage)), parent=host)
-    widget.bind_stage_sequence(sequence)
+    widget.bind_stage_sequence(sequence, RunSetup)
+    widget.set_status_provider(lambda _stage: _status_in(statuses or {}))
     show_in_host(qtbot, widget, 240, 700)
+    finish_checks(widget.model)
     return widget
 
 
@@ -270,94 +291,226 @@ class TestSizeOrders:
         assert widget.pages() == [pages[3], pages[4], pages[1], pages[2], pages[0]]
 
 
-class TestIncompletePages:
-    def test_a_page_without_stored_results_is_incomplete(self, sequence, pages):
-        sequence.deskew_filter.settings.set_params(pages[0], DeskewParams())
-
-        assert not is_page_incomplete(sequence, FilterStage.DESKEW, pages[0])
-        assert is_page_incomplete(sequence, FilterStage.DESKEW, pages[1])
-
-    def test_fix_orientation_pages_are_never_incomplete(self, sequence, pages):
-        assert not is_page_incomplete(sequence, FilterStage.FIX_ORIENTATION, pages[0])
-
-    @pytest.mark.parametrize("stage", list(FilterStage))
-    def test_the_provider_reads_the_stage_from_its_key(self, sequence, pages, stage):
-        check = completeness_provider(sequence)
-
-        assert check(pages[0], str(int(stage))) == is_page_incomplete(
-            sequence, stage, pages[0]
-        )
-
-    def test_the_model_flags_incomplete_pages(
+class TestPageStatuses:
+    def test_a_status_that_changes_is_shown_and_told_to_the_view(
         self, qtbot, host, project, sequence, pages
     ):
-        sequence.deskew_filter.settings.set_params(pages[2], DeskewParams())
-        widget = _widget(qtbot, host, project, sequence, FilterStage.DESKEW)
+        statuses = {pages[1]: PageStatus.MISSING}
+        widget = _widget(qtbot, host, project, sequence, FilterStage.DESKEW, statuses)
         model = widget.model
+        index = model.index(model.row_of(pages[1]))
+        told = []
+        model.dataChanged.connect(lambda first, _last, roles: told.append(roles))
+        shown = [index.data(StatusRole), index.data(Qt.ItemDataRole.ToolTipRole)]
 
-        flags = [
-            model.data(model.index(model.row_of(page)), IncompleteRole)
-            for page in pages
+        statuses[pages[1]] = PageStatus.OUT_OF_DATE
+        widget.refresh_marks()
+        finish_checks(model)
+
+        assert shown[0] == PageStatus.MISSING
+        assert "Not processed yet" in shown[1]
+        assert index.data(StatusRole) == PageStatus.OUT_OF_DATE
+        assert "Out of date" in index.data(Qt.ItemDataRole.ToolTipRole)
+        assert Qt.ItemDataRole.AccessibleTextRole in [
+            role for roles in told for role in roles
         ]
 
-        assert flags == [True, True, False, True, True]
-
-    def test_a_page_leaves_the_incomplete_state_when_its_result_arrives(
+    def test_a_screen_reader_gets_the_name_of_the_page_and_its_mark(
         self, qtbot, host, project, sequence, pages
     ):
-        widget = _widget(qtbot, host, project, sequence, FilterStage.DESKEW)
-        model = widget.model
-        row = model.row_of(pages[1])
-        assert model.data(model.index(row), IncompleteRole)
+        statuses = {pages[1]: PageStatus.OUT_OF_DATE}
+        widget = _widget(qtbot, host, project, sequence, FilterStage.DESKEW, statuses)
 
-        sequence.deskew_filter.settings.set_params(pages[1], DeskewParams())
-        widget.invalidate(pages[1])
-
-        assert not model.data(model.index(model.row_of(pages[1])), IncompleteRole)
-
-    def test_the_output_order_puts_incomplete_pages_last(
-        self, qtbot, host, project, sequence, pages
-    ):
-        for page in pages[2:4]:
-            sequence.output_filter.set_params(
-                page, sequence.output_filter.get_params(page)
-            )
-        widget = _widget(qtbot, host, project, sequence, FilterStage.OUTPUT)
-
-        widget.set_order(1)
-
-        assert widget.pages() == [pages[2], pages[3], pages[0], pages[1], pages[4]]
-
-    def test_an_order_that_depends_on_results_follows_them(
-        self, qtbot, host, project, sequence, pages
-    ):
-        widget = _widget(qtbot, host, project, sequence, FilterStage.OUTPUT)
-        widget.set_order(1)
-        assert widget.pages() == pages
-
-        sequence.output_filter.set_params(
-            pages[3], sequence.output_filter.get_params(pages[3])
+        role = Qt.ItemDataRole
+        plain, marked = (
+            [
+                widget.model.index(row).data(part)
+                for part in (role.AccessibleTextRole, role.AccessibleDescriptionRole)
+            ]
+            for row in (0, 1)
         )
-        widget.invalidate(pages[3])
 
-        assert widget.pages()[0] == pages[3]
+        assert plain == ["page_0.png", None]
+        assert marked[0] == "page_1.png, out of date"
+        assert "Launch batch processing" in marked[1]
+
+    def test_completeness_puts_missing_pages_last_and_out_of_date_ones_before_them(
+        self, qtbot, host, project, sequence, pages
+    ):
+        statuses = {
+            pages[0]: PageStatus.MISSING,
+            pages[1]: PageStatus.OUT_OF_DATE,
+            pages[3]: PageStatus.MISSING,
+        }
+        widget = _widget(qtbot, host, project, sequence, FilterStage.OUTPUT, statuses)
+
+        widget.set_order(1)
+
+        assert widget.pages() == [pages[i] for i in (2, 4, 1, 0, 3)]
+
+    def test_a_finished_thumbnail_shows_what_its_render_stored_without_moving_rows(
+        self, qtbot, host, project, sequence, pages
+    ):
+        statuses = dict.fromkeys(pages, PageStatus.MISSING)
+        widget = _widget(qtbot, host, project, sequence, FilterStage.OUTPUT, statuses)
+        widget.set_order(1)
+        model = widget.model
+        assert model.wait_for_idle()
+        qtbot.waitUntil(lambda: not model._in_flight)
+
+        del statuses[pages[3]]
+        model.cache.clear()
+        index = model.index(3)
+        index.data(Qt.ItemDataRole.DecorationRole)
+
+        qtbot.waitUntil(lambda: index.data(StatusRole) == PageStatus.UP_TO_DATE)
+        assert widget.pages() == pages
 
     def test_a_row_that_moves_keeps_its_selection(
         self, qtbot, host, project, sequence, pages
     ):
-        widget = _widget(qtbot, host, project, sequence, FilterStage.OUTPUT)
+        statuses = dict.fromkeys(pages, PageStatus.MISSING)
+        widget = _widget(qtbot, host, project, sequence, FilterStage.OUTPUT, statuses)
         widget.set_order(1)
         widget.set_current_page(pages[3])
         widget.select_pages([pages[3]])
 
-        sequence.output_filter.set_params(
-            pages[3], sequence.output_filter.get_params(pages[3])
-        )
+        del statuses[pages[3]]
         widget.invalidate(pages[3])
 
         assert widget.current_page() == pages[3]
         assert widget.selected_pages() == [pages[3]]
         assert widget.model.row_of(pages[3]) == 0
+
+
+class TestChecksInTurns:
+    """A long book is checked a few pages at a time, so that the window stays usable."""
+
+    @pytest.fixture
+    def asked(self) -> list[PageId]:
+        """Pages whose status was asked for, in that order."""
+        return []
+
+    @pytest.fixture
+    def statuses(self) -> dict[PageId, PageStatus]:
+        """What the check answers."""
+        return {}
+
+    @pytest.fixture
+    def widget(self, qtbot, host, project, asked, statuses) -> ThumbnailListWidget:
+        """A list of 40 pages, checked once and sorted by completeness."""
+        for number in range(COUNT, 40):
+            project.add_image(
+                ImageId(file_path=Path(f"page_{number}.png")),
+                ImageMetadata(width=500, height=700),
+            )
+        widget = ThumbnailListWidget(_renderer, project, stage="5", parent=host)
+        widget.bind_stage_sequence(StageSequence(), RunSetup)
+
+        def status_of(page: PageId) -> PageStatus:
+            asked.append(page)
+            return statuses.get(page, PageStatus.UP_TO_DATE)
+
+        widget.set_status_provider(lambda _stage: status_of)
+        widget.set_order(1)
+        show_in_host(qtbot, widget, 240, 700)
+        self._finish_renders(widget, asked)
+        return widget
+
+    @staticmethod
+    def _finish_renders(widget: ThumbnailListWidget, asked: list[PageId]) -> None:
+        """Wait until no thumbnail is left that asks about its page as it finishes."""
+        flush_events()
+        while widget.model._in_flight:
+            assert widget.model.wait_for_idle()
+            flush_events()
+        finish_checks(widget.model)
+        asked.clear()
+
+    def test_each_turn_checks_a_few_pages_and_those_on_screen_come_first(
+        self, widget, asked
+    ):
+        widget.view.scrollTo(widget.model.index(20))
+        self._finish_renders(widget, asked)
+        turns = []
+        widget.model._next_turn.timeout.connect(lambda: turns.append(len(asked)))
+        on_screen = [widget.pages()[row] for row in widget.model.rows_in_view()]
+        assert widget.pages()[20] in on_screen
+        assert len(on_screen) < 10
+
+        widget.refresh_marks()
+
+        assert asked == []
+        finish_checks(widget.model)
+        assert max(np.diff([0, *turns])) == _PAGES_PER_TURN
+        assert asked[: len(on_screen)] == on_screen
+        assert sorted(asked, key=widget.pages().index) == widget.pages()
+
+    def test_marks_stay_until_their_turn_and_rows_move_once_at_the_end(
+        self, widget, statuses
+    ):
+        model, pages = widget.model, widget.pages()
+        moves = []
+        model.layoutChanged.connect(lambda: moves.append(model.is_checking))
+        statuses |= dict.fromkeys(pages[:20], PageStatus.MISSING)
+
+        widget.refresh_marks()
+        model._check_some_pages()
+        shown = [model.index(row).data(StatusRole) for row in range(len(pages))]
+        order = widget.pages()
+        finish_checks(model)
+
+        assert shown.count(PageStatus.MISSING) == _PAGES_PER_TURN
+        assert order == pages
+        assert moves == [False]
+        assert widget.pages() == pages[20:] + pages[:20]
+
+    def test_a_new_question_replaces_the_one_under_way(self, widget, asked):
+        widget.refresh_marks()
+        widget.model._check_some_pages()
+        asked.clear()
+
+        widget.refresh_marks()
+        widget.refresh_marks()
+        finish_checks(widget.model)
+
+        assert len(asked) == len(widget.pages())
+
+    def test_an_edited_page_is_checked_at_once_and_only_once(
+        self, widget, asked, statuses
+    ):
+        last = widget.pages()[-1]
+        statuses[last] = PageStatus.OUT_OF_DATE
+
+        widget.refresh_marks()
+        widget.model.refresh(last)
+
+        assert asked == [last]
+        row = widget.model.index(widget.model.row_of(last))
+        assert row.data(StatusRole) == PageStatus.OUT_OF_DATE
+        finish_checks(widget.model)
+        assert asked.count(last) == 1
+
+    def test_the_same_pages_keep_their_marks_when_the_project_is_put_back(
+        self, widget, project, statuses
+    ):
+        statuses |= dict.fromkeys(widget.pages(), PageStatus.MISSING)
+        widget.refresh_marks()
+        finish_checks(widget.model)
+
+        widget.set_project(project.model_copy())
+
+        assert widget.model.is_checking
+        assert widget.model.index(0).data(StatusRole) == PageStatus.MISSING
+
+    def test_closing_the_project_ends_the_check(self, widget, asked):
+        widget.refresh_marks()
+
+        widget.set_project(None)
+        flush_events()
+
+        assert not widget.model.is_checking
+        assert asked == []
 
 
 class TestMarker:
@@ -377,27 +530,34 @@ class TestMarker:
         return image
 
     @staticmethod
-    def _reddish(image: QImage) -> int:
+    def _inked(image: QImage) -> int:
+        """Return how many pixels are coloured rather than grey."""
         rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
-        pixels = np.frombuffer(
-            rgba.constBits(), dtype=np.uint8, count=rgba.sizeInBytes()
-        ).reshape(rgba.height(), rgba.bytesPerLine() // 4, 4)[:, : rgba.width()]
-        red = pixels[..., 0].astype(int)
-        green = pixels[..., 1].astype(int)
-        blue = pixels[..., 2].astype(int)
-        return int(((red > green + 20) & (red > blue + 20)).sum())
+        pixels = np.frombuffer(rgba.constBits(), np.uint8).reshape(-1, 4)[:, :3]
+        return int((np.ptp(pixels.astype(int), axis=1) > 40).sum())
 
-    def test_an_incomplete_page_is_marked_with_a_question_mark(
+    def test_missing_and_out_of_date_pages_have_marks_of_their_own(
         self, qtbot, host, project, sequence, pages
     ):
-        sequence.deskew_filter.settings.set_params(pages[0], DeskewParams())
-        widget = _widget(qtbot, host, project, sequence, FilterStage.DESKEW)
+        statuses = {pages[1]: PageStatus.MISSING, pages[2]: PageStatus.OUT_OF_DATE}
+        widget = _widget(qtbot, host, project, sequence, FilterStage.DESKEW, statuses)
+        for page in pages:
+            widget.model.index(widget.model.row_of(page)).data(
+                Qt.ItemDataRole.DecorationRole
+            )
+        qtbot.waitUntil(
+            lambda: all(
+                widget.model.index(row).data(Qt.ItemDataRole.DecorationRole)
+                for row in range(COUNT)
+            )
+        )
 
-        complete = self._cell(widget, pages[0])
-        incomplete = self._cell(widget, pages[1])
+        plain, missing, out_of_date = (self._cell(widget, page) for page in pages[:3])
 
-        assert self._reddish(incomplete) > 50
-        assert self._reddish(complete) == 0
+        assert self._inked(plain) == 0
+        assert self._inked(missing) > 50
+        assert self._inked(out_of_date) > 50
+        assert missing != out_of_date
 
     def test_the_mark_is_drawn_over_a_placeholder_too(
         self, qtbot, host, project, sequence, pages
@@ -408,11 +568,12 @@ class TestMarker:
             stage=str(int(FilterStage.DESKEW)),
             parent=host,
         )
-        widget.bind_stage_sequence(sequence)
+        widget.bind_stage_sequence(sequence, RunSetup)
+        finish_checks(widget.model)
 
         image = self._cell(widget, pages[1])
 
-        assert self._reddish(image) > 50
+        assert self._inked(image) > 50
 
 
 class TestDirection:
@@ -522,18 +683,31 @@ class TestStageSwitch:
         assert widget.order_combo.currentIndex() == 0
         assert widget.pages() == pages
 
-    def test_incomplete_pages_follow_the_stage(
-        self, qtbot, host, project, sequence, pages
+    def test_the_marks_follow_the_stage(self, qtbot, host, project, sequence, pages):
+        split = SplitParams(layout_type=LayoutType.SINGLE_PAGE_UNCUT)
+        sequence.page_split_filter.set_params(pages[0], split)
+        widget = ThumbnailListWidget(_renderer, project, stage="0", parent=host)
+        widget.bind_stage_sequence(sequence, RunSetup)
+        finish_checks(widget.model)
+        statuses = [widget.model.index(row).data(StatusRole) for row in range(2)]
+
+        widget.set_stage(str(int(FilterStage.PAGE_SPLIT)))
+        finish_checks(widget.model)
+
+        assert statuses == [PageStatus.UP_TO_DATE] * 2
+        assert widget.model.index(1).data(StatusRole) == PageStatus.MISSING
+
+    def test_the_answers_for_pages_that_left_are_forgotten(
+        self, qtbot, host, project, sequence
     ):
-        sequence.deskew_filter.settings.set_params(pages[0], DeskewParams())
-        widget = _widget(qtbot, host, project, sequence, FilterStage.FIX_ORIENTATION)
-        model = widget.model
-        assert not model.data(model.index(0), IncompleteRole)
+        widget = ThumbnailListWidget(_renderer, project, stage="1", parent=host)
+        widget.bind_stage_sequence(sequence, RunSetup)
+        finish_checks(widget.model)
+        assert len(widget._status_check._answers) == COUNT
 
-        widget.set_stage(str(int(FilterStage.DESKEW)))
+        widget.set_project(None)
 
-        assert not model.data(model.index(model.row_of(pages[0])), IncompleteRole)
-        assert model.data(model.index(model.row_of(pages[1])), IncompleteRole)
+        assert widget._status_check._answers == {}
 
     def test_without_a_sequence_the_built_in_orders_stay(self, qtbot, host, project):
         widget = ThumbnailListWidget(_renderer, project, stage="1", parent=host)
@@ -595,7 +769,7 @@ class TestOrderRememberedPerStage:
         widget = _widget(qtbot, host, project, sequence, FilterStage.SELECT_CONTENT)
         widget.set_order(2)
 
-        widget.bind_stage_sequence(StageSequence())
+        widget.bind_stage_sequence(StageSequence(), RunSetup)
         widget.set_stage(str(int(FilterStage.DESKEW)))
         widget.set_stage(str(int(FilterStage.SELECT_CONTENT)))
 

@@ -64,6 +64,7 @@ from scantailor.app.ui.dialogs.split_mode import SplitModeDialog
 from scantailor.app.ui.dialogs.stage_list_question import StageListQuestion
 from scantailor.app.ui.dialogs.unknown_parts import UnknownPartsDialog
 from scantailor.app.ui.icons import icon
+from scantailor.app.ui.output_files import OutputFilesReader
 from scantailor.app.ui.page_renderer import (
     PageRenderer,
     WrittenOutput,
@@ -94,7 +95,6 @@ from scantailor.app.ui.stage_texts import (
     why_it_cannot_run,
 )
 from scantailor.app.ui.thumbnails import PictureSize, ThumbnailListWidget
-from scantailor.app.ui.thumbnails.stage_orders import is_page_incomplete
 from scantailor.app.ui.units_provider import UnitsProvider
 from scantailor.app.ui.utils import get_cwidget
 from scantailor.app.ui.widgets.debug_image_tabs import DebugImageTabs
@@ -141,6 +141,7 @@ from scantailor.core.filename_ordering import sort_smart
 from scantailor.core.image_io import ImageLoadError, list_image_pages
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.page_source import DpiOverrides, dpi_overrides_of
+from scantailor.core.page_status import RunSetup
 from scantailor.core.pipeline import DEFAULT_STAGES, OutputExtras
 from scantailor.core.project import (
     ImageInfo,
@@ -504,6 +505,9 @@ class MainWindowManager:
         # Replaced, never changed in place, as thumbnail workers read it.
         self._removed_halves: dict[ImageId, tuple[bool, bool]] = {}
         self._written_output = WrittenOutput()
+        self._output_files = OutputFilesReader(self.ui)
+        self._output_files.changed.connect(lambda: self.thumbnails.refresh_marks())
+        self._output_files.may_have_changed.connect(self._look_at_output_files)
         self.batch_runner = BatchRunner(self.ui)
         self.batch_runner.detected.connect(self._on_batch_detected)
         self.batch_runner.pages_listed.connect(self._on_batch_pages_listed)
@@ -849,6 +853,7 @@ class MainWindowManager:
     def _refresh_written_output(self) -> None:
         """Snapshot the project's output files on the GUI thread for the workers."""
         project = self.project
+        folder = self._written_output.directory
         self._written_output = (
             WrittenOutput()
             if project is None
@@ -862,6 +867,20 @@ class MainWindowManager:
                 project.output_record_map(),
             )
         )
+        if self._written_output.directory != folder:
+            self._output_files.forget()
+
+    def _look_at_output_files(self) -> None:
+        """Mark the pages whose files were deleted or replaced, once they are seen.
+
+        Only at Output, the one stage they count for. A batch replaces them while it
+        runs, so its end is soon enough.
+        """
+        at_output = self.current_stage is FilterStage.OUTPUT
+        if at_output and not self.batch_runner.is_running:
+            self._output_files.ask(self._written_output)
+        else:
+            self._output_files.drop()
 
     def _thumbnail_digest(self, page: PageId, stage: str) -> Hashable:
         """Return what identifies the parameters a page's thumbnail was made with.
@@ -926,6 +945,7 @@ class MainWindowManager:
         self._refresh_written_output()
         self.thumbnails.set_cache_directory(thumbnail_cache_directory(project))
         self.thumbnails.set_project(project)
+        self._look_at_output_files()
 
     def _invalidate_thumbnails(self, page: PageId | None = None) -> None:
         """Make thumbnails render again after parameters changed.
@@ -985,23 +1005,22 @@ class MainWindowManager:
             target.installEventFilter(self._wheel_zoom)
 
     def _bind_thumbnail_stages(self) -> None:
-        """Offer the current stages' sort options and incomplete marks."""
-        self.thumbnails.bind_stage_sequence(self.stages)
-        self.thumbnails.set_incompleteness_provider(self._page_incomplete)
+        """Offer the current stages' sort options and mark the pages to process."""
+        self.thumbnails.bind_stage_sequence(self.stages, self._run_setup)
 
-    def _page_incomplete(self, page: PageId, stage_key: str) -> bool:
-        """Tell whether a stage has no result for a page.
-
-        Output keeps no parameters for a page that a batch rendered with the
-        default settings, so a page whose written geometry is on record counts as
-        done.
-        """
-        stage = FilterStage(int(stage_key))
-        if not is_page_incomplete(self.stages, stage, page):
-            return False
-        project = self.project
-        written = project is not None and project.text_geometry_of(page) is not None
-        return not (stage == FilterStage.OUTPUT and written)
+    def _run_setup(self) -> RunSetup:
+        """Return what a batch started now would take besides the stages' settings."""
+        settings = ApplicationSettings.get_instance()
+        images = self.project.images if self.project is not None else []
+        return RunSetup(
+            images={info.id: info.metadata for info in images},
+            stage_list=self._stage_list.runnable,
+            black_on_white_detection=settings.polarity_detection,
+            tiff_compressions=settings.tiff_compressions,
+            output_names=self._written_output.names,
+            output_records=self._written_output.records,
+            files_on_disk=self._output_files.found,
+        )
 
     def _refill_sort_options(self) -> None:
         """List the shown stage's sort options; hide the controls if it has none."""
@@ -1561,6 +1580,7 @@ class MainWindowManager:
         if FilterStage.PAGE_SPLIT in above and self.project is not None:
             self._adopt_stored_page_counts([info.id for info in self.project.images])
         self.thumbnails.set_stage(str(int(stage)), stage.lists_images)
+        self._look_at_output_files()
         panels = StagePanels(stage, self.stages, self._stage_list.order, self.ui)
         panels.set_source_cache(self.renderer.sources)
         panels.set_dpi_overrides(self._dpi_overrides)
@@ -2096,6 +2116,7 @@ class MainWindowManager:
         if self._adopt_stored_page_counts([page_id.image_id]):
             if page_id not in self.pages():
                 return
+        self.thumbnails.refresh_marks(page_id)
         if self._panels is not None and page_id == self._current_page:
             self._panels.show_image(image)  # type: ignore[arg-type]
             if self._panels.needs_tab_pictures():
@@ -2662,6 +2683,10 @@ class MainWindowManager:
         self.filterOptions.setEnabled(not in_progress)
         self.imageViewFrame.setEnabled(not in_progress)
         self.processing_indicator.set_active(in_progress)
+        if in_progress:
+            self._output_files.drop()
+        else:
+            self._look_at_output_files()
 
     def _on_batch_load_changed(self, count: int) -> None:
         self.batch_runner.worker_limit = count

@@ -2017,6 +2017,30 @@
         <translation>Вставить после ...</translation>
     </message>
     <message>
+        <location filename="../app/ui/thumbnails/model.py" line="701"/>
+        <source>not processed yet</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>ещё не обработана</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/thumbnails/model.py" line="703"/>
+        <source>out of date</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>устарела</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/thumbnails/model.py" line="718"/>
+        <source>Not processed yet. Launch batch processing at this stage to process the page.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ещё не обработана. Запустите пакетную обработку на этом этапе, чтобы обработать страницу.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/thumbnails/model.py" line="724"/>
+        <source>Out of date. Something this result depends on has changed. Launch batch processing at this stage to process the page again.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Устарела. Изменилось то, от чего зависит этот результат. Запустите пакетную обработку на этом этапе, чтобы обработать страницу заново.</translation>
+    </message>
+    <message>
         <location filename="../app/ui/thumbnails/widget.py" line="578"/>
         <source>Remove from project ...</source>
         <translation>Удалить из проекта ...</translation>

@@ -44,6 +44,7 @@
     <file>icons/lucide/circle-arrow-left.svg</file>
     <file>icons/lucide/circle-arrow-right.svg</file>
     <file>icons/lucide/circle-stop.svg</file>
+    <file>icons/lucide/clock.svg</file>
     <file>icons/lucide/contrast.svg</file>
     <file>icons/lucide/crop.svg</file>
     <file>icons/lucide/crosshair.svg</file>
@@ -64,6 +65,7 @@
     <file>icons/lucide/pause.svg</file>
     <file>icons/lucide/play.svg</file>
     <file>icons/lucide/plus.svg</file>
+    <file>icons/lucide/refresh-cw.svg</file>
     <file>icons/lucide/rotate-ccw-square.svg</file>
     <file>icons/lucide/rotate-cw-square.svg</file>
     <file>icons/lucide/rows-3.svg</file>

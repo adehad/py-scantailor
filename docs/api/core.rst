@@ -51,6 +51,11 @@ Output reuse
 
 .. automodule:: scantailor.core.output_reuse
 
+Page status
+-----------
+
+.. automodule:: scantailor.core.page_status
+
 PDF import
 ----------
 

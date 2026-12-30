@@ -18,6 +18,7 @@ from scantailor.app.ui.thumbnails.deviation import (
 from scantailor.app.ui.thumbnails.model import DeviantRole, PageEntry
 from scantailor.app.ui.thumbnails.widget import ThumbnailDelegate
 from scantailor.core.models import ImageId, Margins, PageId
+from scantailor.core.page_status import PageStatus, RunSetup
 from scantailor.core.project import ImageMetadata, Project
 from scantailor.core.settings import ApplicationSettings, DeviationSettings
 from scantailor.core.stage_sequence import FilterStage, StageSequence
@@ -83,7 +84,8 @@ def _widget(
     host: QWidget, project: Project, sequence: StageSequence, renders: _Renders
 ) -> ThumbnailListWidget:
     widget = ThumbnailListWidget(renders, project, stage=DESKEW, parent=host)
-    widget.bind_stage_sequence(sequence)
+    widget.bind_stage_sequence(sequence, RunSetup)
+    widget.set_status_provider(None)
     return widget
 
 
@@ -199,7 +201,7 @@ class TestStageRules:
     def test_incomplete_pages_are_left_out_of_the_comparison(self, sequence, pages):
         _set_angles(sequence, pages, [0.0] * COUNT)
         entries = [
-            PageEntry(page, 500, 700, row, incomplete=row == 3)
+            PageEntry(page, 500, 700, row, status=PageStatus(2 * (row == 3)))
             for row, page in enumerate(pages)
         ]
         sequence.deskew_filter.settings.set_params(
@@ -291,7 +293,8 @@ class TestDeviationOrderAgreesWithTheMarks:
             stage=str(int(FilterStage.SELECT_CONTENT)),
             parent=host,
         )
-        widget.bind_stage_sequence(sequence)
+        widget.bind_stage_sequence(sequence, RunSetup)
+        widget.set_status_provider(None)
 
         widget.set_order(widget.order_names().index("Order by decreasing deviation"))
 

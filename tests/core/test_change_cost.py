@@ -23,18 +23,13 @@ from scantailor.core.stages import Stage
 from scantailor.filters.page_layout.alignment import Alignment
 from scantailor.filters.page_split.page_layout import PageLayout
 from tests.core.dark_pages import printed_page
+from tests.core.stage_lists import CONTENT_FIRST, MARGINS_FIRST, without
 
 FIX, SPLIT, DESKEW, CONTENT, MARGINS, OUTPUT = DEFAULT_STAGES
-CONTENT_FIRST = (FIX, SPLIT, CONTENT, DESKEW, MARGINS, OUTPUT)
-MARGINS_FIRST = (FIX, SPLIT, CONTENT, MARGINS, DESKEW, OUTPUT)
 
 
 def _entries(*stages: Stage) -> list[StageListEntry]:
     return [StageListEntry(id=stage.id, version=stage.version) for stage in stages]
-
-
-def _without(*dropped: Stage) -> tuple[Stage, ...]:
-    return tuple(stage for stage in DEFAULT_STAGES if stage not in dropped)
 
 
 @pytest.fixture
@@ -73,13 +68,13 @@ def book(tmp_path):
     [
         (DEFAULT_STAGES, 0, 0, 0, 0),
         (CONTENT_FIRST, 1, 2, 1, 1),
-        (_without(FIX), 0, 2, 0, 0),
-        (_without(SPLIT), 0, 2, 1, 0),
-        (_without(DESKEW), 1, 2, 1, 1),
-        (_without(CONTENT), 2, 2, 1, 1),
-        (_without(OUTPUT), 0, 0, 0, 0),
+        (without(FIX), 0, 2, 0, 0),
+        (without(SPLIT), 0, 2, 1, 0),
+        (without(DESKEW), 1, 2, 1, 1),
+        (without(CONTENT), 2, 2, 1, 1),
+        (without(OUTPUT), 0, 0, 0, 0),
     ],
-    ids=["same", "content first", *(f"no {s.name}" for s in _without(MARGINS))],
+    ids=["same", "content first", *(f"no {s.name}" for s in without(MARGINS))],
 )
 def test_only_pages_whose_stored_numbers_the_change_reaches_count(
     book, listed, changed, rendered_again, unmeasured, unsplit
@@ -106,7 +101,7 @@ def test_a_page_that_shares_its_size_with_a_changed_one_counts_unless_it_is_froz
         stages.page_layout_filter.set_alignment(page, Alignment())
     stages.page_layout_filter.settings.set_aggregate_hard_size_frozen(frozen)
 
-    assert cost_of_change(*book, _entries(*_without(DESKEW))).changed == changed
+    assert cost_of_change(*book, _entries(*without(DESKEW))).changed == changed
 
 
 def test_a_scan_that_loses_its_turn_with_the_stage_counts(book):
@@ -114,7 +109,7 @@ def test_a_scan_that_loses_its_turn_with_the_stage_counts(book):
     turned = project.images[1].id
     stages.fix_orientation_filter.set_rotation(turned, OrthogonalRotation(degrees=90))
 
-    cost = cost_of_change(*book, _entries(*_without(FIX)), reset=[turned])
+    cost = cost_of_change(*book, _entries(*without(FIX)), reset=[turned])
 
     assert cost == ChangeCost(changed=1, rendered_again=2, unsplit=1)
 
@@ -134,7 +129,7 @@ def test_halves_that_return_as_a_scan_loses_its_turn_count(book):
     ]
     records |= {half: record.model_copy(update={"page": half}) for half in halves}
     project.set_output_records(records)
-    entries = _entries(*_without(FIX))
+    entries = _entries(*without(FIX))
 
     cost = cost_of_change(project, stages, entries, reset=[spread.id])
     assert spread.num_sub_pages == 1
@@ -150,7 +145,7 @@ def test_a_page_that_shares_its_size_with_an_unmeasured_one_counts(book):
     for page in project.get_pages():
         stages.page_layout_filter.set_alignment(page, Alignment())
 
-    assert cost_of_change(*book, _entries(*_without(SPLIT))) == ChangeCost(2, 2, 1)
+    assert cost_of_change(*book, _entries(*without(SPLIT))) == ChangeCost(2, 2, 1)
 
 
 @pytest.mark.parametrize(
@@ -184,7 +179,7 @@ def test_halves_that_return_with_output_are_rendered_again(book):
     (record, *_) = records.values()
     records |= {half: record.model_copy(update={"page": half}) for half in halves}
     project.set_output_records(records)
-    change_stage_list(project, stages, _entries(*_without(SPLIT)))
+    change_stage_list(project, stages, _entries(*without(SPLIT)))
 
     # The two halves and the straight page.
     assert cost_of_change(*book, _entries(*CONTENT_FIRST)).rendered_again == 3
@@ -197,7 +192,7 @@ def test_a_spread_that_becomes_one_page_changes_the_pages_aligned_with_it(book):
     for page in (straight, *halves):
         stages.page_layout_filter.set_alignment(page, Alignment())
 
-    assert cost_of_change(*book, _entries(*_without(SPLIT))).changed == 2
+    assert cost_of_change(*book, _entries(*without(SPLIT))).changed == 2
 
 
 def test_every_page_may_change_when_a_stage_leaves_that_others_waited_for(book):
@@ -205,14 +200,14 @@ def test_every_page_may_change_when_a_stage_leaves_that_others_waited_for(book):
     newer = StageListEntry(id=DESKEW.id, version=DESKEW.version + 1)
     project.stages = [*_entries(FIX, SPLIT), newer, *_entries(CONTENT, MARGINS, OUTPUT)]
 
-    assert cost_of_change(*book, _entries(*_without(DESKEW))).changed == 2
+    assert cost_of_change(*book, _entries(*without(DESKEW))).changed == 2
     assert cost_of_change(*book, _entries(*DEFAULT_STAGES)) == ChangeCost()
 
 
 def test_every_page_may_change_when_an_unknown_stage_that_edits_the_scan_leaves(book):
     project, _ = book
     dye = StageListEntry(id="st-dye", writes=("pixels/scan",))
-    project.stages = [*_entries(*_without(OUTPUT)), dye, *_entries(OUTPUT)]
+    project.stages = [*_entries(*without(OUTPUT)), dye, *_entries(OUTPUT)]
 
     assert cost_of_change(*book, _entries(*DEFAULT_STAGES)) == ChangeCost(3, 2, 0)
 
@@ -220,8 +215,8 @@ def test_every_page_may_change_when_an_unknown_stage_that_edits_the_scan_leaves(
 @pytest.mark.parametrize("angle", [0.0, 2.0])
 @pytest.mark.parametrize(
     "listed",
-    [CONTENT_FIRST, *(_without(each) for each in _without(OUTPUT))],
-    ids=["content first", *(f"no {s.name}" for s in _without(OUTPUT))],
+    [CONTENT_FIRST, *(without(each) for each in without(OUTPUT))],
+    ids=["content first", *(f"no {s.name}" for s in without(OUTPUT))],
 )
 def test_a_page_is_said_to_change_when_its_picture_does(tmp_path, listed, angle):
     scan = printed_page(angle=angle)

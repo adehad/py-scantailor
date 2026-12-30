@@ -88,13 +88,58 @@ Every stage offers **Natural order** first.
    * - Margins
      - By width, by height, or by how far the margins are from the median.
    * - Output
-     - By completeness. Pages the batch has not written come last.
+     - By completeness. Pages that are up to date come first, then those out of date, then
+       those no batch has written.
+
+.. _page-marks:
+
+Which pages to process
+----------------------
+
+A mark on a thumbnail says that the shown stage has to run for the page.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Mark
+     - Meaning
+   * - :icon:`lucide/clock` Violet clock
+     - The stage has not processed the page yet, so the thumbnail is a guess. At Output, no
+       batch has written the page.
+   * - :icon:`lucide/refresh-cw` Orange arrows
+     - The result is out of date. Something it depends on has changed, such as the angle of
+       the page, an option or the order of the stages.
 
 .. screenshot:: thumbnails_incomplete
-   :alt: Thumbnails of pages the stage has not processed, marked with a question mark
+   :alt: Thumbnails at Output before the first batch, marked with a clock
 
-A question mark marks a page the shown stage has not processed yet. Its thumbnail
-is a guess until the stage runs.
+.. screenshot:: thumbnails_out_of_date
+   :alt: Thumbnails at Output, with orange arrows on a page changed after the batch
+
+To process the marked pages, launch batch processing at this stage with its
+:icon:`lucide/play` play button. Above Output, ScanTailor also processes the pages
+you scroll to, and their marks go by themselves. Taking a change back takes its marks back.
+
+At Output, the marks also follow the files on disk:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 60 40
+
+   * - What happened to the files
+     - Mark
+   * - The page's output file is gone
+     - :icon:`lucide/clock` Violet clock
+   * - An output file was edited, or another file of a split output is gone
+     - :icon:`lucide/refresh-cw` Orange arrows
+   * - The scan was replaced
+     - :icon:`lucide/refresh-cw` Orange arrows
+   * - The scan cannot be found
+     - None. The page shows a warning, see :ref:`relinking`.
+
+ScanTailor looks at the files when you open Output, when you come back from another
+program and after a batch.
 
 What the thumbnails show
 ------------------------

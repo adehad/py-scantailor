@@ -316,7 +316,6 @@ def test_manual_screenshots_capture_every_named_shot(
     assert isinstance(deskew_view, DeskewImageView)
     save_page(deskew_view.image, "deskew_before", _FIRST_PARAGRAPH)
     save_page(straightened(deskew_view), "deskew_after", _FIRST_PARAGRAPH)
-    save_sorting_panel("thumbnails_incomplete")
     show(4, OFFCUT, "stage4_select_content")
     save_part(manager.filterList, "stage_play_button")
     capture_page_box_auto(
@@ -335,6 +334,8 @@ def test_manual_screenshots_capture_every_named_shot(
 
     in_modal("export_pdf", manager.exportPdf)
     manager._select_stage_row(int(FilterStage.OUTPUT))
+    finish_render()
+    save_sorting_panel("thumbnails_incomplete")
     manager.startBatchProcessing()
     pump_until(
         lambda: not manager.batch_runner.is_running, _BATCH_TIMEOUT_S, "the batch"
@@ -441,6 +442,7 @@ def test_manual_screenshots_capture_every_named_shot(
     finish_render()
     output_view().set_current_tab(ImageViewTab.OUTPUT)
 
+    save_sorting_panel("thumbnails_out_of_date")
     manager.sortOptions.setCurrentIndex(1)
     manager.pauseSortingBtn.setChecked(True)
     pump(0.5)

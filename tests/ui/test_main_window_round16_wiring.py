@@ -122,20 +122,3 @@ def test_a_legacy_sidecar_mapping_is_adopted_and_removed_after_saving(
 
     assert window._write_project(tmp_path / "p.ScanTailor")
     assert not sidecar.exists()
-
-
-def test_a_page_a_batch_wrote_is_not_incomplete_at_output(
-    settled_window: MainWindowManager,
-) -> None:
-    window = settled_window
-    project = window.project
-    assert project is not None
-    page = window.pages()[0]
-    stage_key = str(int(FilterStage.OUTPUT))
-    assert not window.stages.output_filter.is_params_set(page)
-    assert window._page_incomplete(page, stage_key)
-
-    project.set_text_geometry(page, {"written": True})
-
-    assert not window._page_incomplete(page, stage_key)
-    assert window._page_incomplete(window.pages()[1], stage_key)

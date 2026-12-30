@@ -2014,6 +2014,30 @@
         <translation>Einfügen nach...</translation>
     </message>
     <message>
+        <location filename="../app/ui/thumbnails/model.py" line="701"/>
+        <source>not processed yet</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>noch nicht verarbeitet</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/thumbnails/model.py" line="703"/>
+        <source>out of date</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>veraltet</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/thumbnails/model.py" line="718"/>
+        <source>Not processed yet. Launch batch processing at this stage to process the page.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Noch nicht verarbeitet. Starten Sie bei diesem Schritt die Stapelverarbeitung, um die Seite zu verarbeiten.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/thumbnails/model.py" line="724"/>
+        <source>Out of date. Something this result depends on has changed. Launch batch processing at this stage to process the page again.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Veraltet. Etwas, wovon dieses Ergebnis abhängt, hat sich geändert. Starten Sie bei diesem Schritt die Stapelverarbeitung, um die Seite erneut zu verarbeiten.</translation>
+    </message>
+    <message>
         <location filename="../app/ui/thumbnails/widget.py" line="578"/>
         <source>Remove from project ...</source>
         <translation>Aus Projekt entfernen...</translation>
