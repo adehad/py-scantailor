@@ -84,6 +84,7 @@ from scantailor.app.ui.pdf_worker import (
 )
 from scantailor.app.ui.retranslation import LanguageChangeWatcher, retranslate_ui
 from scantailor.app.ui.stage_panels import StagePanels
+from scantailor.app.ui.stage_texts import findings_text
 from scantailor.app.ui.thumbnails import PictureSize, ThumbnailListWidget
 from scantailor.app.ui.thumbnails.stage_orders import is_page_incomplete
 from scantailor.app.ui.units_provider import UnitsProvider
@@ -746,7 +747,7 @@ class MainWindowManager:
         """
         self.renderer.wait_until_idle()
         stage_list = self._stage_list
-        if stage_list.refusal is not None:
+        if stage_list.refusals:
             return QtGui.QImage()
         end_stage = FilterStage(int(stage))
         shown = self.renderer.rendered(
@@ -839,7 +840,7 @@ class MainWindowManager:
             str | None: The digest, or None when the thumbnail is not kept.
         """
         stage_list = self._stage_list
-        if not stage or stage_list.refusal is not None:
+        if not stage or stage_list.refusals:
             return None
         end_stage = FilterStage(int(stage))
         pages = [page]
@@ -1684,7 +1685,7 @@ class MainWindowManager:
             return
         if self.batch_runner.is_running:
             return
-        if self._stage_list.refusal is not None or not self._is_output_ready():
+        if self._stage_list.refusals or not self._is_output_ready():
             self._cancel_render()
             self._show_not_ready(True)
             return
@@ -1760,8 +1761,8 @@ class MainWindowManager:
         self.imageFrameLayout.setCurrentWidget(self.not_ready_widget)
 
     def _write_message(self) -> None:
-        if self._stage_list.refusal is not None:
-            text = self._stage_list.refusal
+        if self._stage_list.refusals:
+            text = findings_text(*self._stage_list.refusals)
         elif self._stage_list.order == DEFAULT_ORDER:
             text = self.tr(
                 "Output is not yet possible, as the final size of pages is not "
@@ -2341,9 +2342,9 @@ class MainWindowManager:
         project = self.project
         if project is None or self.batch_runner.is_running or not pages:
             return
-        refusal = self._stage_list.refusal_of(end_stage)
-        if refusal is not None:
-            self._report_batch_failure(refusal)
+        refusals = self._stage_list.refusals_of(end_stage)
+        if refusals:
+            self._report_batch_failure(findings_text(*refusals))
             return
         self._cancel_render()
         self._set_batch_ui(True)
@@ -2538,14 +2539,13 @@ class MainWindowManager:
         files = {page: project.output_directory / names[page] for page in pages}
         unprocessed = [page for page in pages if not files[page].is_file()]
         if unprocessed:
-            if FilterStage.OUTPUT not in self._stage_list.order:
-                reason = self._stage_list.refusal_of(FilterStage.OUTPUT) or self.tr(
-                    "The project does not have the stage Output."
-                )
+            refusals = self._stage_list.refusals_of(FilterStage.OUTPUT)
+            if refusals:
                 QMessageBox.warning(
                     self.ui,
                     self.tr("Export PDF"),
-                    self.tr("The PDF was not exported.") + f"\n{reason}",
+                    self.tr("The PDF was not exported.")
+                    + f"\n{findings_text(*refusals)}",
                 )
                 return
             if self.run_batch_prompt(len(unprocessed), len(pages)):

@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from scantailor.app.ui.icons import icon
+from scantailor.app.ui.stage_texts import translated_stage_name
 from scantailor.app.ui.theme.fonts import tabular
 from scantailor.app.ui.theme.stylesheet import SPACE_S
 from scantailor.core.stage_list import ListedStage
@@ -41,23 +42,6 @@ _NUMBER_GAP = "\u2007\u2007"
 
 A figure space is as wide as a digit, so the names line up behind the numbers.
 """
-
-
-def translated_stage_names() -> list[str]:
-    """Name the stages in the language of the window.
-
-    Returns:
-        list[str]: The names, in the order of
-            :class:`~scantailor.core.stage_sequence.FilterStage`.
-    """
-    return [
-        QCoreApplication.translate("fix_orientation::Filter", "Fix Orientation"),
-        QCoreApplication.translate("page_split::Filter", "Split Pages"),
-        QCoreApplication.translate("deskew::Filter", "Deskew"),
-        QCoreApplication.translate("select_content::Filter", "Select Content"),
-        QCoreApplication.translate("page_layout::Filter", "Margins"),
-        QCoreApplication.translate("output::Filter", "Output"),
-    ]
 
 
 class StageListModel(QAbstractTableModel):
@@ -138,14 +122,13 @@ class StageListModel(QAbstractTableModel):
         col = index.column()
 
         if role == Qt.ItemDataRole.DisplayRole and col == 0:
-            stage = listed.filter_stage
-            return listed.name if stage is None else translated_stage_names()[stage]
+            return translated_stage_name(listed.named)
 
         elif role == Qt.ItemDataRole.ToolTipRole and listed.waits_for is not None:
             return QCoreApplication.translate(
                 "StageListModel",
                 'This stage waits for "{stage}", which this version does not have.',
-            ).format(stage=listed.waits_for)
+            ).format(stage=translated_stage_name(listed.waits_for))
 
         elif role == Qt.ItemDataRole.ToolTipRole and listed.stage is None:
             return QCoreApplication.translate(

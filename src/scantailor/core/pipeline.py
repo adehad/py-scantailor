@@ -36,7 +36,14 @@ from pydantic import ConfigDict, Field
 from scantailor.core.black_on_white_estimator import is_black_on_white
 from scantailor.core.debug_images import DebugImages
 from scantailor.core.estimate_background import working_size
-from scantailor.core.models import Dpi, OrthogonalDegrees, PageId, SubPage, page_name
+from scantailor.core.models import (
+    Dpi,
+    ImageId,
+    OrthogonalDegrees,
+    PageId,
+    SubPage,
+    page_name,
+)
 from scantailor.core.page_geometry import (
     PageGeometry,
     page_crop_area,
@@ -44,6 +51,12 @@ from scantailor.core.page_geometry import (
 )
 from scantailor.core.settings import BlackOnWhiteDetection
 from scantailor.core.sheet_area import SheetArea, SheetCut
+from scantailor.core.stage_findings import (
+    QT_TRANSLATE_NOOP,
+    Finding,
+    Rule,
+    StageListError,
+)
 from scantailor.core.stage_summary import summarize_stage
 from scantailor.core.stages import (
     ContentArea,
@@ -57,7 +70,6 @@ from scantailor.core.stages import (
     Skew,
     SplitLine,
     Stage,
-    StageListError,
     StageOutput,
     Transformation,
     Turn,
@@ -1047,6 +1059,22 @@ def _resample_reduced(
     return result, full_size
 
 
+def turned_scans(
+    images: Iterable[ImageId], sequence: StageSequence
+) -> tuple[ImageId, ...]:
+    """Return the scans with a turn or a trim, for :func:`~scantailor.core.stages.plan`.
+
+    Args:
+        images (Iterable[ImageId]): The scans, which can repeat.
+        sequence (StageSequence): Stages holding their turns and trims.
+
+    Returns:
+        tuple[ImageId, ...]: Each of them once, in the order given.
+    """
+    turns_or_trims = sequence.fix_orientation_filter.turns_or_trims
+    return tuple(filter(turns_or_trims, dict.fromkeys(images)))
+
+
 def checked_stages(
     pages: Iterable[PageId], sequence: StageSequence, options: PipelineOptions
 ) -> list[FilterStage]:
@@ -1063,11 +1091,10 @@ def checked_stages(
         StageListError: If :func:`~scantailor.core.stages.plan` refuses the list
             for these pages, or the pipeline cannot run a listed stage.
     """
-    orientation = sequence.fix_orientation_filter
-    turned = sum(map(orientation.turns_or_trims, {page.image_id for page in pages}))
+    turned = turned_scans((page.image_id for page in pages), sequence)
     refusals = plan(options.stages, turned_scans=turned).refusals
     if refusals:
-        raise StageListError(" ".join(f"{refusal.message}." for refusal in refusals))
+        raise StageListError(*refusals)
     return options.running
 
 
@@ -1460,7 +1487,10 @@ def _outside_source_key(state: _PageState) -> tuple:
     prefers=(
         Prefers(
             deskew,
-            reason="The content box comes out looser when the page is not straight yet",
+            reason=QT_TRANSLATE_NOOP(
+                "StageFinding",
+                "The content box comes out looser when the page is not straight yet.",
+            ),
         ),
     ),
 )
@@ -1883,10 +1913,11 @@ def run_order(stage_list: Sequence[Stage]) -> list[FilterStage]:
             The code that runs is picked by id, so another declaration under a
             built-in id would be checked as one stage and run as another.
     """
-    unknown = [stage.name for stage in stage_list if stage not in DEFAULT_STAGES]
+    unknown = [stage for stage in stage_list if stage not in DEFAULT_STAGES]
     if unknown:
-        msg = f"the pipeline cannot run {', '.join(unknown)}"
-        raise StageListError(msg)
+        raise StageListError(
+            *(Finding(Rule.NOT_IN_THE_PIPELINE, (each.named,)) for each in unknown)
+        )
     return [FILTER_STAGES[stage.id] for stage in in_run_order(stage_list)]
 
 

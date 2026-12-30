@@ -94,15 +94,18 @@ end, and says what is missing without ``read_words``:
 
 .. code-block:: python
 
+    from scantailor.core.stage_findings import in_words
     from scantailor.core.stages import plan
 
     plan([*pipeline.DEFAULT_STAGES, read_words, index_words]).refusals
     # ()
 
-    plan([*pipeline.DEFAULT_STAGES, index_words]).refusals[0].message
-    # "Index needs the words, which no stage in the list provides"
+    in_words(*plan([*pipeline.DEFAULT_STAGES, index_words]).refusals)
+    # "Index needs the words, which no stage in the list provides."
 
 .. automodule:: scantailor.core.stages
+
+.. automodule:: scantailor.core.stage_findings
 
 Dewarp specification
 --------------------

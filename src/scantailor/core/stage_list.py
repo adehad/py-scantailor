@@ -6,7 +6,7 @@ depends on it. The others run as they do without it. Its values stay in the proj
 as they were stored, and no settings are made from them.
 """
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import chain
 from typing import Any, Final
@@ -16,10 +16,9 @@ from scantailor.core.models import ImageId, PageId, SubPage
 from scantailor.core.pipeline import (
     DEFAULT_STAGES,
     FILTER_STAGES,
-    PipelineOptions,
-    checked_stages,
     in_run_order,
     run_order,
+    turned_scans,
 )
 from scantailor.core.project import Project, StageListEntry, StageParamsEntry
 from scantailor.core.project_migrations import STAGE_PARAMS_KEYS
@@ -27,6 +26,12 @@ from scantailor.core.propagation import (
     forget_measured_sizes,
     propagate_content_boxes,
     record_box_views,
+)
+from scantailor.core.stage_findings import (
+    Finding,
+    Rule,
+    StageListError,
+    StageName,
 )
 from scantailor.core.stage_params import (
     STAGE_KEYS,
@@ -45,10 +50,10 @@ from scantailor.core.stages import (
     PageRun,
     Scope,
     Stage,
-    StageListError,
     StageOutput,
     dependents,
     outputs_named,
+    plan,
     stored_names,
 )
 
@@ -67,8 +72,13 @@ class ListedStage:
     """The name to show in English; an unknown stage's is made from its id."""
     stage: Stage | None
     """The stage as declared here, or None when this version does not have it."""
-    waits_for: str | None = None
-    """The name of a listed stage that this version lacks and this one depends on."""
+    waits_for: StageName | None = None
+    """A listed stage that this version lacks and this one depends on."""
+
+    @property
+    def named(self) -> StageName:
+        """How a finding names the stage."""
+        return StageName(self.id, self.name)
 
     @property
     def runs(self) -> bool:
@@ -90,8 +100,10 @@ class StageList:
 
     rows: tuple[ListedStage, ...]
     """Every listed stage, first to last."""
-    refusal: str | None = None
-    """Why no page can run through any stage of the list, or None when one can."""
+    refusals: tuple[Finding, ...] = ()
+    """Why no page can run through any stage of the list; empty when one can."""
+    warnings: tuple[Finding, ...] = ()
+    """What works in this order but gives a worse result."""
     runnable: tuple[Stage, ...] = ()
     """The stages that run, first to last; empty when the list is refused.
 
@@ -112,29 +124,29 @@ class StageList:
         rows = tuple(_listed_stages(project))
         runnable = tuple(row.stage for row in rows if row.stage and row.runs)
         if rows and not runnable:
-            return cls(rows, _lacks(row.name for row in rows if row.stage is None))
-        try:
-            options = PipelineOptions(stages=runnable)
-            checked_stages(project.get_pages(), stages, options)
-        except StageListError as error:
-            return cls(rows, str(error))
-        return cls(rows, None, runnable, tuple(run_order(runnable)))
+            missing = [row.named for row in rows if row.stage is None]
+            return cls(rows, tuple(_lacking(missing)))
+        found = plan(runnable, _turned_scans(project, stages))
+        if found.refusals:
+            return cls(rows, found.refusals, found.warnings)
+        return cls(rows, (), found.warnings, runnable, tuple(run_order(runnable)))
 
-    def refusal_of(self, stage: FilterStage) -> str | None:
+    def refusals_of(self, stage: FilterStage) -> tuple[Finding, ...]:
         """Return why no page can run to a stage.
 
         Args:
             stage (FilterStage): The stage.
 
         Returns:
-            str | None: The reason; None when pages can run to it, or when the only
-            reason is that the project does not list it.
+            tuple[Finding, ...]: The reasons; empty when pages can run to it.
         """
-        rows = (row for row in self.rows if FILTER_STAGES.get(row.id) == stage)
-        row = next(rows, None)
-        if self.refusal is not None or row is None or row.runs:
-            return self.refusal
-        return _lacks([row.waits_for or row.name])
+        if self.refusals:
+            return self.refusals
+        (id_,) = (id_ for id_, number in FILTER_STAGES.items() if number == stage)
+        row = next((row for row in self.rows if row.id == id_), None)
+        if row is None:
+            return (Finding(Rule.NOT_LISTED, (_BUILT_IN[id_].named,)),)
+        return () if row.runs else tuple(_lacking([row.waits_for or row.named]))
 
     def stage_at(self, row: int) -> FilterStage | None:
         """Return the stage of a row; None below the list or when it cannot run.
@@ -193,9 +205,9 @@ def change_stage_list(
     entries = [stored.get(entry.id, entry) for entry in entries]
     unread = _record_box_views(project, stages, run_order(_built_in_stages(project)))
     if unread:
-        names = ", ".join(f'"{image.file_path.name}"' for image in unread)
-        msg = f"The content boxes of {names} would move, as the size cannot be read."
-        raise StageListError(msg)
+        raise StageListError(
+            *(Finding(Rule.BOX_WOULD_MOVE, scans=(image,)) for image in unread)
+        )
     stages.unread_images = {}
     left = project.get_pages()
     project.stages = entries
@@ -204,7 +216,7 @@ def change_stage_list(
     listed = set(project.get_pages())
     forget_measured_sizes(stages, [page for page in left if page not in listed])
     after = StageList.of(project, stages)
-    if after.refusal is None:
+    if not after.refusals:
         propagate_content_boxes(project, stages, after.runnable)
     return after
 
@@ -228,6 +240,10 @@ def _prune_unlisted_stages(project: Project) -> None:
         for entry in project.known_stages[len(project.stages) :]
         if missing_name(entry) is None or has_values(entry)
     ]
+
+
+def _turned_scans(project: Project, stages: StageSequence) -> tuple[ImageId, ...]:
+    return turned_scans((info.id for info in project.images), stages)
 
 
 def _built_in_stages(project: Project) -> tuple[Stage, ...]:
@@ -283,7 +299,7 @@ def _listed_stages(project: Project) -> list[ListedStage]:
     missing = {each.id for each in listed if each.stage is None}
     waiting = dependents(in_run_order(declared), missing)
     return [
-        replace(each, waits_for=waiting[each.id].name) if each.id in waiting else each
+        replace(each, waits_for=waiting[each.id].named) if each.id in waiting else each
         for each in listed
     ]
 
@@ -307,9 +323,8 @@ def _refuse_to_run(run: PageRun) -> None:
     raise NotImplementedError
 
 
-def _lacks(names: Iterable[str]) -> str:
-    quoted = ", ".join(f'"{name}"' for name in names)
-    return f"This version does not have the stage {quoted}."
+def _lacking(missing: Iterable[StageName]) -> Iterator[Finding]:
+    return (Finding(Rule.NOT_IN_THIS_VERSION, (stage,)) for stage in missing)
 
 
 def missing_name(entry: StageListEntry) -> str | None:
@@ -372,9 +387,9 @@ def stages_of(project: Project) -> tuple[Stage, ...]:
     Raises:
         StageListError: If this version does not have a listed stage.
     """
-    missing = [each.name for each in _listed_stages(project) if each.stage is None]
+    missing = [each.named for each in _listed_stages(project) if each.stage is None]
     if missing:
-        raise StageListError(_lacks(missing))
+        raise StageListError(*_lacking(missing))
     return _built_in_stages(project)
 
 

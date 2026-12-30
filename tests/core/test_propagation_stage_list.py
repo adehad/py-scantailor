@@ -16,9 +16,10 @@ from scantailor.core.propagation import (
     propagate_content_boxes,
     propagate_page_orientations,
 )
+from scantailor.core.stage_findings import StageListError
 from scantailor.core.stage_list import change_stage_list, store_settings
 from scantailor.core.stage_sequence import FilterStage, StageSequence
-from scantailor.core.stages import Stage, StageListError
+from scantailor.core.stages import Stage
 from scantailor.filters.select_content.content_box import ContentBox, PageBox
 from scantailor.filters.select_content.detection import ContentDetectionMode
 from scantailor.filters.select_content.params import Params as SelectContentParams
@@ -206,7 +207,7 @@ def test_a_box_of_an_image_without_a_size_stays_put_or_stops_the_change(
     selection.set_params(page, imported)
 
     if not readable:
-        with pytest.raises(StageListError, match=r'"a\.png" would move'):
+        with pytest.raises(StageListError, match=r'"a\.png" cannot be read'):
             change_stage_list(project, stages, _entries(CONTENT_FIRST))
         assert project.stages == _entries(pipeline.DEFAULT_STAGES)
         assert selection.get_params(page) == imported

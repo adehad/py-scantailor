@@ -83,6 +83,15 @@ def test_a_stage_list_that_cannot_run_opens_and_a_run_says_why(
     assert project_path.read_bytes() == before
 
 
+def test_a_run_warns_of_an_order_that_gives_a_worse_result(project_path, log_messages):
+    first = ("st-fix-orientation", "st-split-pages", "st-select-content")
+    _list_stages(project_path, *first, "st-deskew", "st-margins", "st-output")
+
+    assert main(["run", str(project_path), "--workers", "1"]) == ExitCode.OK
+
+    assert any("Select Content is above Deskew." in each for each in log_messages)
+
+
 @pytest.mark.parametrize("stages", ["broken", [{"id": "st-output"}, {"id": 5}]])
 def test_a_forced_run_stops_at_a_stage_list_it_cannot_read(
     stages, project_path, capsys

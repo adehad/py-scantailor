@@ -22,9 +22,10 @@ from scantailor.core.default_params import DefaultParams, FixOrientationDefaults
 from scantailor.core.image_io import list_image_pages
 from scantailor.core.models import Margins, OrthogonalRotation, SubPage
 from scantailor.core.project import Project, StageListEntry
+from scantailor.core.stage_findings import Finding, Rule, StageListError
 from scantailor.core.stage_list import restore_settings
 from scantailor.core.stage_sequence import FilterStage, StageSequence
-from scantailor.core.stages import Stage, StageListError
+from scantailor.core.stages import Stage
 from scantailor.filters.page_layout.params import ContentSize
 from scantailor.filters.page_layout.params import Params as MarginsParams
 from scantailor.filters.select_content.content_box import ContentBox
@@ -361,7 +362,7 @@ def test_scans_the_default_profile_turns_stop_a_list_without_fix_orientation(
     window.insert_images_at_end()
     settle(window)
     assert window.imageFrameLayout.currentWidget() is window.not_ready_widget
-    assert "1 scan is turned" in window.not_ready_widget.text()
+    assert "Rotated or trimmed scans: 1." in window.not_ready_widget.text()
 
     window.remove_pages(window.pages()[1:])
     settle(window)
@@ -449,13 +450,13 @@ def test_a_refused_change_cancels_the_render_and_starts_it_again(
 
     def refuse(*_args):
         assert not window.render_pending
-        raise StageListError("refused")
+        raise StageListError(Finding(Rule.EMPTY_LIST))
 
     monkeypatch.setattr(main_window_module, "change_stage_list", refuse)
 
     with (
         qtbot.waitSignal(window.renderer.render_done) as rendered,
-        pytest.raises(StageListError, match="refused"),
+        pytest.raises(StageListError),
     ):
         window.set_stage_list(_entries(*CONTENT_FIRST))
     settle(window)

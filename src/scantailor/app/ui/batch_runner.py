@@ -17,6 +17,7 @@ import shiboken6
 from loguru import logger
 from PySide6 import QtCore
 
+from scantailor.app.ui.stage_texts import findings_text
 from scantailor.core.batch import (
     BatchEvent,
     BatchResult,
@@ -29,8 +30,9 @@ from scantailor.core.models import PageId
 from scantailor.core.page_source import DpiOverrides
 from scantailor.core.project import LayoutDirection, PageOutputRecord
 from scantailor.core.settings import ApplicationSettings
+from scantailor.core.stage_findings import StageListError
 from scantailor.core.stage_sequence import FilterStage, StageSequence
-from scantailor.core.stages import Stage, StageListError
+from scantailor.core.stages import Stage
 from scantailor.core.worker_pool import pool_size, room_for_idle_workers, spawn_pool
 
 IDLE_REVIEW_INTERVAL_MS: Final = 30_000
@@ -138,7 +140,7 @@ class _BatchWorker(QtCore.QObject):
                 if pool is not None:
                     pool.shutdown()
                 if isinstance(error, StageListError):
-                    self.failed.emit(str(error))
+                    self.failed.emit(findings_text(*error.findings))
                 else:
                     logger.exception("Batch processing failed")
                     self.failed.emit(f"{type(error).__name__}: {error}")

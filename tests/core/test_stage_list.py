@@ -23,6 +23,7 @@ from scantailor.core.project import (
 )
 from scantailor.core.project_migrations import SPLIT_PAGES, STAGE_PARAMS_KEYS
 from scantailor.core.propagation import seed_new_pages, set_page_count
+from scantailor.core.stage_findings import StageListError, in_words
 from scantailor.core.stage_list import (
     StageList,
     change_stage_list,
@@ -32,7 +33,7 @@ from scantailor.core.stage_list import (
 )
 from scantailor.core.stage_params import collect_stage_params
 from scantailor.core.stage_sequence import StageSequence
-from scantailor.core.stages import Stage, StageListError, stored_names
+from scantailor.core.stages import Stage, stored_names
 from scantailor.filters.page_layout.params import ContentSize
 from scantailor.filters.page_layout.params import Params as MarginsParams
 from scantailor.filters.select_content.content_box import ContentBox
@@ -292,8 +293,9 @@ def test_only_the_stages_that_depend_on_a_missing_one_wait_for_it(listed, waitin
 
     stage_list = StageList.of(Project(stages=entries), StageSequence())
 
-    assert stage_list.refusal is None
-    assert {r.stage: r.waits_for for r in stage_list.rows if r.waits_for} == waiting
+    assert stage_list.refusals == ()
+    waits = {r.stage: r.waits_for.name for r in stage_list.rows if r.waits_for}
+    assert waits == waiting
     assert list(stage_list.runnable) == running
     assert list(stage_list.order) == pipeline.run_order(running)
 
@@ -309,7 +311,7 @@ def test_only_the_stages_that_depend_on_a_missing_one_wait_for_it(listed, waitin
 def test_no_stage_runs_when_all_wait_or_the_order_is_refused(listed, refusal):
     stage_list = StageList.of(Project(stages=listed), StageSequence())
 
-    assert stage_list.refusal.endswith(refusal)
+    assert in_words(*stage_list.refusals).endswith(refusal)
     assert stage_list.runnable == stage_list.order == ()
 
 
