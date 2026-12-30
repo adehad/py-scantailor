@@ -468,6 +468,15 @@ class ThumbnailModel(QAbstractListModel):
         """
         return self._pool.waitForDone(timeout_ms)
 
+    def stop_renders(self) -> None:
+        """Drop the renders that have not begun, and wait for those that have.
+
+        Views have to ask for the thumbnails again, see :meth:`invalidate`.
+        """
+        self._pool.clear()
+        self._pool.waitForDone()
+        self._in_flight.clear()
+
     def rowCount(
         self, parent: QModelIndex | QPersistentModelIndex | None = None
     ) -> int:

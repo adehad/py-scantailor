@@ -3,7 +3,9 @@
 import dataclasses
 import os
 import pathlib
+import threading
 from collections.abc import Callable, Iterator
+from typing import Any
 
 # Must be set before the first QApplication is created.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -325,6 +327,49 @@ def wait_for_thumbnails() -> Callable[[MainWindowManager], None]:
         QtWidgets.QApplication.processEvents()
 
     return wait
+
+
+@pytest.fixture
+def hold_measuring(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[[MainWindowManager, str], None]:
+    """Return a function that renders the current page and holds it at Margins.
+
+    The render stops where it stores the size it measured, and goes on when the
+    window waits for renders. The function takes the window, which shows Margins, and
+    what renders, "page view" or "thumbnails".
+    """
+
+    def hold(window: MainWindowManager, worker: str) -> None:
+        layout = type(window.stages.page_layout_filter.settings)
+        store = layout.update_content_size_and_get_aggregate
+        arrived, may_store = threading.Event(), threading.Event()
+
+        def held(*args: Any, **kwargs: Any) -> Any:
+            arrived.set()
+            assert may_store.wait(RENDER_TIMEOUT_MS / 1000)
+            return store(*args, **kwargs)
+
+        def release_before(owner: QtCore.QObject, name: str) -> None:
+            wait = getattr(owner, name)
+            monkeypatch.setattr(
+                owner, name, lambda *args: may_store.set() or wait(*args)
+            )
+
+        monkeypatch.setattr(layout, "update_content_size_and_get_aggregate", held)
+        model = window.thumbnails.model
+        if worker == "page view":
+            release_before(window.renderer, "wait_for_done")
+            window._request_render()
+        else:
+            release_before(model, "stop_renders")
+            release_before(model, "wait_for_idle")
+            window._invalidate_thumbnails()
+            row = model.index(model.row_of(window.current_page))
+            model.data(row, QtCore.Qt.ItemDataRole.DecorationRole)
+        assert arrived.wait(RENDER_TIMEOUT_MS / 1000)
+
+    return hold
 
 
 @dataclasses.dataclass
