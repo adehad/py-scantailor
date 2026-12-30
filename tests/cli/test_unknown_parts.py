@@ -83,13 +83,18 @@ def test_a_stage_list_that_cannot_run_opens_and_a_run_says_why(
     assert project_path.read_bytes() == before
 
 
-def test_a_run_warns_of_an_order_that_gives_a_worse_result(project_path, log_messages):
+def test_a_run_warns_of_a_worse_order_and_only_notes_a_stage_that_runs_later(
+    project_path, log_records
+):
     first = ("st-fix-orientation", "st-split-pages", "st-select-content")
-    _list_stages(project_path, *first, "st-deskew", "st-margins", "st-output")
+    _list_stages(project_path, *first, "st-margins", "st-deskew", "st-output")
 
     assert main(["run", str(project_path), "--workers", "1"]) == ExitCode.OK
 
-    assert any("Select Content is above Deskew." in each for each in log_messages)
+    level_of = {each["message"]: each["level"] for each in log_records}
+    assert level_of["Margins runs after Deskew."] == "INFO"
+    (worse,) = (each for each in level_of if "Select Content is above Deskew" in each)
+    assert level_of[worse] == "WARNING"
 
 
 @pytest.mark.parametrize("stages", ["broken", [{"id": "st-output"}, {"id": 5}]])

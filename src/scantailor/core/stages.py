@@ -598,6 +598,11 @@ class Plan:
         """What works in this order but gives a worse result."""
         return self._with(Effect.WORSE)
 
+    @property
+    def notes(self) -> tuple[Finding, ...]:
+        """What a user may not expect of this order, though the result is as good."""
+        return self._with(Effect.NOTE)
+
     def _with(self, effect: Effect) -> tuple[Finding, ...]:
         return tuple(each for each in self.findings if each.effect is effect)
 
@@ -634,7 +639,7 @@ def plan(order: Sequence[Stage], turned_scans: Sequence[ImageId] = ()) -> Plan:
                 Rule.SCANS_STAY_TURNED, (_FIX_ORIENTATION,), scans=tuple(turned_scans)
             )
         )
-    return Plan((*findings, *_broken_preferences(order)))
+    return Plan((*findings, *_broken_preferences(order), *_runs_later(order)))
 
 
 def _repeats(order: Sequence[Stage]) -> list[Finding]:
@@ -728,6 +733,42 @@ def _offering(stages: Sequence[Stage], read: Read) -> list[Stage]:
         for stage in stages
         if (read.source is None or read.source.id == stage.id)
         and _offers(stage, read.output)
+    ]
+
+
+def in_run_order(stage_list: Sequence[Stage]) -> list[Stage]:
+    """Return the stages of a list in the order they run.
+
+    A stage that writes a :class:`Sheet`, listed above one that writes a
+    :class:`Skew`, runs just after it, because the sheet is laid out in the view the
+    straightened page gives.
+
+    Args:
+        stage_list (Sequence[Stage]): The stages, first to last. They need not be
+            ones the pipeline can run.
+    """
+    order = list(stage_list)
+    # Each goes right below its stage, so the last one first keeps them in order.
+    for stage, other in reversed(_overtaken(stage_list)):
+        order.remove(stage)
+        order.insert(order.index(other) + 1, stage)
+    return order
+
+
+def _overtaken(order: Sequence[Stage]) -> list[tuple[Stage, Stage]]:
+    """Return each stage that runs later than listed, with the one it runs after."""
+    pairs = []
+    for index, stage in enumerate(order):
+        turning = [other for other in order[index + 1 :] if _offers(other, Skew)]
+        if turning and _offers(stage, Sheet):
+            pairs.append((stage, turning[-1]))
+    return pairs
+
+
+def _runs_later(order: Sequence[Stage]) -> list[Finding]:
+    return [
+        Finding(Rule.RUNS_LATER, (stage.named, other.named))
+        for stage, other in _overtaken(order)
     ]
 
 
