@@ -69,6 +69,13 @@ def child(widget: QtWidgets.QWidget, kind: type, name: str):
     return found
 
 
+def test_switching_auto_margins_is_reported_as_an_edit(widget, stages, qtbot):
+    with qtbot.waitSignal(widget.margins_changed):
+        widget._auto_margins_check.click()
+
+    assert stages.page_layout_filter.get_params(PAGE).auto_margins
+
+
 class TestLockAggregateSize:
     def test_checkbox_has_the_upstream_text_and_starts_unchecked(
         self, widget: page_layout.OptionsWidget
