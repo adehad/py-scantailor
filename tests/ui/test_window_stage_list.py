@@ -849,6 +849,10 @@ EDITS: tuple[tuple[FilterStage, Callable[[MainWindowManager], object]], ...] = (
     ),
     (
         FilterStage.PAGE_LAYOUT,
+        lambda window: window._panels.options._auto_margins_check.toggle(),
+    ),
+    (
+        FilterStage.PAGE_LAYOUT,
         lambda window: window.apply_to_pages(
             FilterStage.PAGE_LAYOUT, window.pages(), part="margins"
         ),

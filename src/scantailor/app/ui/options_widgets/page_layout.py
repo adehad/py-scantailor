@@ -1024,6 +1024,7 @@ class OptionsWidget(QWidget):
         new_params = params.with_auto_margins(checked)
         self._filter.set_params(self._current_page_id, new_params)
         self._update_ui()
+        self.margins_changed.emit(self._current_page_id, new_params.hard_margins_mm)
 
     def _emit_margins_changed(self) -> None:
         """Emit margins_changed signal with current values."""
