@@ -21,7 +21,11 @@ from scantailor.app.ui.image_views.page_split import layout_cutters, region_poly
 from scantailor.app.ui.theme.tokens import LIGHT, qcolor
 from scantailor.app.ui.thumbnails.cache import record_overlay_side
 from scantailor.core.models import Dpi, PageId, SubPage
-from scantailor.core.page_geometry import build_transformation, content_rect_of
+from scantailor.core.page_geometry import (
+    build_transformation,
+    content_rect_of,
+    view_above,
+)
 from scantailor.core.stage_sequence import (
     DEFAULT_ORDER,
     FilterStage,
@@ -118,6 +122,7 @@ def paint_stage_overlay(
             sequence,
             page_id,
             content_rect_of(sequence, page_id, oriented_size, dpi, order),
+            view_above(sequence, page_id, oriented_size, dpi, stage, order),
         ),
     }
     paint = painters.get(stage)
@@ -266,6 +271,7 @@ def _paint_margins(
     sequence: StageSequence,
     page_id: PageId,
     content: Rect,
+    content_view: ImageTransformation,
 ) -> bool:
     aligned = sequence.page_layout_filter.get_params(
         page_id
@@ -279,7 +285,9 @@ def _paint_margins(
     if content.is_empty():
         painter.fillRect(frame.bounds, fill)
     else:
-        inner = frame.from_virtual.mapRect(
+        # The crop to the final page moves the origin away from the content's view.
+        to_source = matrix_to_qtransform(content_view.transform).inverted()[0]
+        inner = (to_source * frame.from_source).mapRect(
             QRectF(content.x, content.y, content.width, content.height)
         )
         painter.setPen(Qt.PenStyle.NoPen)
