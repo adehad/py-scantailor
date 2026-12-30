@@ -129,7 +129,7 @@ from scantailor.core.filename_ordering import sort_smart
 from scantailor.core.image_io import ImageLoadError, list_image_pages
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.page_source import DpiOverrides, dpi_overrides_of
-from scantailor.core.pipeline import OutputExtras
+from scantailor.core.pipeline import DEFAULT_STAGES, OutputExtras
 from scantailor.core.project import (
     ImageInfo,
     ImageMetadata,
@@ -1995,6 +1995,12 @@ class MainWindowManager:
             self.curFilter = row
             self.filterList.setCurrentIndex(index)
 
+    def _select_stage(self, stage: FilterStage) -> None:
+        """Select the row of a stage; nothing happens when the list lacks it."""
+        for row, listed in enumerate(self._stage_list.rows):
+            if listed.id == DEFAULT_STAGES[stage].id:
+                self._select_stage_row(row)
+
     def _update_project_actions(self) -> None:
         """Enable the actions that need an open project."""
         loaded = self.is_project_loaded
@@ -3007,28 +3013,28 @@ class MainWindowManager:
         self._request_render()
 
     def switchFilter1(self) -> None:
-        """Switch to stage 1."""
-        self._select_stage_row(0)
+        """Switch to Fix Orientation."""
+        self._select_stage(FilterStage.FIX_ORIENTATION)
 
     def switchFilter2(self) -> None:
-        """Switch to stage 2."""
-        self._select_stage_row(1)
+        """Switch to Split Pages."""
+        self._select_stage(FilterStage.PAGE_SPLIT)
 
     def switchFilter3(self) -> None:
-        """Switch to stage 3."""
-        self._select_stage_row(2)
+        """Switch to Deskew."""
+        self._select_stage(FilterStage.DESKEW)
 
     def switchFilter4(self) -> None:
-        """Switch to stage 4."""
-        self._select_stage_row(3)
+        """Switch to Select Content."""
+        self._select_stage(FilterStage.SELECT_CONTENT)
 
     def switchFilter5(self) -> None:
-        """Switch to stage 5."""
-        self._select_stage_row(4)
+        """Switch to Margins."""
+        self._select_stage(FilterStage.PAGE_LAYOUT)
 
     def switchFilter6(self) -> None:
-        """Switch to stage 6."""
-        self._select_stage_row(5)
+        """Switch to Output."""
+        self._select_stage(FilterStage.OUTPUT)
 
     def fixDpiDialogRequested(self) -> None:
         """Let the user correct the DPI of the project's images."""
