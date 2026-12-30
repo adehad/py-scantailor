@@ -3,28 +3,41 @@
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
+from PIL import Image
 
-from scantailor.core import pipeline
+from scantailor.core import pipeline, propagation
 from scantailor.core.default_params import (
     DefaultParams,
     PageLayoutDefaults,
     apply_default_params,
 )
-from scantailor.core.models import ImageId, Margins, PageId, SubPage
+from scantailor.core.models import Dpi, ImageId, Margins, PageId, SubPage
 from scantailor.core.project import (
     ImageInfo,
+    ImageMetadata,
     Project,
     StageListEntry,
     StageParamsEntry,
 )
 from scantailor.core.project_migrations import SPLIT_PAGES, STAGE_PARAMS_KEYS
 from scantailor.core.propagation import seed_new_pages, set_page_count
-from scantailor.core.stage_list import restore_settings, stages_of, store_settings
+from scantailor.core.stage_list import (
+    StageList,
+    change_stage_list,
+    restore_settings,
+    stages_of,
+    store_settings,
+)
+from scantailor.core.stage_params import collect_stage_params
 from scantailor.core.stage_sequence import StageSequence
-from scantailor.core.stages import Stage
+from scantailor.core.stages import Stage, StageListError
 from scantailor.filters.page_layout.params import ContentSize
 from scantailor.filters.page_layout.params import Params as MarginsParams
+from scantailor.filters.select_content.content_box import ContentBox
+from scantailor.filters.select_content.detection import ContentDetectionMode
+from scantailor.filters.select_content.params import Params as SelectContentParams
 
 _SAVED_BY_1_0_0 = Path(__file__).parents[1] / "fixtures/projects/saved_by_1_0_0.json"
 _CONTENT_FIRST = tuple(pipeline.DEFAULT_STAGES[i] for i in (0, 1, 3, 2, 5))
@@ -32,6 +45,16 @@ _CONTENT_FIRST = tuple(pipeline.DEFAULT_STAGES[i] for i in (0, 1, 3, 2, 5))
 
 def _entries(*stages: Stage) -> list[StageListEntry]:
     return [StageListEntry(id=stage.id, version=stage.version) for stage in stages]
+
+
+_DRAWN = SelectContentParams(
+    content_box=ContentBox(x=150, y=200, width=600, height=900),
+    content_detection_mode=ContentDetectionMode.MANUAL,
+)
+_CONTENT_FIRST_AND_UNKNOWN = [
+    *_entries(*_CONTENT_FIRST),
+    StageListEntry(id="st-ocr"),
+]
 
 
 def _reloaded(project: Project, stages: StageSequence, path: Path) -> Project:
@@ -59,8 +82,14 @@ def path(tmp_path: Path) -> Path:
     return tmp_path / "book.ScanTailor"
 
 
-def test_a_new_project_lists_the_stages_the_pipeline_runs_by_default(path):
-    Project().save(path)
+@pytest.mark.parametrize("settings_stored", [False, True])
+def test_a_new_project_lists_the_stages_the_pipeline_runs_by_default(
+    path, settings_stored
+):
+    project = Project()
+    if settings_stored:
+        store_settings(project, StageSequence())
+    project.save(path)
 
     assert json.loads(path.read_text("utf-8"))["version"] == 1
     assert stages_of(Project.load(path).project) == pipeline.DEFAULT_STAGES
@@ -86,8 +115,9 @@ def test_the_values_of_stages_this_version_cannot_run_are_saved_as_stored(tmp_pa
     data["stages"] = [
         {"id": "st-ocr", "version": 4},
         {"id": "st-deskew", "version": 2},
-        {"id": "st-output", "version": 1},
+        {"id": "st-output", "version": 1, "writes": ["pixels/output_page"]},
     ]
+    listed = data["stages"]
     path = tmp_path / "newer.ScanTailor"
     path.write_text(json.dumps(data), "utf-8")
 
@@ -96,6 +126,7 @@ def test_the_values_of_stages_this_version_cannot_run_are_saved_as_stored(tmp_pa
     page = project.get_pages()[0]
     assert not stages.deskew_filter.settings.is_params_set(page)
     stages.deskew_filter.set_manual_angle(page, 3.0)
+    change_stage_list(project, stages, [StageListEntry(id=i["id"]) for i in listed])
     store_settings(project, stages)
     project.save(path)
 
@@ -103,6 +134,233 @@ def test_the_values_of_stages_this_version_cannot_run_are_saved_as_stored(tmp_pa
     assert saved["stages"] == data["stages"]
     for key in ("deskew", "st-ocr"):
         assert saved["stage_params"][key] == data["stage_params"][key]
+
+
+_FIX, _SPLIT, _DESKEW, _CONTENT, _MARGINS, _OUTPUT = pipeline.DEFAULT_STAGES
+
+
+def _missing(name: str, *writes: str) -> StageListEntry:
+    """List a stage this version does not have, which says what it writes.
+
+    Args:
+        name (str): What a row calls it.
+        *writes (str): The stored names of its outputs.
+    """
+    return StageListEntry(id=f"st-{name}", version=4, writes=writes)
+
+
+def _newer(stage: Stage, *writes: str) -> StageListEntry:
+    """List a newer version of a stage, which says what it writes if that is given.
+
+    Args:
+        stage (Stage): The stage as this version has it.
+        *writes (str): The stored names of its outputs.
+    """
+    return StageListEntry(id=stage.id, version=2, writes=writes or None)
+
+
+_SILENT = StageListEntry(id="st-ocr", version=4)
+
+
+@pytest.mark.parametrize(
+    ("listed", "waiting"),
+    [
+        (
+            [
+                _FIX,
+                _SPLIT,
+                _DESKEW,
+                _missing("ocr", "measurement/words"),
+                _CONTENT,
+                _MARGINS,
+                _OUTPUT,
+            ],
+            {},
+        ),
+        (
+            [
+                _FIX,
+                _SPLIT,
+                _DESKEW,
+                _CONTENT,
+                _MARGINS,
+                _missing("dye", "pixels/scan"),
+                _OUTPUT,
+            ],
+            {_OUTPUT: "dye"},
+        ),
+        (
+            [_FIX, _SPLIT, _newer(_DESKEW), _CONTENT, _MARGINS, _OUTPUT],
+            dict.fromkeys([_CONTENT, _MARGINS, _OUTPUT], "Deskew, version 2"),
+        ),
+        (
+            [_FIX, _SPLIT, _newer(_CONTENT), _DESKEW, _MARGINS, _OUTPUT],
+            dict.fromkeys([_MARGINS, _OUTPUT], "Select Content, version 2"),
+        ),
+        (
+            [_FIX, _SPLIT, _CONTENT, _newer(_MARGINS), _DESKEW, _OUTPUT],
+            {_OUTPUT: "Margins, version 2"},
+        ),
+        ([_FIX, _SPLIT, _DESKEW, _CONTENT, _MARGINS, _newer(_OUTPUT)], {}),
+        (
+            [_FIX, _SPLIT, _SILENT, _DESKEW, _CONTENT],
+            dict.fromkeys([_DESKEW, _CONTENT], "ocr"),
+        ),
+        (
+            [_FIX, _missing("ocr", "aura/content_area"), _DESKEW],
+            {_DESKEW: "ocr"},
+        ),
+        (
+            [
+                _FIX,
+                _SPLIT,
+                _DESKEW,
+                _missing("finder", "measurement/content_area/columns"),
+                _MARGINS,
+                _OUTPUT,
+            ],
+            dict.fromkeys([_MARGINS, _OUTPUT], "finder"),
+        ),
+        (
+            [
+                _FIX,
+                _missing("finder", "measurement/content_area"),
+                _CONTENT,
+                _MARGINS,
+                _OUTPUT,
+            ],
+            {},
+        ),
+        (
+            [
+                _FIX,
+                _CONTENT,
+                _MARGINS,
+                _missing("dewarp", "transformation/bend"),
+                _DESKEW,
+                _OUTPUT,
+            ],
+            dict.fromkeys([_MARGINS, _DESKEW, _OUTPUT], "dewarp"),
+        ),
+        ([_FIX, _newer(_DESKEW, "measurement/angle"), _CONTENT, _OUTPUT], {}),
+        (
+            [
+                _FIX,
+                _missing("finder", "measurement/content_area"),
+                _missing("dye", "pixels/scan"),
+                _MARGINS,
+                _OUTPUT,
+            ],
+            dict.fromkeys([_MARGINS, _OUTPUT], "finder"),
+        ),
+        ([_FIX, _DESKEW, _OUTPUT, _SILENT], {}),
+        ([_FIX, _DESKEW, StageListEntry(id="deskew", writes=()), _OUTPUT], {}),
+    ],
+    ids=[
+        "text recognition",
+        "pixel stage",
+        "newer Deskew",
+        "newer Select Content above Deskew",
+        "newer Margins above Deskew",
+        "newer Output",
+        "does not say what it writes",
+        "writes an output of a kind unknown here",
+        "content box in place of Select Content",
+        "content box that Select Content replaces",
+        "between Margins and Deskew",
+        "newer Deskew that only measures",
+        "two of them",
+        "below Output",
+        "id is the key of the settings of Deskew",
+    ],
+)
+def test_only_the_stages_that_depend_on_a_missing_one_wait_for_it(listed, waiting):
+    entries = [e if isinstance(e, StageListEntry) else _entries(e)[0] for e in listed]
+    running = [e for e in listed if isinstance(e, Stage) and e not in waiting]
+
+    stage_list = StageList.of(Project(stages=entries), StageSequence())
+
+    assert stage_list.refusal is None
+    assert {r.stage: r.waits_for for r in stage_list.rows if r.waits_for} == waiting
+    assert list(stage_list.runnable) == running
+    assert list(stage_list.order) == pipeline.run_order(running)
+
+
+@pytest.mark.parametrize(
+    ("listed", "refusal"),
+    [
+        ([_SILENT, *_entries(_FIX, _OUTPUT)], 'does not have the stage "ocr".'),
+        ([*_entries(_FIX, _OUTPUT, _MARGINS), _SILENT], "Move Output below Margins."),
+    ],
+    ids=["missing at the top", "order cannot run"],
+)
+def test_no_stage_runs_when_all_wait_or_the_order_is_refused(listed, refusal):
+    stage_list = StageList.of(Project(stages=listed), StageSequence())
+
+    assert stage_list.refusal.endswith(refusal)
+    assert stage_list.runnable == stage_list.order == ()
+
+
+def test_the_file_says_what_each_stage_writes_and_keeps_what_a_later_version_said(
+    path,
+):
+    kept = [
+        {
+            "id": "st-ocr",
+            "version": 4,
+            "writes": ["measurement/words", "aura"],
+            "reads": ["pixels/scan"],
+            "name": {"en": "Text"},
+        },
+        {"id": "st-stamps", "version": 1},
+        {"id": "st-output", "version": 2, "reads": ["transformation/sheet"]},
+    ]
+    project = Project(stages=_entries(*pipeline.DEFAULT_STAGES[:5]))
+    project.stages += [StageListEntry(**entry) for entry in kept]
+    project.stages[2] = StageListEntry(id=pipeline.deskew.id, reads=["pixels/scan"])
+
+    _reloaded(_reloaded(project, StageSequence(), path), StageSequence(), path)
+
+    assert json.loads(path.read_text("utf-8"))["stages"] == [
+        {"id": "st-fix-orientation", "version": 1, "writes": ["transformation/turn"]},
+        {
+            "id": "st-split-pages",
+            "version": 1,
+            "writes": ["transformation/split_line"],
+        },
+        {"id": "st-deskew", "version": 1, "writes": ["transformation/skew"]},
+        {
+            "id": "st-select-content",
+            "version": 1,
+            "writes": ["measurement/content_area"],
+        },
+        {"id": "st-margins", "version": 1, "writes": ["transformation/sheet"]},
+        *kept,
+    ]
+
+
+def test_an_unknown_stage_named_like_the_settings_of_deskew_leaves_them_alone(path):
+    listed = [*_entries(_DESKEW, _OUTPUT), StageListEntry(id="deskew", version=3)]
+    image = ImageInfo(id=ImageId(file_path=path.with_name("a.png")))
+    project, stages = Project(images=[image], stages=listed), StageSequence()
+    (page,) = project.get_pages()
+    stages.deskew_filter.set_manual_angle(page, 5.0)
+
+    loaded = _reloaded(project, stages, path)
+
+    assert restore_settings(loaded).deskew_filter.get_params(page).deskew_angle_deg == 5
+    assert loaded.stages[2] == listed[2]
+
+
+def test_a_stage_from_a_newer_version_cannot_leave_the_list():
+    project = Project(stages=_entries(*pipeline.DEFAULT_STAGES))
+    project.stages[2] = StageListEntry(id=pipeline.deskew.id, version=2)
+    before = list(project.stages)
+
+    with pytest.raises(StageListError, match='"Deskew, version 2" would be lost'):
+        change_stage_list(project, StageSequence(), _entries(pipeline.output))
+
+    assert project.stages == before
 
 
 def _count_as_one_page(project: Project) -> None:
@@ -278,3 +536,167 @@ def test_a_listed_stage_without_a_version_is_the_first_version(path):
     path.write_text(json.dumps({"format": 2, "images": [], "stages": listed}), "utf-8")
 
     assert stages_of(Project.load(path).project) == _CONTENT_FIRST
+
+
+@pytest.mark.parametrize(
+    "saved_under",
+    [None, _entries(*_CONTENT_FIRST), _CONTENT_FIRST_AND_UNKNOWN],
+    ids=["edited", "saved here", "saved here with an unknown stage"],
+)
+@pytest.mark.parametrize("size", [(1100, 1500), (0, 0)], ids=["known", "unknown"])
+def test_a_box_without_a_view_is_a_default_one_unless_this_version_saved_the_list(
+    tmp_path, path, saved_under, size
+):
+    Image.new("L", (1100, 1500)).save(tmp_path / "a.png")
+    metadata = ImageMetadata(width=size[0], height=size[1], dpi=Dpi.uniform(300))
+    image = ImageInfo(id=ImageId(file_path=tmp_path / "a.png"), metadata=metadata)
+    project, stages = Project(images=[image]), StageSequence()
+    (page,) = project.get_pages()
+    stages.deskew_filter.set_manual_angle(page, 5.0)
+    box = _DRAWN
+    stages.select_content_filter.set_params(page, box)
+
+    if saved_under is not None:
+        project.stages = saved_under
+    project = _reloaded(project, stages, path)
+    project.stages = _entries(*_CONTENT_FIRST)
+    loaded = restore_settings(project).select_content_filter.get_params(page)
+
+    turned = not np.allclose(loaded.dependencies.view_transform, np.eye(3))
+    assert loaded.content_box == box.content_box
+    assert turned is (saved_under is None)
+
+
+def test_a_box_whose_image_was_unread_at_opening_is_not_placed_by_a_later_save(
+    tmp_path, path, monkeypatch
+):
+    scan = tmp_path / "a.png"
+    image = ImageInfo(id=ImageId(file_path=scan))
+    project = Project(images=[image], stages=_entries(*_CONTENT_FIRST))
+    (page,) = project.get_pages()
+    project.stage_params["select_content"] = [
+        StageParamsEntry(page=page, params=_DRAWN.model_dump(mode="json"))
+    ]
+    stages = restore_settings(project)
+    Image.new("L", (1100, 1500)).save(scan)
+
+    loaded = _reloaded(project, stages, path)
+
+    assert stages.select_content_filter.get_params(page) == _DRAWN
+    placed = restore_settings(loaded).select_content_filter.get_params(page)
+    assert placed.dependencies.view_transform
+
+
+def test_a_box_whose_image_was_unread_at_opening_stays_put_once_its_size_is_known(
+    tmp_path,
+):
+    image = ImageInfo(id=ImageId(file_path=tmp_path / "a.png"))
+    project = Project(images=[image], stages=_entries(*_CONTENT_FIRST))
+    (page,) = project.get_pages()
+    turned = StageSequence()
+    turned.deskew_filter.set_manual_angle(page, 5.0)
+    turned.select_content_filter.set_params(page, _DRAWN)
+    project.stage_params = collect_stage_params(turned, [page])
+    stages = restore_settings(project)
+    assert stages.select_content_filter.get_params(page) == _DRAWN
+
+    project.store_source_size(image.id, 1100, 1500)
+    readable = restore_settings(project).select_content_filter.get_params(page)
+    change_stage_list(project, stages, _entries(*_CONTENT_FIRST, pipeline.output))
+
+    placed = stages.select_content_filter.get_params(page)
+    assert placed == readable
+    assert not np.allclose(placed.dependencies.view_transform, np.eye(3))
+
+
+@pytest.mark.parametrize(("stage_id", "name"), [("", "?"), ("st-", "st-")])
+def test_a_listed_stage_without_a_name_is_shown_as_one_this_version_lacks(
+    stage_id, name
+):
+    project = Project(stages=[StageListEntry(id=stage_id), *_entries(_DESKEW)])
+
+    row, _deskew = StageList.of(project, StageSequence()).rows
+
+    assert (row.name, row.stage) == (name, None)
+    with pytest.raises(StageListError):
+        stages_of(project)
+
+
+def test_saving_again_does_not_try_an_unreadable_image_again(tmp_path, monkeypatch):
+    image = ImageInfo(id=ImageId(file_path=tmp_path / "gone.png"))
+    project = Project(images=[image], stages=_entries(*_CONTENT_FIRST))
+    (page,) = project.get_pages()
+    stages = StageSequence()
+    stages.select_content_filter.set_params(page, _DRAWN)
+    tried = []
+
+    def fail(image_id):
+        tried.append(image_id)
+        raise OSError
+
+    monkeypatch.setattr(propagation, "read_image_metadata", fail)
+
+    store_settings(project, stages)
+    store_settings(project, stages)
+
+    assert tried == [image.id]
+
+
+def test_a_box_stays_without_a_view_below_a_stage_whose_numbers_are_not_read(
+    tmp_path, path
+):
+    metadata = ImageMetadata(width=1100, height=1500, dpi=Dpi.uniform(300))
+    image = ImageInfo(id=ImageId(file_path=tmp_path / "a.png"), metadata=metadata)
+    listed = [_newer(_DESKEW), *_entries(_CONTENT, _OUTPUT)]
+    project, stages = Project(images=[image], stages=listed), StageSequence()
+    (page,) = project.get_pages()
+    stages.select_content_filter.set_params(page, _DRAWN)
+
+    loaded = restore_settings(_reloaded(project, stages, path))
+
+    assert loaded.select_content_filter.get_params(page) == _DRAWN
+
+
+def test_pages_that_leave_with_split_pages_do_not_count_for_the_shared_size(spread):
+    project, stages = Project(images=[spread]), StageSequence()
+    settings = stages.page_layout_filter.settings
+    size = ContentSize(width_mm=400, height_mm=400)
+    for half in project.get_pages():
+        settings.set_params(half, MarginsParams(content_size_mm=size))
+    whole = [stage for stage in pipeline.DEFAULT_STAGES if stage.id != SPLIT_PAGES]
+
+    change_stage_list(project, stages, _entries(*whole))
+
+    assert settings.get_aggregate_hard_size_mm() == ContentSize()
+
+
+@pytest.mark.parametrize(
+    ("listed", "row", "kept"),
+    [
+        ((0, 1, 3, 2, 4, 5), 2, 3),
+        ((0, 1, 3, 4, 5), 2, 2),
+        ((0, 1, 2), 4, 2),
+        ((), 4, 0),
+    ],
+    ids=["moved", "next below", "nothing below", "nothing runs"],
+)
+def test_the_current_row_stays_at_its_stage_or_the_next_one_of_the_old_list(
+    listed, row, kept
+):
+    stages = StageSequence()
+    before = StageList.of(Project(), stages)
+    entries = _entries(*(pipeline.DEFAULT_STAGES[i] for i in listed))
+
+    after = StageList.of(Project(stages=entries), stages)
+
+    assert after.row_kept_from(before, row) == kept
+
+
+def test_the_stage_below_a_dropped_one_is_found_in_the_order_of_the_list():
+    stages = StageSequence()
+    before = StageList.of(Project(stages=_entries(*_CONTENT_FIRST)), stages)
+    without = [stage for stage in _CONTENT_FIRST if stage != pipeline.select_content]
+
+    after = StageList.of(Project(stages=_entries(*without)), stages)
+
+    assert after.rows[after.row_kept_from(before, 2)].stage == pipeline.deskew

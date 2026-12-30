@@ -30,6 +30,7 @@ from scantailor.core.page_source import DpiOverrides
 from scantailor.core.project import LayoutDirection, PageOutputRecord
 from scantailor.core.settings import ApplicationSettings
 from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.core.stages import Stage, StageListError
 from scantailor.core.worker_pool import pool_size, room_for_idle_workers, spawn_pool
 
 IDLE_REVIEW_INTERVAL_MS: Final = 30_000
@@ -82,6 +83,7 @@ class _BatchWorker(QtCore.QObject):
         output_records: Mapping[PageId, PageOutputRecord] | None,
         page_lister: PageLister | None,
         idle_pool: ProcessPoolExecutor | None,
+        stage_list: Sequence[Stage],
     ) -> None:
         super().__init__()
         self._arguments = (stages, pages, output_dir)
@@ -94,6 +96,7 @@ class _BatchWorker(QtCore.QObject):
         self._output_records = output_records
         self._page_lister = page_lister
         self.idle_pool = idle_pool
+        self._stage_list = stage_list
 
     def _on_event(self, event: BatchEvent) -> None:
         if isinstance(event, PageDetected):
@@ -129,12 +132,16 @@ class _BatchWorker(QtCore.QObject):
                     page_lister=self._page_lister,
                     executor=pool,
                     max_workers=workers,
+                    stage_list=self._stage_list,
                 )
             except Exception as error:
-                logger.exception("Batch processing failed")
                 if pool is not None:
                     pool.shutdown()
-                self.failed.emit(f"{type(error).__name__}: {error}")
+                if isinstance(error, StageListError):
+                    self.failed.emit(str(error))
+                else:
+                    logger.exception("Batch processing failed")
+                    self.failed.emit(f"{type(error).__name__}: {error}")
             else:
                 if _may_keep_workers():
                     self.idle_pool = pool
@@ -224,6 +231,8 @@ class BatchRunner(QtCore.QObject):
         end_stage: FilterStage = FilterStage.OUTPUT,
         output_records: Mapping[PageId, PageOutputRecord] | None = None,
         page_lister: PageLister | None = None,
+        *,
+        stage_list: Sequence[Stage],
     ) -> None:
         """Start a batch on a new thread.
 
@@ -243,6 +252,7 @@ class BatchRunner(QtCore.QObject):
             page_lister (PageLister | None): Answers the batch's Page Split
                 questions, as :func:`~scantailor.core.batch.run_batch` takes it. It runs
                 on the batch thread, so it must only read.
+            stage_list (Sequence[Stage]): The stages of the project, first to last.
 
         Raises:
             RuntimeError: If a batch is already running.
@@ -267,6 +277,7 @@ class BatchRunner(QtCore.QObject):
             output_records,
             page_lister,
             idle_pool,
+            stage_list,
         )
         thread = QtCore.QThread(self)
         worker.moveToThread(thread)

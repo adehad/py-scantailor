@@ -2140,6 +2140,26 @@ To determine it, run batch processing at &quot;Select Content&quot; or &quot;Mar
 Para determinarlo, ejecute el proceso por lotes en «Seleccionar contenido» o «Márgenes».</translation>
     </message>
     <message>
+        <location filename="../app/ui/MainWindow.py" line="1773"/>
+        <source>Output is not yet possible, as the final size of pages is not yet known.
+To determine it, run batch processing at &quot;Margins&quot;.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>La salida todavía no está disponible, ya que aún no se conoce el tamaño final de las páginas.
+Para determinarlo, ejecute el proceso por lotes en «Márgenes».</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="2543"/>
+        <source>The project does not have the stage Output.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>El proyecto no tiene la etapa «Salida».</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="2548"/>
+        <source>The PDF was not exported.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>El PDF no se ha exportado.</translation>
+    </message>
+    <message>
         <location filename="../app/ui/MainWindow.py" line="1538"/>
         <source>Unnamed</source>
         <translation>Sin nombre</translation>
@@ -3331,6 +3351,21 @@ Debería elimnarlos del proyecto.</translation>
         <source>A batch to black and white output decodes each scan once instead of twice. It keeps a gray copy of about 9 MB for a 300 dpi page in the temporary folder until the batch ends.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Un lote con salida en blanco y negro descodifica cada escaneo una vez en lugar de dos. Guarda una copia en gris de unos 9 MB por página de 300 ppp en la carpeta temporal hasta que termina el lote.</translation>
+    </message>
+</context>
+<context>
+    <name>StageListModel</name>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="145"/>
+        <source>This stage waits for &quot;{stage}&quot;, which this version does not have.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Esta etapa espera a «{stage}», que esta versión no tiene.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="151"/>
+        <source>This version cannot run this stage. Its settings stay in the project.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Esta versión no puede ejecutar esta etapa. Sus ajustes permanecen en el proyecto.</translation>
     </message>
 </context>
 <context>

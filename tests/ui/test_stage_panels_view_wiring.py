@@ -25,7 +25,7 @@ from scantailor.core.content_mask import ContentMask
 from scantailor.core.models import Dpi, ImageId, PageId, SubPage
 from scantailor.core.page_geometry import build_transformation
 from scantailor.core.pipeline import OutputExtras
-from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.core.stage_sequence import DEFAULT_ORDER, FilterStage, StageSequence
 from scantailor.core.transformation import ImageTransformation
 from scantailor.core.zones import FillZoneProperties
 from scantailor.filters.output.dewarping_options import DewarpingMode
@@ -52,7 +52,7 @@ _made: list[StagePanels] = []
 
 
 def _panels(stage: FilterStage) -> StagePanels:
-    panels = StagePanels(stage, StageSequence())
+    panels = StagePanels(stage, StageSequence(), order=DEFAULT_ORDER)
     _made.append(panels)
     panels._page = PAGE
     panels.options.set_current_page(PAGE)  # type: ignore[attr-defined]
@@ -130,7 +130,7 @@ class TestOutputGridEdits:
 
 @pytest.mark.parametrize("stage", [FilterStage.FIX_ORIENTATION, FilterStage.DESKEW])
 def test_a_colour_scan_is_shown_in_its_own_colours(stage):
-    panels = StagePanels(stage, StageSequence())
+    panels = StagePanels(stage, StageSequence(), order=DEFAULT_ORDER)
     _made.append(panels)
     blue_green_red = np.full((HEIGHT, WIDTH, 3), (10, 50, 90), dtype=np.uint8)
 
@@ -368,7 +368,9 @@ class TestContentMask:
         assert mask.find_content_in_area(60, 140, 100, 60) is not None
 
     def test_dropped_panels_free_their_view_without_the_cycle_collector(self):
-        panels = StagePanels(FilterStage.SELECT_CONTENT, StageSequence())
+        panels = StagePanels(
+            FilterStage.SELECT_CONTENT, StageSequence(), order=DEFAULT_ORDER
+        )
         panels._page = PAGE
         panels.options.set_current_page(PAGE)  # type: ignore[attr-defined]
         panels._source = _source()
@@ -478,7 +480,7 @@ class TestPageLayoutGuides:
             [StoredGuide(position_mm=-2.0, is_horizontal=False)]
         )
 
-        panels = StagePanels(FilterStage.PAGE_LAYOUT, sequence)
+        panels = StagePanels(FilterStage.PAGE_LAYOUT, sequence, order=DEFAULT_ORDER)
         _made.append(panels)
 
         guides = panels.view.state.guides  # type: ignore[attr-defined]
@@ -496,7 +498,7 @@ class TestPageLayoutGuides:
         sequence = StageSequence()
         sequence.page_layout_filter.settings.set_middle_rect_shown(False)
 
-        panels = StagePanels(FilterStage.PAGE_LAYOUT, sequence)
+        panels = StagePanels(FilterStage.PAGE_LAYOUT, sequence, order=DEFAULT_ORDER)
         _made.append(panels)
 
         assert not panels.view.state.middle_rect_shown  # type: ignore[attr-defined]
@@ -718,7 +720,9 @@ def test_a_decode_that_ends_after_the_widgets_are_deleted_is_dropped(
 ):
     scan = tmp_path / "scan.png"
     assert cv2.imwrite(str(scan), np.full((400, 600), 200, dtype=np.uint8))
-    panels = StagePanels(FilterStage.FIX_ORIENTATION, StageSequence())
+    panels = StagePanels(
+        FilterStage.FIX_ORIENTATION, StageSequence(), order=DEFAULT_ORDER
+    )
     panels.set_page(PageId(image_id=ImageId(file_path=scan)))
     panels.options.deleteLater()
     panels.view.deleteLater()

@@ -12,6 +12,7 @@ from scantailor.app.ui.page_renderer import render_page_with_model
 from scantailor.app.ui.source_cache import SourceCache
 from scantailor.core import batch
 from scantailor.core.models import ImageId, PageId, SubPage
+from scantailor.core.pipeline import DEFAULT_STAGES
 from scantailor.core.stage_params import collect_stage_params
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 
@@ -55,7 +56,12 @@ def _gui_geometry(pages: list[PageId]) -> StageSequence:
     sources = SourceCache()
     for page in pages:
         render_page_with_model(
-            page, stages, FilterStage.PAGE_LAYOUT, sources=sources, pixels=False
+            page,
+            stages,
+            FilterStage.PAGE_LAYOUT,
+            sources=sources,
+            pixels=False,
+            stage_list=DEFAULT_STAGES,
         )
     return stages
 

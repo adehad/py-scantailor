@@ -8,6 +8,7 @@ from pytestqt.qtbot import QtBot
 from scantailor.app.ui.page_renderer import PageRenderer, render_page_with_model
 from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi, ImageId, PageId
+from scantailor.core.pipeline import DEFAULT_STAGES
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.output.color_mode import ColorMode
 from scantailor.filters.output.dewarping_options import DewarpingMode, DewarpingOptions
@@ -47,7 +48,9 @@ def _curved_page(tmp_path: Path, mode: DewarpingMode) -> tuple[PageId, StageSequ
 def test_render_with_model_returns_the_edges_automatic_dewarping_found(tmp_path: Path):
     page, stages = _curved_page(tmp_path, DewarpingMode.AUTO)
 
-    image, model = render_page_with_model(page, stages, FilterStage.OUTPUT)
+    image, model = render_page_with_model(
+        page, stages, FilterStage.OUTPUT, stage_list=DEFAULT_STAGES
+    )
 
     assert image.size > 0
     assert model is not None and model.is_defined()
@@ -56,7 +59,9 @@ def test_render_with_model_returns_the_edges_automatic_dewarping_found(tmp_path:
 def test_render_with_model_returns_none_when_dewarping_is_off(tmp_path: Path):
     page, stages = _curved_page(tmp_path, DewarpingMode.OFF)
 
-    _image, model = render_page_with_model(page, stages, FilterStage.OUTPUT)
+    _image, model = render_page_with_model(
+        page, stages, FilterStage.OUTPUT, stage_list=DEFAULT_STAGES
+    )
 
     assert model is None
 
@@ -69,7 +74,7 @@ def test_renderer_emits_the_model_before_the_image(qtbot: QtBot, tmp_path: Path)
     renderer.render_done.connect(lambda *_: order.append("image"))
 
     with qtbot.waitSignal(renderer.render_done, timeout=RENDER_TIMEOUT_MS):
-        renderer.request(page, stages, FilterStage.OUTPUT)
+        renderer.request(page, stages, FilterStage.OUTPUT, stage_list=DEFAULT_STAGES)
 
     assert order == ["model", "image"]
     renderer.wait_for_done()
@@ -82,7 +87,9 @@ def test_stages_before_output_report_no_model(qtbot: QtBot, tmp_path: Path):
     renderer.distortion_model_found.connect(lambda *args: found.append(args))
 
     with qtbot.waitSignal(renderer.render_done, timeout=RENDER_TIMEOUT_MS):
-        renderer.request(page, stages, FilterStage.PAGE_LAYOUT)
+        renderer.request(
+            page, stages, FilterStage.PAGE_LAYOUT, stage_list=DEFAULT_STAGES
+        )
 
     assert found == []
     assert (

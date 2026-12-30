@@ -640,7 +640,7 @@ def _entries_for(project: Project, lists_images: bool) -> list[PageEntry]:
     sizes: dict[PageId, tuple[int, int]] = {}
     for info in project.images:
         width, height = info.metadata.width, info.metadata.height
-        if info.num_sub_pages == 2 and not lists_images:
+        if not lists_images and len(project.pages_of_image(info)) == 2:
             width //= 2
         for sub_page in SubPage:
             sizes[PageId(image_id=info.id, sub_page=sub_page)] = (width, height)

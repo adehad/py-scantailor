@@ -3,7 +3,14 @@
 import contextlib
 import enum
 import pathlib
-from collections.abc import Callable, Collection, Hashable, Iterable, Iterator
+from collections.abc import (
+    Callable,
+    Collection,
+    Hashable,
+    Iterable,
+    Iterator,
+    Sequence,
+)
 from dataclasses import replace
 from typing import Any, cast
 
@@ -128,12 +135,23 @@ from scantailor.core.project import (
     LayoutDirection,
     LoadedProject,
     Project,
+    StageListEntry,
 )
 from scantailor.core.recent_projects import RecentProjects
 from scantailor.core.relinker import Relinker, image_directories
 from scantailor.core.settings import ApplicationSettings, Units
-from scantailor.core.stage_list import restore_settings, store_settings
-from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.core.stage_list import (
+    StageList,
+    change_stage_list,
+    restore_settings,
+    store_settings,
+)
+from scantailor.core.stage_sequence import (
+    DEFAULT_ORDER,
+    FilterStage,
+    StageSequence,
+    stages_above,
+)
 from scantailor.core.unknown_parts import UnknownPart, find_unknown_parts
 from scantailor.core.xml_compat import import_xml_project_file
 from scantailor.dewarping.metrics import DewarpMetrics
@@ -420,6 +438,7 @@ class MainWindowManager:
 
         self.project: Project | None = None
         self.stages = StageSequence()
+        self._stage_list = StageList.of(Project(), self.stages)
         self._current_page: PageId | None = None
         self._panels: StagePanels | None = None
         self._failed_image: ImageId | None = None
@@ -722,9 +741,13 @@ class MainWindowManager:
         instead of running the pipeline again. An Output thumbnail is made from
         the file a batch wrote while that is current. A Page Split thumbnail stands
         for the whole scan; :func:`~scantailor.app.ui.page_renderer.render_thumbnail`
-        shows it as the Page Split view does.
+        shows it as the Page Split view does. A stage list that cannot run gives a
+        null image.
         """
         self.renderer.wait_until_idle()
+        stage_list = self._stage_list
+        if stage_list.refusal is not None:
+            return QtGui.QImage()
         end_stage = FilterStage(int(stage))
         shown = self.renderer.rendered(
             page, end_stage, self._thumbnail_digest(page, stage)
@@ -738,6 +761,7 @@ class MainWindowManager:
                 QtCore.QSize(*size.box),
                 self._written_output,
                 self._dpi_overrides,
+                stage_list=stage_list.runnable,
             )
             if thumbnail is not None:
                 return thumbnail
@@ -751,6 +775,7 @@ class MainWindowManager:
             removed_halves=self._removed_halves.get(page.image_id, (False, False)),
             on_source_size=self._source_sizes.measured.emit,
             drawn_size=QtCore.QSize(*size.drawn),
+            stage_list=stage_list.runnable,
         )
 
     def _refresh_dpi_overrides(self) -> None:
@@ -813,7 +838,8 @@ class MainWindowManager:
         Returns:
             str | None: The digest, or None when the thumbnail is not kept.
         """
-        if not stage:
+        stage_list = self._stage_list
+        if not stage or stage_list.refusal is not None:
             return None
         end_stage = FilterStage(int(stage))
         pages = [page]
@@ -825,6 +851,7 @@ class MainWindowManager:
             end_stage,
             self._dpi_overrides,
             self._removed_halves.get(page.image_id, (False, False)),
+            stage_list.runnable,
         )
 
     def _list_pages_in_thumbnails(self, project: Project | None) -> None:
@@ -1196,9 +1223,63 @@ class MainWindowManager:
         """Return the pages of the open project in display order."""
         return self.project.get_pages() if self.project else []
 
+    @property
+    def current_stage(self) -> FilterStage | None:
+        """The stage of the current row; None when this version cannot run it."""
+        return self._stage_list.stage_at(self.curFilter)
+
+    def set_stage_list(self, stages: Sequence[StageListEntry]) -> bool:
+        """Give the open project another stage list and show the result.
+
+        The settings of every stage stay, also of one that is left out.
+
+        Args:
+            stages (Sequence[StageListEntry]): The stages, first to last.
+
+        Returns:
+            bool: False when nothing changed, because no project is open or a
+            batch is running.
+
+        Raises:
+            StageListError: As :func:`~scantailor.core.stage_list.change_stage_list`.
+        """
+        project = self.project
+        if project is None or self.batch_runner.is_running:
+            return False
+        with self._renders_stopped():
+            changed = change_stage_list(project, self.stages, stages)
+            self._discard_panels()
+            self._use_stage_list(changed)
+            self.modified = True
+            self._remember_aggregate_size()
+            self._refresh_page_list()
+            self._invalidate_thumbnails()
+        self._attach_stages()
+        return True
+
+    def _use_stage_list(self, stage_list: StageList) -> None:
+        """Take over a stage list, staying at the current stage if it is there."""
+        self.curFilter = stage_list.row_kept_from(self._stage_list, self.curFilter)
+        self._stage_list = stage_list
+
+    def _recheck_stage_list(self) -> None:
+        """Show the pages anew when a change of them decides whether they can run.
+
+        A scan that Fix Orientation turns needs that stage in the list.
+        """
+        project = self.project
+        if project is None:
+            return
+        checked = StageList.of(project, self.stages)
+        if checked != self._stage_list:
+            self._discard_panels()
+            self._use_stage_list(checked)
+            self._invalidate_thumbnails()
+            self._show_stage()
+
     def _attach_stages(self) -> None:
-        """Show the current stage sequence in the filter list."""
-        self.filterList.set_stages(self.stages)
+        """Show the project's stages in the filter list."""
+        self.filterList.set_stages(self._stage_list.rows)
         self.filterList.selectionModel().currentRowChanged.connect(
             self._on_stage_row_changed
         )
@@ -1219,7 +1300,11 @@ class MainWindowManager:
         Nothing changes when they already belong to the current stage and stage
         sequence.
         """
-        stage = FilterStage(self.curFilter)
+        stage = self.current_stage
+        if stage is None:
+            self._discard_panels()
+            self._show_message()
+            return
         panels = self._panels
         if panels and panels.stage == stage and panels.sequence is self.stages:
             return
@@ -1227,10 +1312,11 @@ class MainWindowManager:
         self._discard_panels()
         if previous is not None:
             self._propagate_between_stages(previous, stage)
-        if stage > FilterStage.PAGE_SPLIT and self.project is not None:
+        above = stages_above(self._stage_list.order, stage)
+        if FilterStage.PAGE_SPLIT in above and self.project is not None:
             self._adopt_stored_page_counts([info.id for info in self.project.images])
         self.thumbnails.set_stage(str(int(stage)), stage.lists_images)
-        panels = StagePanels(stage, self.stages, self.ui)
+        panels = StagePanels(stage, self.stages, self._stage_list.order, self.ui)
         panels.set_source_cache(self.renderer.sources)
         panels.set_dpi_overrides(self._dpi_overrides)
         panels.set_removed_pages_provider(self._removed_halves_of)
@@ -1364,12 +1450,21 @@ class MainWindowManager:
         project = self.project
         if project is None:
             return
-        if previous == FilterStage.FIX_ORIENTATION < new:
+        order = self._stage_list.order
+        above = stages_above(order, new)
+        if previous == FilterStage.FIX_ORIENTATION and previous in above:
             changed = propagation.propagate_page_orientations(project, self.stages)
             if changed:
                 self._list_pages_of_new_counts(project)
-        if previous <= FilterStage.SELECT_CONTENT < new:
-            propagation.propagate_content_boxes(project, self.stages)
+        margins = FilterStage.PAGE_LAYOUT
+        if (
+            margins in order
+            and previous in stages_above(order, margins)
+            and new not in stages_above(order, margins)
+        ):
+            propagation.propagate_content_boxes(
+                project, self.stages, self._stage_list.runnable
+            )
             self._invalidate_thumbnails()
 
     def _refresh_page_list(self, preferred: PageId | None = None) -> None:
@@ -1589,7 +1684,7 @@ class MainWindowManager:
             return
         if self.batch_runner.is_running:
             return
-        if not self._is_output_ready():
+        if self._stage_list.refusal is not None or not self._is_output_ready():
             self._cancel_render()
             self._show_not_ready(True)
             return
@@ -1611,6 +1706,7 @@ class MainWindowManager:
                 else None
             ),
             written=self._written_output if file_will_do else None,
+            stage_list=self._stage_list.runnable,
         )
 
     def _cancel_render(self) -> None:
@@ -1625,10 +1721,15 @@ class MainWindowManager:
         """Whether the Output stage may render the current page.
 
         Output sizes depend on every page's content size, which Select Content
-        and Page Layout record as pages are processed.
+        and Page Layout record as pages are processed. Without Page Layout in the
+        list, no page waits for another.
         """
         panels = self._panels
-        if panels is None or panels.stage != FilterStage.OUTPUT:
+        if (
+            panels is None
+            or panels.stage != FilterStage.OUTPUT
+            or FilterStage.PAGE_LAYOUT not in self._stage_list.order
+        ):
             return True
         return self.stages.page_layout_filter.settings.check_everything_defined(
             self.pages(), ignore=self._current_page
@@ -1647,10 +1748,32 @@ class MainWindowManager:
         if failed:
             widget: QWidget = self.load_error_widget
         elif not_ready:
-            widget = self.not_ready_widget
+            self._show_message()
+            return
         else:
             widget = self._stage_image_widget(panels)
         self.imageFrameLayout.setCurrentWidget(widget)
+
+    def _show_message(self) -> None:
+        """Say in the image area why no page can be shown."""
+        self._write_message()
+        self.imageFrameLayout.setCurrentWidget(self.not_ready_widget)
+
+    def _write_message(self) -> None:
+        if self._stage_list.refusal is not None:
+            text = self._stage_list.refusal
+        elif self._stage_list.order == DEFAULT_ORDER:
+            text = self.tr(
+                "Output is not yet possible, as the final size of pages is not "
+                "yet known.\nTo determine it, run batch processing at "
+                '"Select Content" or "Margins".'
+            )
+        else:
+            text = self.tr(
+                "Output is not yet possible, as the final size of pages is not "
+                'yet known.\nTo determine it, run batch processing at "Margins".'
+            )
+        self.not_ready_widget.setText(text)
 
     def _on_source_failed(self, image_id: ImageId) -> None:
         """Show the load error panel in place of the current page's view."""
@@ -1860,13 +1983,15 @@ class MainWindowManager:
         return row >= 0 and row == self.thumbnails.model.row_of(current)
 
     def _select_stage_row(self, row: int) -> None:
-        """Select a stage in the filter list.
+        """Select a stage in the filter list, unless it cannot run.
 
         Args:
-            row (int): Zero-based stage index.
+            row (int): Zero-based row; one below the list is ignored.
         """
-        self.curFilter = row
-        self.filterList.setCurrentIndex(self.filterList.model().index(row, 0))
+        index = self.filterList.model().index(row, 0)
+        if index.flags() & QtCore.Qt.ItemFlag.ItemIsSelectable:
+            self.curFilter = row
+            self.filterList.setCurrentIndex(index)
 
     def _update_project_actions(self) -> None:
         """Enable the actions that need an open project."""
@@ -1910,13 +2035,7 @@ class MainWindowManager:
         self.actionOpenPdf.setText(self.tr("Open PDF..."))
         self.actionExportPdf.setText(self.tr("Export PDF..."))
         self.menuOpenRecent.setTitle(self.tr("Open Recent"))
-        self.not_ready_widget.setText(
-            self.tr(
-                "Output is not yet possible, as the final size of pages is not "
-                "yet known.\nTo determine it, run batch processing at "
-                '"Select Content" or "Margins".'
-            )
-        )
+        self._write_message()
 
     def _retranslate(self) -> None:
         """Show the window's lasting text in the language just installed.
@@ -2177,6 +2296,7 @@ class MainWindowManager:
                     apply_content_box=content_box,
                     apply_page_box=page_box,
                     project=self.project,
+                    stage_list=self._stage_list.runnable,
                 )
             case FilterStage.PAGE_LAYOUT if part == "alignment":
                 propagation.apply_alignment(stages, source, targets)
@@ -2203,11 +2323,11 @@ class MainWindowManager:
 
         Only a batch from Output renders and writes files, as upstream does.
         """
-        project = self.project
-        if project is None or self.batch_runner.is_running:
+        project, stage = self.project, self.current_stage
+        if project is None or stage is None or self.batch_runner.is_running:
             return
         self.focusButton.setChecked(True)
-        self._start_batch(self._batch_pages(), FilterStage(self.curFilter))
+        self._start_batch(self._batch_pages(), stage)
 
     def _start_batch(
         self, pages: list[PageId], end_stage: FilterStage = FilterStage.OUTPUT
@@ -2220,6 +2340,10 @@ class MainWindowManager:
         """
         project = self.project
         if project is None or self.batch_runner.is_running or not pages:
+            return
+        refusal = self._stage_list.refusal_of(end_stage)
+        if refusal is not None:
+            self._report_batch_failure(refusal)
             return
         self._cancel_render()
         self._set_batch_ui(True)
@@ -2246,6 +2370,7 @@ class MainWindowManager:
             end_stage=end_stage,
             output_records=project.output_record_map(),
             page_lister=propagation.ProjectPageLister(project, self.stages),
+            stage_list=self._stage_list.runnable,
         )
 
     def stopBatchProcessing(self) -> None:
@@ -2340,6 +2465,9 @@ class MainWindowManager:
         if self.batch_dialog is not None:
             self.batch_dialog.deleteLater()
             self.batch_dialog = None
+        self._report_batch_failure(message)
+
+    def _report_batch_failure(self, message: str) -> None:
         QMessageBox.warning(
             self.ui,
             self.tr("Batch processing"),
@@ -2410,6 +2538,16 @@ class MainWindowManager:
         files = {page: project.output_directory / names[page] for page in pages}
         unprocessed = [page for page in pages if not files[page].is_file()]
         if unprocessed:
+            if FilterStage.OUTPUT not in self._stage_list.order:
+                reason = self._stage_list.refusal_of(FilterStage.OUTPUT) or self.tr(
+                    "The project does not have the stage Output."
+                )
+                QMessageBox.warning(
+                    self.ui,
+                    self.tr("Export PDF"),
+                    self.tr("The PDF was not exported.") + f"\n{reason}",
+                )
+                return
             if self.run_batch_prompt(len(unprocessed), len(pages)):
                 self._start_batch(unprocessed)
             return
@@ -3086,6 +3224,7 @@ class MainWindowManager:
         self.modified = True
         current = self._current_page
         self._refresh_page_list(current if current is not None else self.pages()[0])
+        self._recheck_stage_list()
 
     def remove_pages(self, pages: Iterable[PageId]) -> None:
         """Remove pages from the project after confirmation.
@@ -3122,6 +3261,7 @@ class MainWindowManager:
             self._refresh_dpi_overrides()
             self.modified = True
             self._refresh_page_list(survivor)
+            self._recheck_stage_list()
             if self._remember_aggregate_size():
                 self._on_aggregate_size_changed()
 
@@ -3234,6 +3374,7 @@ class MainWindowManager:
         self.project = project
         self._refresh_dpi_overrides()
         self.stages = stages
+        self._use_stage_list(StageList.of(project, stages))
         self._bind_thumbnail_stages()
         self._remember_aggregate_size()
         self._list_pages_in_thumbnails(project)
@@ -3447,6 +3588,7 @@ class MainWindowManager:
         self.project = None
         self._refresh_dpi_overrides()
         self.stages = StageSequence()
+        self._use_stage_list(StageList.of(Project(), self.stages))
         self._bind_thumbnail_stages()
         self._list_pages_in_thumbnails(None)
         self.projectFile = ""

@@ -22,7 +22,7 @@ from scantailor.app.ui.dialogs.project_files import ProjectFilesDialog
 from scantailor.app.ui.MainWindow import MainWindowManager, SaveChoice
 from scantailor.app.ui.stage_panels import StagePanels
 from scantailor.app.ui.theme.tokens import LIGHT, set_active_tokens
-from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.core.stage_sequence import DEFAULT_ORDER, FilterStage, StageSequence
 from scantailor.main import setup_qcore
 
 PAGE_WIDTH = 600
@@ -299,7 +299,7 @@ def make_stage_panels(
     made: list[StagePanels] = []
 
     def make(stage: FilterStage, sequence: StageSequence) -> StagePanels:
-        panels = StagePanels(stage, sequence)
+        panels = StagePanels(stage, sequence, order=DEFAULT_ORDER)
         made.append(panels)
         return panels
 

@@ -2092,6 +2092,26 @@ To determine it, run batch processing at &quot;Select Content&quot; or &quot;Mar
 Pour la déterminer, lancez le traitement par lots aux étapes « Contenu » ou « Marges ».</translation>
     </message>
     <message>
+        <location filename="../app/ui/MainWindow.py" line="1773"/>
+        <source>Output is not yet possible, as the final size of pages is not yet known.
+To determine it, run batch processing at &quot;Margins&quot;.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>La sortie n&apos;est pas encore possible, car la taille finale des pages n&apos;est pas encore connue.
+Pour la déterminer, lancez le traitement par lots à l&apos;étape « Marges ».</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="2543"/>
+        <source>The project does not have the stage Output.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Le projet ne contient pas l&apos;étape « Sortie ».</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="2548"/>
+        <source>The PDF was not exported.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Le PDF n&apos;a pas été exporté.</translation>
+    </message>
+    <message>
         <location filename="../app/ui/MainWindow.py" line="1538"/>
         <source>Unnamed</source>
         <translation>Sans nom</translation>
@@ -3299,6 +3319,21 @@ Vous devriez les retirer du projet.</translation>
         <source>A batch to black and white output decodes each scan once instead of twice. It keeps a gray copy of about 9 MB for a 300 dpi page in the temporary folder until the batch ends.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Un lot avec sortie en noir et blanc décode chaque numérisation une fois au lieu de deux. Il garde une copie grise d'environ 9 Mo par page à 300 ppp dans le dossier temporaire jusqu'à la fin du lot.</translation>
+    </message>
+</context>
+<context>
+    <name>StageListModel</name>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="145"/>
+        <source>This stage waits for &quot;{stage}&quot;, which this version does not have.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Cette étape attend « {stage} », que cette version n&apos;a pas.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="151"/>
+        <source>This version cannot run this stage. Its settings stay in the project.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Cette version ne peut pas exécuter cette étape. Ses paramètres restent dans le projet.</translation>
     </message>
 </context>
 <context>

@@ -1,9 +1,11 @@
 """Custom table view for displaying filter stages in the main window.
 
-This view displays the 6 filter stages as a table with stage names and
+This view displays the stages of a project as a table with stage names and
 a batch processing launch button. Each name carries its stage number in the
 same cell, so the number shares the font, colour and selection of the name.
 """
+
+from collections.abc import Sequence
 
 from PySide6.QtCore import (
     QAbstractTableModel,
@@ -29,7 +31,7 @@ from PySide6.QtWidgets import (
 from scantailor.app.ui.icons import icon
 from scantailor.app.ui.theme.fonts import tabular
 from scantailor.app.ui.theme.stylesheet import SPACE_S
-from scantailor.core.stage_sequence import StageSequence
+from scantailor.core.stage_list import ListedStage
 
 _ROW_LEADING = 20
 """Vertical space around the stage name, which gives 36 px rows at 13 px Inter."""
@@ -62,16 +64,17 @@ class StageListModel(QAbstractTableModel):
     """Model for the stage list table."""
 
     def __init__(
-        self, stages: StageSequence | None = None, parent: QWidget | None = None
+        self, stages: Sequence[ListedStage] = (), parent: QWidget | None = None
     ) -> None:
         """Initialize the model.
 
         Args:
-            stages: The stage sequence.
-            parent: Parent object.
+            stages (Sequence[ListedStage]): The stages, first to last. One that
+                cannot run has a greyed row that cannot be selected.
+            parent (QWidget | None): Parent object.
         """
         super().__init__(parent)
-        self._stages = stages
+        self._stages = tuple(stages)
 
     def rowCount(
         self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()
@@ -82,11 +85,9 @@ class StageListModel(QAbstractTableModel):
             parent: Parent index (unused for table).
 
         Returns:
-            Number of stages (6).
+            Number of stages.
         """
-        if parent.isValid():
-            return 0
-        return 6  # Always 6 stages
+        return 0 if parent.isValid() else len(self._stages)
 
     def columnCount(
         self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()
@@ -103,6 +104,19 @@ class StageListModel(QAbstractTableModel):
             return 0
         return 2
 
+    def flags(self, index: QModelIndex | QPersistentModelIndex) -> Qt.ItemFlag:
+        """Say what the user can do with a cell.
+
+        Args:
+            index (QModelIndex | QPersistentModelIndex): Cell index.
+
+        Returns:
+            Qt.ItemFlag: Nothing for a stage that cannot run.
+        """
+        if index.isValid() and not self._stages[index.row()].runs:
+            return Qt.ItemFlag.NoItemFlags
+        return super().flags(index)
+
     def data(
         self,
         index: QModelIndex | QPersistentModelIndex,
@@ -117,16 +131,27 @@ class StageListModel(QAbstractTableModel):
         Returns:
             Data for the requested role.
         """
-        if not index.isValid() or not self._stages:
+        if not index.isValid():
             return None
 
-        row = index.row()
+        listed = self._stages[index.row()]
         col = index.column()
 
         if role == Qt.ItemDataRole.DisplayRole and col == 0:
-            names = translated_stage_names()
-            if 0 <= row < len(names):
-                return names[row]
+            stage = listed.filter_stage
+            return listed.name if stage is None else translated_stage_names()[stage]
+
+        elif role == Qt.ItemDataRole.ToolTipRole and listed.waits_for is not None:
+            return QCoreApplication.translate(
+                "StageListModel",
+                'This stage waits for "{stage}", which this version does not have.',
+            ).format(stage=listed.waits_for)
+
+        elif role == Qt.ItemDataRole.ToolTipRole and listed.stage is None:
+            return QCoreApplication.translate(
+                "StageListModel",
+                "This version cannot run this stage. Its settings stay in the project.",
+            )
 
         elif role == Qt.ItemDataRole.TextAlignmentRole:
             if col == 0:
@@ -276,11 +301,11 @@ class StageListView(QTableView):
         if event.type() == QEvent.Type.FontChange:
             self._apply_row_height()
 
-    def set_stages(self, stages: StageSequence) -> None:
-        """Set the stage sequence to display.
+    def set_stages(self, stages: Sequence[ListedStage]) -> None:
+        """Set the stages to display.
 
         Args:
-            stages: The stage sequence.
+            stages (Sequence[ListedStage]): The stages, first to last.
         """
         # Delete old model if exists
         if self._model:

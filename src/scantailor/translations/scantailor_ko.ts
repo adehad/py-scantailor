@@ -2252,6 +2252,26 @@ To determine it, run batch processing at &quot;Select Content&quot; or &quot;Mar
 이를 확인하려면 &quot;컨텐츠 선택&quot; 또는 &quot;테두리&quot;에서 일괄 작업을 실행하세요.</translation>
     </message>
     <message>
+        <location filename="../app/ui/MainWindow.py" line="1773"/>
+        <source>Output is not yet possible, as the final size of pages is not yet known.
+To determine it, run batch processing at &quot;Margins&quot;.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>페이지의 최종 크기를 아직 알 수 없어 출력할 수 없습니다.
+이를 확인하려면 &quot;테두리&quot;에서 일괄 작업을 실행하세요.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="2543"/>
+        <source>The project does not have the stage Output.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>프로젝트에 &quot;출력&quot; 단계가 없습니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="2548"/>
+        <source>The PDF was not exported.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>PDF를 내보내지 않았습니다.</translation>
+    </message>
+    <message>
         <location filename="../app/ui/MainWindow.py" line="1538"/>
         <source>Unnamed</source>
         <translation>이름 없음</translation>
@@ -4253,6 +4273,21 @@ You should remove them from the project.</source>
         <source>A batch to black and white output decodes each scan once instead of twice. It keeps a gray copy of about 9 MB for a 300 dpi page in the temporary folder until the batch ends.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>흑백 출력 일괄 처리에서 각 스캔을 두 번이 아니라 한 번만 디코딩합니다. 일괄 처리가 끝날 때까지 300 dpi 페이지당 약 9 MB의 회색 사본을 임시 폴더에 보관합니다.</translation>
+    </message>
+</context>
+<context>
+    <name>StageListModel</name>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="145"/>
+        <source>This stage waits for &quot;{stage}&quot;, which this version does not have.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>이 단계는 이 버전에 없는 &quot;{stage}&quot; 단계를 기다립니다.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="151"/>
+        <source>This version cannot run this stage. Its settings stay in the project.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>이 버전에서는 이 단계를 실행할 수 없습니다. 단계 설정은 프로젝트에 그대로 남습니다.</translation>
     </message>
 </context>
 <context>

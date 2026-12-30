@@ -1,5 +1,6 @@
 """A stage's signature is its declaration, and a stage list is checked from it."""
 
+from dataclasses import replace
 from itertools import permutations
 from typing import Annotated
 
@@ -16,6 +17,18 @@ class Words(stages.Measurement):
 
 class TightBox(stages.ContentArea):
     """A content box that hugs the text."""
+
+
+class Film(stages.Pixels):
+    """The scan as a negative."""
+
+    label = "the film"
+
+
+class Loose(stages.StageOutput):
+    """An output that is of no kind the host knows."""
+
+    label = "the loose end"
 
 
 def _page_stage(name: str):
@@ -230,6 +243,10 @@ def _reads_an_output_without_a_label(found: stages.Measurement) -> None:
     pass
 
 
+def _returns_no_kind_of_output() -> Loose:
+    return Loose()
+
+
 def _takes_any_number(*skew: stages.Skew) -> None:
     pass
 
@@ -263,6 +280,7 @@ def _may_have_no_run(run: stages.PageRun | None) -> None:
         (_returns_nothing_declared, "Ink: the function has no return annotation"),
         (_writes_one_output_twice, "Ink: the return has Skew twice"),
         (_reads_an_output_without_a_label, "Measurement, which has no label"),
+        (_returns_no_kind_of_output, "Loose'>, which is neither an output nor the run"),
     ],
 )
 def test_a_mistake_in_a_signature_fails_when_the_stage_is_declared(function, message):
@@ -326,6 +344,53 @@ def test_a_value_comes_from_the_nearest_stage_above_or_from_the_named_one():
     assert stages.arguments(named, object(), scan, above) == {"skew": SKEW}
     with pytest.raises(LookupError, match="Nearest has no value for skew"):
         stages.arguments(nearest, object(), scan, {})
+
+
+def test_the_dependents_of_a_stage_use_its_output_directly_or_through_another():
+    @_page_stage("Boxer")
+    def boxer(words: Words) -> TightBox:
+        raise NotImplementedError
+
+    order = [FIX_ORIENTATION, ocr, denoise, boxer, OUTPUT]
+
+    assert stages.dependents(order, {ocr.id}) == {boxer.id: ocr, OUTPUT.id: ocr}
+    assert stages.dependents(order, {denoise.id}) == {OUTPUT.id: denoise}
+    every_later_one = {stage.id for stage in order[1:]}
+    assert set(stages.dependents(order, {FIX_ORIENTATION.id})) == every_later_one
+    assert stages.dependents([ocr, finder, index], {ocr.id}) == {}
+
+
+def test_a_reader_that_names_its_stage_depends_on_no_nearer_one():
+    @_page_stage("Reader")
+    def reader(words: Annotated[Words, stages.From(ocr)]) -> None:
+        pass
+
+    order = [ocr, finder, reader]
+
+    assert stages.dependents(order, {ocr.id}) == {reader.id: ocr}
+    assert stages.dependents(order, {finder.id}) == {}
+
+
+def test_a_reader_of_a_plugin_type_may_depend_on_what_a_file_calls_a_measurement():
+    stored = stages.stored_names(finder.writes)
+    assert stored == ("measurement", "measurement/content_area")
+    missing = replace(finder, writes=stages.outputs_named(stored))
+
+    assert stages.dependents([missing, index, MARGINS], {finder.id}) == {
+        index.id: missing,
+        MARGINS.id: missing,
+    }
+
+
+def test_unknown_pixels_may_be_what_a_plugin_reads_but_are_not_the_scan():
+    @_page_stage("Film reader")
+    def film_reader(film: Film) -> None:
+        pass
+
+    missing = replace(denoise, writes=stages.outputs_named(["pixels/negative"]))
+    order = [missing, film_reader, finder]
+
+    assert stages.dependents(order, {missing.id}) == {film_reader.id: missing}
 
 
 def test_output_above_a_stage_that_shapes_the_page_is_refused():

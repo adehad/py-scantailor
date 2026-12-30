@@ -41,6 +41,22 @@ def _list_a_stage(data: dict[str, Any]) -> None:
     data["stages"] = [*default_stage_list(), {"id": "st-text-recognition"}]
 
 
+def _list_a_stage_with_a_new_key(data: dict[str, Any]) -> None:
+    _list_a_stage(data)
+    data["stages"][-1]["reads"] = ["pixels/scan"]
+
+
+def _list_deskew_with_a_new_key(data: dict[str, Any]) -> None:
+    data["format"] = 2
+    data["stages"] = default_stage_list()
+    data["stages"][2]["reads"] = ["pixels/scan"]
+
+
+def _list_a_stage_named_like_the_settings_of_deskew(data: dict[str, Any]) -> None:
+    data["format"] = 2
+    data["stages"] = [*default_stage_list(), {"id": "deskew"}]
+
+
 def _list_a_newer_deskew(data: dict[str, Any]) -> None:
     data["format"] = 2
     data["stages"] = default_stage_list()
@@ -151,6 +167,15 @@ def _store_an_unknown_reading_order(data: dict[str, Any]) -> None:
             'The stage "text recognition", with settings for 2 pages, kept when saving',
         ),
         (_list_a_stage, 'The stage "text recognition", kept when saving'),
+        (
+            _list_a_stage_with_a_new_key,
+            'The stage "text recognition", kept when saving',
+        ),
+        (_list_deskew_with_a_new_key, 'Project data "stages > reads" in 1 place'),
+        (
+            _list_a_stage_named_like_the_settings_of_deskew,
+            'The stage "deskew", kept when saving',
+        ),
         (
             _list_a_newer_deskew,
             'The stage "Deskew, version 2", with settings for 1 page, kept when saving',

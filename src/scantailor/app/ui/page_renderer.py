@@ -29,7 +29,11 @@ from scantailor.core.image_io import (
     shrink_factor,
 )
 from scantailor.core.models import Dpi, ImageId, PageId, page_name
-from scantailor.core.output_reuse import output_params_hash, read_reusable
+from scantailor.core.output_reuse import (
+    deskew_follows_select_content,
+    output_params_hash,
+    read_reusable,
+)
 from scantailor.core.page_source import (
     FALLBACK_DPI,
     DpiOverrides,
@@ -37,10 +41,15 @@ from scantailor.core.page_source import (
     load_page,
     shrink_page,
 )
-from scantailor.core.pipeline import OutputExtras
+from scantailor.core.pipeline import DEFAULT_STAGES, OutputExtras, run_order
 from scantailor.core.project import PageOutputRecord
 from scantailor.core.settings import ApplicationSettings
-from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.core.stage_sequence import (
+    FilterStage,
+    StageSequence,
+    stages_through,
+)
+from scantailor.core.stages import Stage
 from scantailor.dewarping.metrics import DewarpMetrics
 from scantailor.filters.deskew.dependencies import DETECTION_SETTINGS
 from scantailor.filters.deskew.params import KEPT_DETECTIONS
@@ -151,7 +160,7 @@ def render_page(
     end_stage: FilterStage,
     dpi_overrides: DpiOverrides | None = None,
 ) -> NDArray[np.uint8]:
-    """Load a page and run the pipeline up to ``end_stage``.
+    """Load a page and run the default stages up to ``end_stage``.
 
     Args:
         page_id (PageId): Page to render.
@@ -166,7 +175,9 @@ def render_page(
     Raises:
         ImageLoadError: If the source image cannot be decoded.
     """
-    return render_page_with_model(page_id, sequence, end_stage, dpi_overrides)[0]
+    return render_page_with_model(
+        page_id, sequence, end_stage, dpi_overrides, stage_list=DEFAULT_STAGES
+    )[0]
 
 
 def render_page_with_model(
@@ -175,6 +186,7 @@ def render_page_with_model(
     end_stage: FilterStage,
     dpi_overrides: DpiOverrides | None = None,
     *,
+    stage_list: Sequence[Stage],
     sources: SourceCache | None = None,
     keep_source: bool = True,
     pixels: bool = True,
@@ -192,6 +204,7 @@ def render_page_with_model(
         end_stage (FilterStage): Last stage to run.
         dpi_overrides (DpiOverrides | None): Project resolutions that win over
             the image file's.
+        stage_list (Sequence[Stage]): The stages of the project, first to last.
         sources (SourceCache | None): Where to take the decoded source from, so
             that it is decoded once for everyone; decoded here when None.
         keep_source (bool): Whether a source decoded for this render stays in
@@ -218,6 +231,7 @@ def render_page_with_model(
 
     Raises:
         ImageLoadError: If the source image cannot be decoded.
+        StageListError: If the list cannot run.
     """
     source_key = _source_key(page_id.image_id, dpi_overrides)
     if sources is None:
@@ -230,6 +244,7 @@ def render_page_with_model(
     if on_source is not None:
         on_source(page)
     options = pipeline.PipelineOptions(
+        stages=tuple(stage_list),
         end_stage=end_stage,
         dpi=page.resolution(),
         keep_output_extras=on_extras is not None,
@@ -279,7 +294,7 @@ def _detect_on_shrunk_page(
         bool: True when this run recorded the debug images of the stage on
             screen, which the full-size run must then not record again.
     """
-    if options.end_stage <= FilterStage.FIX_ORIENTATION:
+    if not any(stage in _DETECTING_STAGES for stage in options.running):
         return False
     if shrink_factor(page.dpi, pipeline.DETECTION_DPI, FALLBACK_DPI) == 1:
         return False
@@ -293,7 +308,7 @@ def _detect_on_shrunk_page(
             page_id.image_id, page, dpi_overrides, keep=keep_source
         ).pixels
 
-    on_screen = options.end_stage < FilterStage.OUTPUT
+    on_screen = options.end_stage != FilterStage.OUTPUT
     pipeline.detect_geometry(
         shrunk,
         page_id,
@@ -336,6 +351,7 @@ def render_thumbnail(
     removed_halves: tuple[bool, bool] = (False, False),
     on_source_size: SourceSizeReport | None = None,
     drawn_size: QtCore.QSize | None = None,
+    stage_list: Sequence[Stage] = DEFAULT_STAGES,
 ) -> QtGui.QImage:
     """Render a page up to ``end_stage`` and shrink it to fit ``max_size``.
 
@@ -371,6 +387,7 @@ def render_thumbnail(
         drawn_size (QtCore.QSize | None): Box the thumbnail is fitted into on
             screen, in logical pixels, which the overlay's line widths follow;
             None when it is drawn pixel for pixel.
+        stage_list (Sequence[Stage]): The stages of the project, first to last.
 
     Returns:
         QtGui.QImage: 8-bit gray or RGB888, possibly handed out before; do not
@@ -378,9 +395,10 @@ def render_thumbnail(
 
     Raises:
         ImageLoadError: If the source image cannot be decoded.
+        StageListError: If the list cannot run.
     """
     report = on_source_size or (lambda _image_id, _width, _height: None)
-    if end_stage >= FilterStage.OUTPUT:
+    if end_stage == FilterStage.OUTPUT:
 
         def report_decoded(page: LoadedPage) -> None:
             height, width = page.pixels.shape[:2]
@@ -391,6 +409,7 @@ def render_thumbnail(
             sequence,
             end_stage,
             dpi_overrides,
+            stage_list=stage_list,
             sources=sources,
             keep_source=False,
             on_source=report_decoded,
@@ -398,7 +417,7 @@ def render_thumbnail(
         return shrink_to_thumbnail(image, max_size)
     memo = _SHARED_MEMO if memo is None else memo
     source_key = _source_key(page_id.image_id, dpi_overrides)
-    before = _ParamDigests.of(page_id, sequence, end_stage, source_key)
+    before = _ParamDigests.of(page_id, sequence, end_stage, stage_list, source_key)
     image_key = (
         before.everything,
         max_size.toTuple(),
@@ -412,6 +431,7 @@ def render_thumbnail(
         page_id,
         sequence,
         end_stage,
+        stage_list,
         max_size,
         (dpi_overrides, sources),
         memo,
@@ -423,6 +443,7 @@ def render_thumbnail(
             page_id,
             sequence,
             end_stage,
+            stage_list,
             max_size,
             (dpi_overrides, sources),
             memo,
@@ -439,9 +460,10 @@ def render_thumbnail(
         (oriented_size, dpi),
         removed_halves,
         drawn_size,
+        run_order(stage_list),
     )
     # Unchanged digests mean no stage detected and nobody edited meanwhile.
-    if _ParamDigests.of(page_id, sequence, end_stage, source_key) == before:
+    if _ParamDigests.of(page_id, sequence, end_stage, stage_list, source_key) == before:
         memo.keep_image(image_key, thumbnail)
         for digest in before.detecting:
             memo.settle(digest)
@@ -465,6 +487,7 @@ def _read_written_page(
     sequence: StageSequence,
     written: WrittenOutput,
     dpi_overrides: DpiOverrides | None,
+    stage_list: Sequence[Stage],
 ) -> NDArray[np.uint8] | None:
     """Read the output file of a page that the next batch would keep.
 
@@ -485,6 +508,7 @@ def _read_written_page(
         tiff_compressions=settings.tiff_compressions,
         aggregate_mm=sequence.page_layout_filter.settings.get_aggregate_hard_size_mm(),
         measures_polarity=settings.polarity_detection.output,
+        stage_list=stage_list,
     )
     data = read_reusable(record, params_hash, written.directory, name)
     return None if data is None else decode_written_page(data)
@@ -496,6 +520,8 @@ def thumbnail_from_output_file(
     max_size: QtCore.QSize,
     written: WrittenOutput,
     dpi_overrides: DpiOverrides | None = None,
+    *,
+    stage_list: Sequence[Stage],
 ) -> QtGui.QImage | None:
     """Shrink the output file of a page that the next batch would keep.
 
@@ -509,12 +535,13 @@ def thumbnail_from_output_file(
         written (WrittenOutput): The files to choose from.
         dpi_overrides (DpiOverrides | None): Project resolutions that win over
             the image file's.
+        stage_list (Sequence[Stage]): The stages of the project, first to last.
 
     Returns:
         QtGui.QImage | None: 8-bit gray or RGB888, or None when the page must be
             rendered: its file is missing, out of date or inexact.
     """
-    pixels = _read_written_page(page_id, sequence, written, dpi_overrides)
+    pixels = _read_written_page(page_id, sequence, written, dpi_overrides, stage_list)
     if pixels is None:
         return None
     return shrink_to_thumbnail(pixels, max_size).rgbSwapped()
@@ -539,6 +566,7 @@ def _render_from_reduced_source(
     page_id: PageId,
     sequence: StageSequence,
     end_stage: FilterStage,
+    stage_list: Sequence[Stage],
     max_size: QtCore.QSize,
     origin: tuple[DpiOverrides | None, SourceCache | None],
     memo: ThumbnailMemo,
@@ -559,13 +587,13 @@ def _render_from_reduced_source(
     if digests.detecting and not memo.is_settled(digests.detecting[-1]):
         try:
             candidates += _detect_for_reduced(
-                reduced, page_id, sequence, end_stage, origin
+                reduced, page_id, sequence, end_stage, stage_list, origin
             )
         except _SourceReplacedError:
             return None
     for candidate in candidates:
         picture = _picture_from_reduced(
-            candidate, page_id, sequence, view_stage(end_stage), max_size
+            candidate, page_id, sequence, view_stage(end_stage), stage_list, max_size
         )
         if picture is not None:
             return picture, (reduced.full_size, reduced.dpi)
@@ -577,6 +605,7 @@ def _detect_for_reduced(
     page_id: PageId,
     sequence: StageSequence,
     end_stage: FilterStage,
+    stage_list: Sequence[Stage],
     origin: tuple[DpiOverrides | None, SourceCache | None],
 ) -> list[ReducedSource]:
     """Settle a page's geometry from the pixels the batch reads, if any stage asks.
@@ -608,6 +637,7 @@ def _detect_for_reduced(
         return sources.for_detection(image_id, decoded, dpi_overrides, keep=False)
 
     options = pipeline.PipelineOptions(
+        stages=tuple(stage_list),
         end_stage=end_stage,
         dpi=reduced.dpi,
         black_on_white_detection=ApplicationSettings.get_instance().polarity_detection,
@@ -623,6 +653,7 @@ def _picture_from_reduced(
     page_id: PageId,
     sequence: StageSequence,
     stage: FilterStage,
+    stage_list: Sequence[Stage],
     max_size: QtCore.QSize,
 ) -> QtGui.QImage | None:
     """Render a stage's view from a shrunk source with the stored parameters.
@@ -636,7 +667,9 @@ def _picture_from_reduced(
         reduced.full_size,
         page_id,
         sequence,
-        pipeline.PipelineOptions(end_stage=stage, dpi=reduced.dpi),
+        pipeline.PipelineOptions(
+            stages=tuple(stage_list), end_stage=stage, dpi=reduced.dpi
+        ),
         (max_size.width() * _OVERSAMPLE, max_size.height() * _OVERSAMPLE),
     )
     if rendered is None:
@@ -649,6 +682,7 @@ def _render_from_full_source(
     page_id: PageId,
     sequence: StageSequence,
     end_stage: FilterStage,
+    stage_list: Sequence[Stage],
     max_size: QtCore.QSize,
     origin: tuple[DpiOverrides | None, SourceCache | None],
     memo: ThumbnailMemo,
@@ -682,6 +716,7 @@ def _render_from_full_source(
         sequence,
         end_stage,
         dpi_overrides,
+        stage_list=stage_list,
         sources=sources,
         keep_source=False,
         pixels=shown_stage == end_stage,
@@ -698,10 +733,14 @@ def _render_from_full_source(
     picture = (
         None
         if reduced is None
-        else _picture_from_reduced(reduced, page_id, sequence, shown_stage, max_size)
+        else _picture_from_reduced(
+            reduced, page_id, sequence, shown_stage, stage_list, max_size
+        )
     )
     if picture is None:
-        options = pipeline.PipelineOptions(end_stage=shown_stage, dpi=page.resolution())
+        options = pipeline.PipelineOptions(
+            stages=tuple(stage_list), end_stage=shown_stage, dpi=page.resolution()
+        )
         view = pipeline.process_page(page.pixels, page_id, sequence, options).image
         picture = shrink_to_thumbnail(bgr_to_rgb(view), max_size)
     return picture, geometry
@@ -748,6 +787,7 @@ class _ParamDigests:
         page_id: PageId,
         sequence: StageSequence,
         end_stage: FilterStage,
+        stage_list: Sequence[Stage],
         source_key: Hashable,
     ) -> _ParamDigests:
         """Read the parameters a render of a page up to ``end_stage`` uses."""
@@ -770,17 +810,22 @@ class _ParamDigests:
                 "dependencies": set(DETECTION_SETTINGS),
                 **dict.fromkeys(KEPT_DETECTIONS, True),
             },
-            FilterStage.SELECT_CONTENT: set(DRAWING_FIELDS),
         }
+        order = run_order(stage_list)
+        running = stages_through(order, end_stage)
+        if not deskew_follows_select_content(order):
+            unseen_in[FilterStage.SELECT_CONTENT] = set(DRAWING_FIELDS)
         detecting: list[str] = []
-        for stage, params in params_of.items():
-            if stage > end_stage:
-                break
-            seen = params(page_id).model_dump_json(exclude=unseen_in.get(stage))
+        for stage in running:
+            if stage == FilterStage.FIX_ORIENTATION:
+                continue
+            seen = params_of[stage](page_id).model_dump_json(
+                exclude=unseen_in.get(stage)
+            )
             digest.update(seen.encode())
             if stage in _DETECTING_STAGES:
                 detecting.append(digest.hexdigest())
-        if end_stage >= FilterStage.PAGE_LAYOUT:
+        if FilterStage.PAGE_LAYOUT in running:
             aggregate = sequence.page_layout_filter.get_aggregate_hard_size()
             digest.update(aggregate.model_dump_json().encode())
         digest.update(str(int(end_stage)).encode())
@@ -793,14 +838,16 @@ def thumbnail_file_digest(
     end_stage: FilterStage,
     dpi_overrides: DpiOverrides | None = None,
     removed_halves: tuple[bool, bool] = (False, False),
+    stage_list: Sequence[Stage] = DEFAULT_STAGES,
 ) -> str | None:
     """Digest what a thumbnail is rendered from, for keeping it on disk.
 
     Covers each page's source file (its path, size and modification time) and
-    project resolution, every stage's parameters up to ``end_stage``, the size
-    the pages are matched to, the removed halves, the polarity detection
-    setting and :data:`THUMBNAIL_FILE_FORMAT`. Nothing in it lives only as long as
-    the session, so a thumbnail stored with it can be shown in a later session.
+    project resolution, the parameters of every stage that runs up to
+    ``end_stage``, in the order they run, the size the pages are matched to, the
+    removed halves, the polarity detection setting and
+    :data:`THUMBNAIL_FILE_FORMAT`. Nothing in it lives only as long as the
+    session, so a thumbnail stored with it can be shown in a later session.
 
     Safe to call from worker threads; settings are only read.
 
@@ -813,6 +860,7 @@ def thumbnail_file_digest(
             the image file's.
         removed_halves (tuple[bool, bool]): Whether the left and the right half
             of the image were removed from the project.
+        stage_list (Sequence[Stage]): The stages of the project, first to last.
 
     Returns:
         str | None: A hex digest, or None when a source file cannot be read,
@@ -827,7 +875,7 @@ def thumbnail_file_digest(
         source_key = _source_key(page_id.image_id, dpi_overrides)
         if source_key[-1] is None:
             return None
-        params = _ParamDigests.of(page_id, sequence, end_stage, source_key)
+        params = _ParamDigests.of(page_id, sequence, end_stage, stage_list, source_key)
         digest.update(params.everything.encode())
     return digest.hexdigest()
 
@@ -906,6 +954,8 @@ class _RenderTask(QtCore.QRunnable):
         output_memo: pipeline.OutputMemo | None = None,
         written: WrittenOutput | None = None,
         shown: NDArray[np.uint8] | None = None,
+        *,
+        stage_list: Sequence[Stage],
     ) -> None:
         super().__init__()
         self.setAutoDelete(True)
@@ -926,6 +976,7 @@ class _RenderTask(QtCore.QRunnable):
         self._output_memo = output_memo
         self._written = written
         self._shown = shown
+        self._stage_list = stage_list
         self.image: NDArray[np.uint8] | None = None
 
     def run(self) -> None:
@@ -958,7 +1009,11 @@ class _RenderTask(QtCore.QRunnable):
             metrics = record.dewarp_metrics
         try:
             pixels = _read_written_page(
-                self._page_id, self._sequence, written, self._dpi_overrides
+                self._page_id,
+                self._sequence,
+                written,
+                self._dpi_overrides,
+                self._stage_list,
             )
         except Exception as error:
             logger.exception("Cannot read the output file: {}", error)
@@ -1014,6 +1069,7 @@ class _RenderTask(QtCore.QRunnable):
                 self._sequence,
                 self._stage,
                 self._dpi_overrides,
+                stage_list=self._stage_list,
                 sources=self._sources,
                 pixels=self._pixels,
                 on_extras=self._report_extras if self._extras else None,
@@ -1143,6 +1199,8 @@ class PageRenderer(QtCore.QObject):
         tag: Hashable | None = None,
         debug: bool = False,
         written: WrittenOutput | None = None,
+        *,
+        stage_list: Sequence[Stage],
     ) -> None:
         """Start rendering a page, cancelling any render still pending.
 
@@ -1169,6 +1227,7 @@ class PageRenderer(QtCore.QObject):
             written (WrittenOutput | None): Files that may stand for the render
                 at Output. When the page's own is current, it is read instead,
                 and :attr:`written_page_found` says so. None always renders.
+            stage_list (Sequence[Stage]): The stages of the project, first to last.
         """
         memo = self._output_memo
         if stage != FilterStage.OUTPUT or debug:
@@ -1194,6 +1253,7 @@ class PageRenderer(QtCore.QObject):
             None if memo is None else memo[1],
             written,
             kept[3] if kept is not None and kept[:2] == (page_id, stage) else None,
+            stage_list=stage_list,
         )
         with self._state:
             self._task = task

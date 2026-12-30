@@ -22,6 +22,7 @@ from scantailor.core import pipeline
 from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi, ImageId, PageId
 from scantailor.core.page_source import load_page
+from scantailor.core.pipeline import DEFAULT_STAGES
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.filters.select_content import content_finder
 
@@ -134,6 +135,7 @@ def _interactive(page: PageId, stage: FilterStage) -> None:
         stage,
         sources=SourceCache(),
         pixels=stage == FilterStage.OUTPUT,
+        stage_list=DEFAULT_STAGES,
     )
 
 
@@ -191,6 +193,7 @@ def test_showing_a_stage_again_reuses_the_decoded_page_and_the_detected_content(
             FilterStage.SELECT_CONTENT,
             sources=sources,
             pixels=False,
+            stage_list=DEFAULT_STAGES,
         )
 
     first = passes.of(show)

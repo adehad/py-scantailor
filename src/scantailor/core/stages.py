@@ -11,12 +11,13 @@ without a change to Margins.
 
 :func:`plan` takes a proposed list and answers, from the declarations alone,
 whether the stages can run in that order and what a user should know about it.
+:func:`dependents` answers which stages use what given ones write.
 """
 
 import inspect
 import types
 from abc import abstractmethod
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from importlib import import_module
@@ -25,6 +26,7 @@ from typing import (
     Annotated,
     Any,
     ClassVar,
+    Final,
     Union,
     get_args,
     get_origin,
@@ -35,7 +37,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict
 
 from scantailor.core.models import OrthogonalDegrees, PageId
-from scantailor.core.page_geometry import PageFrame, PageGeometry, selection_rects
+from scantailor.core.page_geometry import PageFrame, PageGeometry, boxes_seen_in
 from scantailor.core.transformation import ImageTransformation, Rect
 from scantailor.filters.page_layout.params import Params as MarginsParams
 from scantailor.filters.select_content.params import Params as SelectContentParams
@@ -195,32 +197,14 @@ class ContentArea(Measurement):
     def seen_in(self, xform: ImageTransformation) -> tuple[Rect, Rect]:
         """Return the page box and the content box in another view.
 
-        When the view has moved since the boxes were found, a box the user drew
-        is the smallest upright one around the drawing, and a found box the
-        smallest around where it went.
-
         Args:
             xform (ImageTransformation): The transformation to that view.
 
         Returns:
-            tuple[Rect, Rect]: The page box, which is the whole view when none
-            is stored, and the content box.
+            tuple[Rect, Rect]: The page box, which is the whole view when none is
+            stored, and the content box.
         """
-        view, now = xform.resulting_rect, xform.transform
-        if np.array_equal(now, np.array(self.view)):
-            # The boxes are read as stored, also when a run that detected nothing
-            # left the view they are stored with stale.
-            return selection_rects(self.selection, view)
-        page_box = self.selection.drawn_page().seen_in(now)
-        moved = self.selection.model_copy(
-            update={
-                "content_box": self.selection.drawn_content().seen_in(now),
-                "page_box": self.selection.page_box.model_copy(
-                    update=page_box.model_dump()
-                ),
-            }
-        )
-        return selection_rects(moved.ensure_content_within_page(), view)
+        return boxes_seen_in(self.selection, np.array(self.view), xform)
 
 
 class Sheet(Transformation):
@@ -231,7 +215,7 @@ class Sheet(Transformation):
 
     label = "the margins"
     content: tuple[float, float, float, float]
-    """Left, top, width and height of the content in the view Deskew leaves."""
+    """Left, top, width and height of the content in the view Margins works in."""
     margins: MarginsParams
     shared_size_mm: tuple[float, float]
     """Width and height of the largest of the pages that are aligned together."""
@@ -250,6 +234,64 @@ class OutputPage(Pixels):
     """The page as it is written to the output folder."""
 
     label = "the output page"
+
+
+_STORED_NAMES: Final[Mapping[str, type[StageOutput]]] = {
+    "pixels": Pixels,
+    "scan": Scan,
+    "output_page": OutputPage,
+    "transformation": Transformation,
+    "turn": Turn,
+    "split_line": SplitLine,
+    "skew": Skew,
+    "sheet": Sheet,
+    "measurement": Measurement,
+    "content_area": ContentArea,
+}
+"""The part of a path in a project file that stands for each output of the host.
+
+The names are in saved projects, so one stays when its class is renamed.
+"""
+
+
+def stored_names(outputs: Iterable[type[StageOutput]]) -> tuple[str, ...]:
+    """Return what a project file calls outputs, each path once.
+
+    A path names the host types an output derives from, widest first, as in
+    ``measurement/content_area``. A type that is not the host's own ends at the
+    nearest host type. A version that lacks the last type still knows an earlier one.
+
+    Args:
+        outputs (Iterable[type[StageOutput]]): The types, as in :attr:`Stage.writes`.
+    """
+    names = {output: name for name, output in _STORED_NAMES.items()}
+    paths = (
+        "/".join(names[base] for base in reversed(output.__mro__) if base in names)
+        for output in outputs
+    )
+    return tuple(dict.fromkeys(paths))
+
+
+def outputs_named(names: Iterable[str]) -> tuple[type[StageOutput], ...]:
+    """Return the outputs that :func:`stored_names` gave these names.
+
+    Args:
+        names (Iterable[str]): The paths. Each gives the last type in it that this
+            version knows. One of an unknown kind gives :class:`StageOutput`, which
+            :func:`dependents` takes for any output.
+    """
+    return tuple(_nearest_known(name.split("/")) for name in names)
+
+
+def _nearest_known(path: Sequence[str]) -> type[StageOutput]:
+    if path[0] not in _STORED_NAMES:
+        return StageOutput
+    return next(_STORED_NAMES[part] for part in reversed(path) if part in _STORED_NAMES)
+
+
+def _host_type(output: type[StageOutput]) -> type[StageOutput]:
+    known = _STORED_NAMES.values()
+    return next(base for base in output.__mro__ if base in known)
 
 
 @dataclass(kw_only=True)
@@ -477,7 +519,8 @@ def _written(hint: object, name: str) -> tuple[type[StageOutput], ...]:
 
 
 def _output(hint: object, where: str) -> type[StageOutput]:
-    if not (isinstance(hint, type) and issubclass(hint, StageOutput)):
+    kinds = (Pixels, Transformation, Measurement)
+    if not (isinstance(hint, type) and issubclass(hint, kinds)):
         msg = f"{where} is annotated {hint}, which is neither an output nor the run"
         raise TypeError(msg)
     if not isinstance(getattr(hint, "label", None), str):
@@ -728,6 +771,60 @@ def _offering(stages: Sequence[Stage], read: Read) -> list[Stage]:
         if (read.source is None or read.source.id == stage.id)
         and _offers(stage, read.output)
     ]
+
+
+def dependents(order: Sequence[Stage], given: Collection[str]) -> dict[str, Stage]:
+    """Return the stages that use what given stages write.
+
+    A stage uses the nearest value above of each type it reads, and every
+    :class:`Transformation` above, because those place the page it works on. A stage
+    of which :func:`outputs_named` does not know what it writes counts as used by
+    every stage after it. One that uses a dependent stage is dependent too.
+
+    Args:
+        order (Sequence[Stage]): The stages in the order they run.
+        given (Collection[str]): Ids of the stages to start from.
+
+    Returns:
+        dict[str, Stage]: By the id of each dependent stage, the first given one it
+            depends on. The given stages are not among the ids.
+    """
+    origins = {stage.id: stage for stage in order if stage.id in given}
+    for index, stage in enumerate(order):
+        if stage.id in given:
+            continue
+        used = _used_by(stage, order[:index])
+        origin = next((origins[each.id] for each in used if each.id in origins), None)
+        if origin is not None:
+            origins[stage.id] = origin
+    return {id_: origin for id_, origin in origins.items() if id_ not in given}
+
+
+def _used_by(stage: Stage, above: Sequence[Stage]) -> list[Stage]:
+    """Return the stages above whose outputs reach a stage, in their order."""
+    nearest = []
+    for read in stage.reads:
+        makers = [maker for maker in above if _may_offer(maker, read)]
+        nearest += makers[-1:]
+    return [
+        maker
+        for maker in above
+        if _offers(maker, Transformation)
+        or StageOutput in maker.writes
+        or maker in nearest
+    ]
+
+
+def _may_offer(maker: Stage, read: Read) -> bool:
+    """Tell whether a stage writes what is read, as far as its types say.
+
+    A type from :func:`outputs_named` can stand for any that derives from it.
+    """
+    wanted = read.output
+    return (read.source is None or read.source.id == maker.id) and any(
+        issubclass(written, wanted) or written is _host_type(wanted)
+        for written in maker.writes
+    )
 
 
 def _broken_preferences(order: Sequence[Stage]) -> list[Finding]:

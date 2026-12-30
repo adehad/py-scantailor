@@ -40,8 +40,8 @@ autodoc_default_options = {
     "show-inheritance": True,
     "special-members": "__init__",
     "undoc-members": True,
-    # Pydantic's config dict is not part of any reader-facing API.
-    "exclude-members": "model_config",
+    # Pydantic puts these on the models, and no reader calls them.
+    "exclude-members": "model_config, model_post_init",
 }
 autodoc_inherit_docstrings = False
 # Annotations appear beside attributes and properties. The attribute_types extension

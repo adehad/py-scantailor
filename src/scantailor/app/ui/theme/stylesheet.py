@@ -352,6 +352,7 @@ QTableView#filterList:focus {{ border: 1px solid {t.accent}; }}
 QTableView#filterList::item:selected {{
     background: {text_tint(t, SELECTED_ALPHA)}; color: {t.text};
 }}
+QTableView#filterList::item:disabled {{ color: {t.text_disabled}; }}
 QTableView#filterList::item:first {{
     border-left: {SELECTED_BAR}px solid transparent;
 }}

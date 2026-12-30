@@ -2137,6 +2137,26 @@ To determine it, run batch processing at &quot;Select Content&quot; or &quot;Mar
 Um sie zu ermitteln, führen Sie die Stapelverarbeitung bei „Inhalt auswählen“ oder „Ränder“ aus.</translation>
     </message>
     <message>
+        <location filename="../app/ui/MainWindow.py" line="1773"/>
+        <source>Output is not yet possible, as the final size of pages is not yet known.
+To determine it, run batch processing at &quot;Margins&quot;.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Ausgabe ist noch nicht möglich, da die endgültige Seitengröße noch nicht bekannt ist.
+Um sie zu ermitteln, führen Sie die Stapelverarbeitung bei „Ränder“ aus.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="2543"/>
+        <source>The project does not have the stage Output.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Das Projekt enthält den Schritt „Ausgabe“ nicht.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/MainWindow.py" line="2548"/>
+        <source>The PDF was not exported.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Die PDF-Datei wurde nicht exportiert.</translation>
+    </message>
+    <message>
         <location filename="../app/ui/MainWindow.py" line="1538"/>
         <source>Unnamed</source>
         <translation>Unbenannt</translation>
@@ -3343,6 +3363,21 @@ Sie sollten sie aus dem Projekt entfernen.</translation>
         <source>A batch to black and white output decodes each scan once instead of twice. It keeps a gray copy of about 9 MB for a 300 dpi page in the temporary folder until the batch ends.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Eine Stapelverarbeitung mit Schwarzweiß-Ausgabe dekodiert jeden Scan nur einmal statt zweimal. Bis zum Ende der Stapelverarbeitung liegt eine Graukopie von etwa 9 MB je Seite mit 300 dpi im temporären Ordner.</translation>
+    </message>
+</context>
+<context>
+    <name>StageListModel</name>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="145"/>
+        <source>This stage waits for &quot;{stage}&quot;, which this version does not have.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Dieser Schritt wartet auf „{stage}“. Diesen Schritt gibt es in dieser Version nicht.</translation>
+    </message>
+    <message>
+        <location filename="../app/ui/widgets/stage_list_view.py" line="151"/>
+        <source>This version cannot run this stage. Its settings stay in the project.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>Diese Version kann diesen Schritt nicht ausführen. Seine Einstellungen bleiben im Projekt.</translation>
     </message>
 </context>
 <context>

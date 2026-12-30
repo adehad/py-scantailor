@@ -116,7 +116,12 @@ from scantailor.filters.select_content.content_box_finder import (
 from scantailor.imageproc.filters import bgr_to_gray
 from scantailor.imageproc.packed_mask import PackedMask
 
-from .stage_sequence import FilterStage, StageSequence
+from .stage_sequence import (
+    FilterStage,
+    StageSequence,
+    stages_above,
+    stages_through,
+)
 
 DETECTION_DPI = 300.0
 """The finest resolution any detection step reads.
@@ -356,8 +361,7 @@ class PipelineOptions:
     @property
     def running(self) -> list[FilterStage]:
         """The stages of :attr:`order` up to :attr:`end_stage`."""
-        order, end = self.order, self.end_stage
-        return order[: _position(order, end) + (end in order)]
+        return list(stages_through(self.order, self.end_stage))
 
 
 class _PageState:
@@ -972,10 +976,10 @@ def render_from_reduced_source(
     Raises:
         ValueError: If ``options.end_stage`` is Output.
     """
-    if options.end_stage >= FilterStage.OUTPUT:
+    running = checked_stages([page_id], sequence, options)
+    if FilterStage.OUTPUT in running:
         msg = "a reduced source cannot render the Output stage"
         raise ValueError(msg)
-    running = checked_stages([page_id], sequence, options)
     orientation = sequence.fix_orientation_filter
     oriented, rotation = source, 0
     if FilterStage.FIX_ORIENTATION in running:
@@ -1043,17 +1047,6 @@ def _resample_reduced(
     return result, full_size
 
 
-def _position(order: Sequence[FilterStage], stage: FilterStage) -> int:
-    """Return the index of a stage in a list.
-
-    A stage the list leaves out takes the index of the first listed stage that
-    the built-in order puts after it, or the list's length when there is none.
-    """
-    if stage in order:
-        return order.index(stage)
-    return next((i for i, listed in enumerate(order) if listed > stage), len(order))
-
-
 def checked_stages(
     pages: Iterable[PageId], sequence: StageSequence, options: PipelineOptions
 ) -> list[FilterStage]:
@@ -1074,7 +1067,7 @@ def checked_stages(
     turned = sum(map(orientation.turns_or_trims, {page.image_id for page in pages}))
     refusals = plan(options.stages, turned_scans=turned).refusals
     if refusals:
-        raise StageListError(". ".join(refusal.message for refusal in refusals))
+        raise StageListError(" ".join(f"{refusal.message}." for refusal in refusals))
     return options.running
 
 
@@ -1117,8 +1110,8 @@ def _run_stages(
     """
     running = checked_stages([page_id], sequence, options)
     # ``running`` may end above the start stage and then says nothing of its place.
-    first_detecting = _position(options.order, detect_from)
-    first_reported = _position(options.order, options.start_stage)
+    first_detecting = len(stages_above(options.order, detect_from))
+    first_reported = len(stages_above(options.order, options.start_stage))
     # The stages that only detect read the gray alone; a rendered view and
     # Output read the colour source.
     only_detects = not render and FilterStage.OUTPUT not in running
@@ -1289,7 +1282,7 @@ def _process_stage(
 
 def _listed(stage: FilterStage, options: PipelineOptions) -> Stage:
     """Return the listed stage that a built-in stage's number stands for."""
-    return next(each for each in options.stages if _BUILT_IN[each.id] == stage)
+    return next(each for each in options.stages if FILTER_STAGES[each.id] == stage)
 
 
 def _turn_pixels(state: _PageState, turn: Turn, options: PipelineOptions) -> None:
@@ -1845,7 +1838,7 @@ def output(
 DEFAULT_STAGES = (fix_orientation, split_pages, deskew, select_content, margins, output)
 """The built-in stages in the order a new project runs them."""
 
-_BUILT_IN = {
+FILTER_STAGES = {
     declared.id: stage
     for declared, stage in zip(DEFAULT_STAGES, FilterStage, strict=True)
 }
@@ -1856,12 +1849,30 @@ _BUILT_IN = {
 """
 
 
+def in_run_order(stage_list: Sequence[Stage]) -> list[Stage]:
+    """Return the stages of a list in the order they run.
+
+    Margins listed above Deskew runs just after it, because the sheet is laid
+    out in the view Deskew leaves.
+
+    Args:
+        stage_list (Sequence[Stage]): The stages, first to last. They need not be
+            ones the pipeline can run.
+    """
+    order = list(stage_list)
+    ids = [stage.id for stage in order]
+    if margins.id in ids and deskew.id in ids[ids.index(margins.id) :]:
+        moved = order.pop(ids.index(margins.id))
+        ids.remove(margins.id)
+        order.insert(ids.index(deskew.id) + 1, moved)
+    return order
+
+
 def run_order(stage_list: Sequence[Stage]) -> list[FilterStage]:
     """Return the built-in stages a stage list names, in the order they run.
 
-    Margins listed above Deskew runs just after it, because the sheet is laid
-    out in the view Deskew leaves. Lists with the same run order give the same
-    pages.
+    That is the order of :func:`in_run_order`. Lists with the same run order give
+    the same pages.
 
     Args:
         stage_list (Sequence[Stage]): The stages, first to last.
@@ -1876,12 +1887,7 @@ def run_order(stage_list: Sequence[Stage]) -> list[FilterStage]:
     if unknown:
         msg = f"the pipeline cannot run {', '.join(unknown)}"
         raise StageListError(msg)
-    order = [_BUILT_IN[stage.id] for stage in stage_list]
-    margins, deskew = FilterStage.PAGE_LAYOUT, FilterStage.DESKEW
-    if margins in order and deskew in order[order.index(margins) :]:
-        order.remove(margins)
-        order.insert(order.index(deskew) + 1, margins)
-    return order
+    return [FILTER_STAGES[stage.id] for stage in in_run_order(stage_list)]
 
 
 def _settled_polarity(
@@ -2206,7 +2212,7 @@ def detect_geometry(
     end_stage = options.end_stage
     if end_stage == FilterStage.OUTPUT:
         order = checked_stages([page_id], sequence, options)
-        measuring = order[: _position(order, FilterStage.OUTPUT)]
+        measuring = stages_above(order, FilterStage.OUTPUT)
         if not measuring:
             return None
         end_stage = measuring[-1]

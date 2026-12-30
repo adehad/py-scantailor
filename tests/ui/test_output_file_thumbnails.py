@@ -26,6 +26,7 @@ from scantailor.core.batch import BatchEvent, BatchResult, PageDone, run_batch
 from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi, ImageId, PageId
 from scantailor.core.page_source import dpi_overrides_of
+from scantailor.core.pipeline import DEFAULT_STAGES
 from scantailor.core.settings import (
     ApplicationSettings,
     BlackOnWhiteDetection,
@@ -61,7 +62,9 @@ class _Batch:
         return self.written.directory / self.written.names[self.page]
 
     def from_file(self) -> QtGui.QImage | None:
-        return thumbnail_from_output_file(self.page, self.stages, BOX, self.written)
+        return thumbnail_from_output_file(
+            self.page, self.stages, BOX, self.written, stage_list=DEFAULT_STAGES
+        )
 
 
 @pytest.fixture
@@ -170,7 +173,9 @@ def test_the_file_and_its_thumbnail_equal_the_render(make_batch, options):
     assert thumbnail is not None
     rendered = render_thumbnail(batch.page, batch.stages, FilterStage.OUTPUT, BOX)
     assert np.array_equal(_pixels(thumbnail), _pixels(rendered))
-    in_full = _read_written_page(batch.page, batch.stages, batch.written, None)
+    in_full = _read_written_page(
+        batch.page, batch.stages, batch.written, None, DEFAULT_STAGES
+    )
     assert in_full is not None
     assert np.array_equal(
         bgr_to_rgb(in_full),
