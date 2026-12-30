@@ -23,30 +23,11 @@ from scantailor.core.transformation import ImageTransformation
 from scantailor.filters.page_split.layout_type import LayoutType
 from scantailor.filters.select_content.content_box import ContentBox, PageBox
 from tests.core.dark_pages import printed_page
+from tests.core.stage_lists import CONTENT_FIRST, MARGINS_FIRST, without
 
 PAGE = PageId(image_id=ImageId(file_path=Path("stage_list.png")))
 SCAN = printed_page(angle=2.0)
 SCAN.flags.writeable = False
-CONTENT_FIRST = (
-    pipeline.fix_orientation,
-    pipeline.split_pages,
-    pipeline.select_content,
-    pipeline.deskew,
-    pipeline.margins,
-    pipeline.output,
-)
-MARGINS_FIRST = (
-    pipeline.fix_orientation,
-    pipeline.split_pages,
-    pipeline.select_content,
-    pipeline.margins,
-    pipeline.deskew,
-    pipeline.output,
-)
-
-
-def _without(*dropped: stages.Stage) -> tuple[stages.Stage, ...]:
-    return tuple(stage for stage in pipeline.DEFAULT_STAGES if stage not in dropped)
 
 
 def _run(
@@ -90,12 +71,12 @@ def test_a_turned_page_does_not_run_without_fix_orientation():
     )
 
     with pytest.raises(ValueError, match="Rotated or trimmed scans: 1"):
-        _run(_without(pipeline.fix_orientation), sequence)
+        _run(without(pipeline.fix_orientation), sequence)
 
 
 @pytest.mark.parametrize(
     "order",
-    [CONTENT_FIRST, MARGINS_FIRST, _without(pipeline.margins)],
+    [CONTENT_FIRST, MARGINS_FIRST, without(pipeline.margins)],
     ids=["content first", "margins first", "no margins"],
 )
 def test_a_page_is_resampled_once_whatever_the_order(monkeypatch, order):
@@ -142,7 +123,7 @@ def test_a_batch_detects_the_skew_of_a_page_whose_deskew_is_below_margins():
 
 
 def test_an_unturned_page_comes_out_the_same_without_fix_orientation():
-    result = _run(_without(pipeline.fix_orientation))
+    result = _run(without(pipeline.fix_orientation))
 
     assert FilterStage.FIX_ORIENTATION not in result.stages_completed
     np.testing.assert_array_equal(result.image, _run(pipeline.DEFAULT_STAGES).image)
@@ -153,7 +134,7 @@ def test_a_dropped_deskew_leaves_its_stored_angle_unapplied():
     sequence.deskew_filter.set_manual_angle(PAGE, 2.0)
 
     result = _run(
-        _without(pipeline.deskew), sequence, end_stage=FilterStage.SELECT_CONTENT
+        without(pipeline.deskew), sequence, end_stage=FilterStage.SELECT_CONTENT
     )
 
     assert result.transformation.post_rotation == 0.0
@@ -167,7 +148,7 @@ def test_without_select_content_the_whole_page_is_the_content():
     )
 
     result = _run(
-        _without(pipeline.select_content),
+        without(pipeline.select_content),
         sequence,
         end_stage=FilterStage.PAGE_LAYOUT,
         render_image=False,
@@ -189,7 +170,7 @@ def test_without_margins_output_keeps_the_page_and_whitens_outside_the_content()
         PAGE, ContentBox(x=50, y=50, width=300, height=200)
     )
 
-    result = _run(_without(pipeline.margins), sequence, scan)
+    result = _run(without(pipeline.margins), sequence, scan)
 
     scale = result.dpi.horizontal / 300
     assert result.image.shape == (round(600 * scale), round(400 * scale))
@@ -199,7 +180,7 @@ def test_without_margins_output_keeps_the_page_and_whitens_outside_the_content()
 
 
 def test_without_output_the_run_ends_with_the_laid_out_page():
-    result = _run(_without(pipeline.output))
+    result = _run(without(pipeline.output))
 
     assert result.stages_completed == list(FilterStage)[:-1]
     assert result.dpi is None
@@ -214,7 +195,7 @@ def test_a_view_from_a_reduced_source_leaves_out_a_dropped_stage():
     height, width = SCAN.shape
     options = PipelineOptions(
         dpi=300.0,
-        stages=_without(pipeline.deskew),
+        stages=without(pipeline.deskew),
         end_stage=FilterStage.SELECT_CONTENT,
     )
 
@@ -294,10 +275,10 @@ def test_a_run_to_margins_lays_the_sheet_out_after_a_deskew_listed_below_it():
     [
         CONTENT_FIRST,
         MARGINS_FIRST,
-        _without(pipeline.split_pages),
-        _without(pipeline.deskew),
-        _without(pipeline.select_content),
-        _without(pipeline.margins),
+        without(pipeline.split_pages),
+        without(pipeline.deskew),
+        without(pipeline.select_content),
+        without(pipeline.margins),
     ],
     ids=lambda order: "+".join(stage.id for stage in order),
 )
@@ -330,7 +311,7 @@ def test_a_stage_the_pipeline_cannot_run_is_named():
 
 def test_a_left_out_start_stage_reports_from_the_next_listed_stage():
     result = _run(
-        _without(pipeline.deskew),
+        without(pipeline.deskew),
         start_stage=FilterStage.DESKEW,
         end_stage=FilterStage.PAGE_LAYOUT,
         render_image=False,
@@ -373,7 +354,7 @@ def test_a_batch_without_margins_has_no_geometry_pass(monkeypatch):
     )
     options = PipelineOptions(
         dpi=300.0,
-        stages=_without(pipeline.margins, pipeline.output),
+        stages=without(pipeline.margins, pipeline.output),
         end_stage=FilterStage.OUTPUT,
         render_image=False,
     )
@@ -411,7 +392,7 @@ def test_a_batch_checks_the_list_for_every_page_before_it_stores_anything():
     sequence.fix_orientation_filter.set_rotation(
         turned.image_id, OrthogonalRotation(degrees=90)
     )
-    options = PipelineOptions(dpi=300.0, stages=_without(pipeline.fix_orientation))
+    options = PipelineOptions(dpi=300.0, stages=without(pipeline.fix_orientation))
 
     with pytest.raises(ValueError, match="Rotated or trimmed scans: 1"):
         process_batch([(SCAN, PAGE), (SCAN, turned)], sequence, options)

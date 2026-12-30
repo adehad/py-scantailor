@@ -24,15 +24,11 @@ from scantailor.filters.select_content.content_box import ContentBox, PageBox
 from scantailor.filters.select_content.detection import ContentDetectionMode
 from scantailor.filters.select_content.params import Params as SelectContentParams
 from tests.core.dark_pages import printed_page
+from tests.core.stage_lists import CONTENT_FIRST, without
 
 SCAN = printed_page(angle=2.0)
 HEIGHT, WIDTH = SCAN.shape
-CONTENT_FIRST = tuple(pipeline.DEFAULT_STAGES[i] for i in (0, 1, 3, 2, 4, 5))
 DRAWN = ContentBox(x=150, y=200, width=600, height=900)
-
-
-def _without(dropped: Stage) -> tuple[Stage, ...]:
-    return tuple(stage for stage in pipeline.DEFAULT_STAGES if stage != dropped)
 
 
 def _entries(stage_list: tuple[Stage, ...]) -> list[StageListEntry]:
@@ -63,7 +59,7 @@ def _run(
 
 @pytest.mark.parametrize(
     "stage_list",
-    [CONTENT_FIRST, _without(pipeline.deskew), _without(pipeline.select_content)],
+    [CONTENT_FIRST, without(pipeline.deskew), without(pipeline.select_content)],
     ids=["content first", "no deskew", "no select content"],
 )
 def test_the_size_worked_out_from_stored_numbers_is_the_one_a_run_measures(stage_list):
@@ -219,7 +215,7 @@ def test_a_box_of_an_image_without_a_size_stays_put_or_stops_the_change(
 
 
 def test_a_wide_scan_keeps_its_page_count_and_split_without_split_pages():
-    project = _project(_without(pipeline.split_pages), "a.png", width=2 * WIDTH)
+    project = _project(without(pipeline.split_pages), "a.png", width=2 * WIDTH)
     (page,) = project.get_pages()
     stages = StageSequence()
     split = stages.page_split_filter

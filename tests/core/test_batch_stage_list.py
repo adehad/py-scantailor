@@ -26,28 +26,9 @@ from scantailor.filters.page_layout.alignment import Alignment
 from scantailor.filters.page_layout.params import ContentSize
 from tests.core.dark_pages import printed_page
 from tests.core.inline_pool import InlinePool
+from tests.core.stage_lists import CONTENT_FIRST, MARGINS_FIRST, without
 
-CONTENT_FIRST = (
-    pipeline.fix_orientation,
-    pipeline.split_pages,
-    pipeline.select_content,
-    pipeline.deskew,
-    pipeline.margins,
-    pipeline.output,
-)
-MARGINS_FIRST = (
-    pipeline.fix_orientation,
-    pipeline.split_pages,
-    pipeline.select_content,
-    pipeline.margins,
-    pipeline.deskew,
-    pipeline.output,
-)
 SCANS = (printed_page(angle=2.0), printed_page(900, 1200, angle=-1.5, seed=3))
-
-
-def _without(*dropped: stages.Stage) -> tuple[stages.Stage, ...]:
-    return tuple(stage for stage in pipeline.DEFAULT_STAGES if stage not in dropped)
 
 
 @pytest.fixture
@@ -124,7 +105,7 @@ def test_the_turned_scans_of_the_batch_keep_fix_orientation_in_the_list(
             sequence,
             pages,
             tmp_path / "out",
-            stage_list=_without(pipeline.fix_orientation),
+            stage_list=without(pipeline.fix_orientation),
         )
 
 
@@ -133,8 +114,8 @@ def test_the_turned_scans_of_the_batch_keep_fix_orientation_in_the_list(
     [
         CONTENT_FIRST,
         MARGINS_FIRST,
-        _without(pipeline.deskew),
-        _without(pipeline.fix_orientation),
+        without(pipeline.deskew),
+        without(pipeline.fix_orientation),
     ],
     ids=["content first", "margins first", "no deskew", "no orientation"],
 )
@@ -189,7 +170,7 @@ def test_without_split_pages_no_scan_is_split(pages, tmp_path):
     result = _batch(
         pages[:1],
         tmp_path / "out",
-        _without(pipeline.split_pages),
+        without(pipeline.split_pages),
         page_lister=Unasked(),
     )
 
@@ -197,7 +178,7 @@ def test_without_split_pages_no_scan_is_split(pages, tmp_path):
 
 
 def test_a_list_without_output_writes_no_file(pages, tmp_path):
-    result = _batch(pages[:1], tmp_path / "out", _without(pipeline.output))
+    result = _batch(pages[:1], tmp_path / "out", without(pipeline.output))
 
     assert result.detected == pages[:1]
     assert result.written == {}
@@ -229,7 +210,7 @@ def test_a_page_is_priced_without_its_stored_layout_when_margins_is_dropped(
         ),
     )
 
-    price = largest_page_bytes(stored, [page], stage_list=_without(pipeline.margins))
+    price = largest_page_bytes(stored, [page], stage_list=without(pipeline.margins))
 
     assert price == largest_page_bytes(plain, [page])
 
@@ -251,7 +232,7 @@ def test_a_page_is_priced_as_its_whole_scan_when_split_pages_is_dropped(tmp_path
 
     as_a_half = largest_page_bytes(sequence, [left])
     whole = largest_page_bytes(
-        sequence, [left], stage_list=_without(pipeline.split_pages)
+        sequence, [left], stage_list=without(pipeline.split_pages)
     )
 
     assert whole > 1.5 * as_a_half
@@ -263,7 +244,7 @@ def test_the_sheet_a_detected_angle_enlarges_is_priced_before_the_render(
     path = tmp_path / "tilted.tif"
     write_image(path, printed_page(600, 800, angle=6.0), Dpi.uniform(300))
     page = PageId(image_id=ImageId(file_path=path))
-    sequence, order = StageSequence(), _without(pipeline.select_content)
+    sequence, order = StageSequence(), without(pipeline.select_content)
     prices = []
     monkeypatch.setattr(
         "scantailor.core.batch.memory_worker_limit",

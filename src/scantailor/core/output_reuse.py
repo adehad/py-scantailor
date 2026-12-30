@@ -45,7 +45,7 @@ OUTPUT_FILES_LOCK = threading.Lock()
 Windows refuses to rename or delete a file that another thread has open.
 """
 
-_VIEW_ONLY_DEFAULTS = frozenset({"page_layout_middle_rect_shown", "page_layout_guides"})
+VIEW_ONLY_DEFAULTS = frozenset({"page_layout_middle_rect_shown", "page_layout_guides"})
 """Stage-wide values that only steer the interactive view, never a page's pixels."""
 
 _DEFAULTS_COUNTED_PER_PAGE = frozenset(
@@ -120,7 +120,7 @@ def output_params_hash(
     defaults = {
         key: value
         for key, value in collect_stage_defaults(stages).items()
-        if key not in _VIEW_ONLY_DEFAULTS | _DEFAULTS_COUNTED_PER_PAGE
+        if key not in VIEW_ONLY_DEFAULTS | _DEFAULTS_COUNTED_PER_PAGE
         and _STAGE_OF_DEFAULT.get(key, FilterStage.OUTPUT) in order
     }
     params = collect_effective_stage_params(stages, [page])
