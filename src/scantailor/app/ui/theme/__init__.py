@@ -176,6 +176,9 @@ class _ThemeController(QtCore.QObject):
                 accent_hover=hover == ACCENT,
             )
         )
+        # Windows has fonts of its own for menus, tooltips and item views. Qt brings
+        # them back with the stylesheet, and drops them when the font is set again.
+        self._app.setFont(self._app.font())
         return scheme
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
