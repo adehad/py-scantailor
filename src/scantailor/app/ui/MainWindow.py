@@ -3,7 +3,7 @@
 import contextlib
 import enum
 import pathlib
-from collections.abc import Callable, Collection, Hashable, Iterable
+from collections.abc import Callable, Collection, Hashable, Iterable, Iterator
 from dataclasses import replace
 from typing import Any, cast
 
@@ -1367,8 +1367,7 @@ class MainWindowManager:
         if previous == FilterStage.FIX_ORIENTATION < new:
             changed = propagation.propagate_page_orientations(project, self.stages)
             if changed:
-                self.modified = True
-                self._refresh_page_list()
+                self._list_pages_of_new_counts(project)
         if previous <= FilterStage.SELECT_CONTENT < new:
             propagation.propagate_content_boxes(project, self.stages)
             self._invalidate_thumbnails()
@@ -1411,9 +1410,39 @@ class MainWindowManager:
             return False
         if not propagation.adopt_stored_page_counts(project, self.stages, images):
             return False
-        self.modified = True
-        self._refresh_page_list()
+        self._list_pages_of_new_counts(project)
         return True
+
+    def _list_pages_of_new_counts(self, project: Project) -> None:
+        """Show the page list after images got another number of pages.
+
+        Args:
+            project (Project): The open project.
+        """
+        self.modified = True
+        with self._renders_stopped():
+            # One that ran during the change may have measured a page that left.
+            propagation.forget_measured_sizes(self.stages, project.get_unlisted_pages())
+            self._refresh_page_list()
+
+    @contextlib.contextmanager
+    def _renders_stopped(self) -> Iterator[None]:
+        """Stop rendering pages while the page list changes, and resume after it.
+
+        A render stores the size it measures on its page. A page that has left the
+        list must not get one, as it would count for the size the others share.
+        """
+        interrupted = self._render_pending
+        if interrupted:
+            self._cancel_render()
+        self.renderer.wait_for_done()
+        self.thumbnails.model.stop_renders()
+        try:
+            yield
+        finally:
+            self.thumbnails.invalidate()
+            if interrupted and not self._render_pending:
+                self._request_render(visit=True)
 
     def _update_auto_save_timer(self) -> None:
         """Start the auto-save countdown unless it is already running."""
@@ -1456,8 +1485,7 @@ class MainWindowManager:
         if project is not None and propagation.set_page_count(
             project, self.stages, image_id, count
         ):
-            self.modified = True
-            self._refresh_page_list()
+            self._list_pages_of_new_counts(project)
             if self._remember_aggregate_size():
                 self._on_aggregate_size_changed()
 
@@ -2136,7 +2164,7 @@ class MainWindowManager:
                 if self.project is not None and propagation.adopt_requested_page_counts(
                     self.project, stages, images
                 ):
-                    self._refresh_page_list()
+                    self._list_pages_of_new_counts(self.project)
             case FilterStage.DESKEW:
                 propagation.apply_deskew(
                     stages, source, targets, apply_deskew=deskew, apply_oblique=oblique
@@ -3076,25 +3104,26 @@ class MainWindowManager:
         pages_before = self.pages()
         sources = [info.id.file_path for info in project.images]
         project.register_output_file_labels()
-        removed = project.remove_pages(doomed)
-        if not removed:
-            return
-        self.thumbnails.model.cache.remove_from_disk(removed)
-        if erase_output:
-            erase_output_files(
-                removed,
-                project.output_directory,
-                pages_before,
-                project.layout_direction,
-                keep=sources,
-                file_labels=project.output_file_label_map(),
-            )
-        propagation.forget_measured_sizes(self.stages, removed)
-        self._refresh_dpi_overrides()
-        self.modified = True
-        self._refresh_page_list(survivor)
-        if self._remember_aggregate_size():
-            self._on_aggregate_size_changed()
+        with self._renders_stopped():
+            removed = project.remove_pages(doomed)
+            if not removed:
+                return
+            self.thumbnails.model.cache.remove_from_disk(removed)
+            if erase_output:
+                erase_output_files(
+                    removed,
+                    project.output_directory,
+                    pages_before,
+                    project.layout_direction,
+                    keep=sources,
+                    file_labels=project.output_file_label_map(),
+                )
+            propagation.forget_measured_sizes(self.stages, removed)
+            self._refresh_dpi_overrides()
+            self.modified = True
+            self._refresh_page_list(survivor)
+            if self._remember_aggregate_size():
+                self._on_aggregate_size_changed()
 
     def _page_to_select_after_removal(self, doomed: set[PageId]) -> PageId | None:
         """Pick the page to show once ``doomed`` are gone.

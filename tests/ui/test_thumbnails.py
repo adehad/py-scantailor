@@ -824,6 +824,50 @@ def test_queued_renders_of_a_stage_that_is_no_longer_shown_are_skipped(
     assert [stage for _page, stage in calls] == ["page_split"]
 
 
+def test_stopping_drops_the_queued_renders_which_can_then_be_asked_for_again(
+    qtbot: QtBot,
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> None:
+    from scantailor.app.ui.thumbnails.model import ThumbnailModel
+
+    started, release = threading.Event(), threading.Event()
+    request.addfinalizer(release.set)
+    calls: list[PageId] = []
+
+    def blocking(page: PageId, _stage: str, _size: PictureSize) -> QImage:
+        calls.append(page)
+        started.set()
+        release.wait()
+        return QImage(40, 60, QImage.Format.Format_RGB32)
+
+    model = ThumbnailModel(blocking, thread_count=1)
+    model.set_project(project)
+
+    def ask_for_all() -> None:
+        for row in range(model.rowCount()):
+            model.data(model.index(row), Qt.ItemDataRole.DecorationRole)
+
+    ask_for_all()
+    assert started.wait(5)
+    wait = model._pool.waitForDone
+    monkeypatch.setattr(
+        model._pool, "waitForDone", lambda *args: release.set() or wait(*args)
+    )
+
+    model.stop_renders()
+    first, *queued = model.pages()
+    assert queued
+    assert calls == [first]
+
+    flush_events()
+    ask_for_all()
+    model.wait_for_idle()
+    flush_events()
+    assert calls == [first, *queued]
+
+
 class TestImageList:
     """At the stages that work on whole images, a spread has one thumbnail."""
 
