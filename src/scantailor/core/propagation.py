@@ -693,12 +693,7 @@ def record_box_views(
     settings = stages.select_content_filter.settings
     unread: dict[ImageId, tuple[FilterStage, ...]] = {}
     for info in project.images:
-        viewless = {
-            page: params
-            for page in _sub_pages_of(info)
-            if not (params := settings.get_params(page)).dependencies.view_transform
-            and not (params.content_box.is_empty() and params.page_box.is_empty())
-        }
+        viewless = boxes_without_view(info, stages)
         if not viewless:
             continue
         placed_under = stages.unread_images.get(info.id, tuple(order))
@@ -712,6 +707,24 @@ def record_box_views(
                 page, params, params.in_view(view.transform.tolist())
             )
     return unread
+
+
+def boxes_without_view(
+    info: ImageInfo, stages: StageSequence
+) -> dict[PageId, SelectContentParams]:
+    """Return the Select Content settings with a box that says no view.
+
+    Args:
+        info (ImageInfo): The image, whose halves are all looked at.
+        stages (StageSequence): Supplies the settings.
+    """
+    settings = stages.select_content_filter.settings
+    return {
+        page: params
+        for page in _sub_pages_of(info)
+        if not (params := settings.get_params(page)).dependencies.view_transform
+        and not (params.content_box.is_empty() and params.page_box.is_empty())
+    }
 
 
 def _has_size(project: Project, info: ImageInfo, *, may_read: bool) -> bool:

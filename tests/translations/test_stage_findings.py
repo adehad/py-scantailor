@@ -23,6 +23,7 @@ def _source_texts() -> set[str]:
         *stage_findings._WORDS.values(),
         *(output.label for stage in DEFAULT_STAGES for output in stage.writes),
         *(read.output.label for stage in DEFAULT_STAGES for read in stage.reads),
+        *(stage.left_out for stage in DEFAULT_STAGES),
         *(each.reason for stage in DEFAULT_STAGES for each in stage.prefers),
     }
 

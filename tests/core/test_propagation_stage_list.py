@@ -17,7 +17,7 @@ from scantailor.core.propagation import (
     propagate_page_orientations,
 )
 from scantailor.core.stage_findings import StageListError
-from scantailor.core.stage_list import change_stage_list, store_settings
+from scantailor.core.stage_list import change_stage_list
 from scantailor.core.stage_sequence import FilterStage, StageSequence
 from scantailor.core.stages import Stage
 from scantailor.filters.select_content.content_box import ContentBox, PageBox
@@ -216,23 +216,6 @@ def test_a_box_of_an_image_without_a_size_stays_put_or_stops_the_change(
     _run(page, stages, CONTENT_FIRST, FilterStage.SELECT_CONTENT)
     _run(page, stages, pipeline.DEFAULT_STAGES, FilterStage.SELECT_CONTENT)
     assert selection.get_params(page).content_box == DRAWN
-
-
-def test_a_drawn_box_without_a_view_gets_none_when_a_newer_deskew_is_listed():
-    project = _project(pipeline.DEFAULT_STAGES, "a.png")
-    project.stages[2] = StageListEntry(id=pipeline.deskew.id, version=2)
-    (page,) = project.get_pages()
-    stages = StageSequence()
-    selection = stages.select_content_filter
-    imported = SelectContentParams(
-        content_box=DRAWN, content_detection_mode=ContentDetectionMode.MANUAL
-    )
-    selection.set_params(page, imported)
-
-    change_stage_list(project, stages, _entries(CONTENT_FIRST))
-    store_settings(project, stages)
-
-    assert selection.get_params(page) == imported
 
 
 def test_a_wide_scan_keeps_its_page_count_and_split_without_split_pages():

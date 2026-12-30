@@ -24,6 +24,8 @@ class Effect(Enum):
     """The list runs, but gives a worse result."""
     NOTE = auto()
     """The list runs and the result is as good, but a user may expect another order."""
+    LOST = auto()
+    """The pages lose what a stage did for them, as a change takes it out."""
 
 
 class Rule(Enum):
@@ -63,15 +65,21 @@ class Rule(Enum):
     """The project does not list it."""
     BOX_WOULD_MOVE = auto()
     """The one scan in :attr:`Finding.scans` cannot be read, so its boxes would move."""
+    BOXES_OF_UNKNOWN_VIEW = auto()
+    """This version cannot read what it did to :attr:`Finding.scans`, so their boxes
+    would move."""
     BETTER_BELOW = auto()
     """It is above the other stage. :attr:`Finding.detail` says what that costs."""
     RUNS_LATER = auto()
     """It is listed above the other stage, and runs after it."""
+    LEFT_OUT = auto()
+    """A change takes it out. :attr:`Finding.detail` says what the pages lose."""
 
 
 _EFFECTS: Final = {
     Rule.BETTER_BELOW: Effect.WORSE,
     Rule.RUNS_LATER: Effect.NOTE,
+    Rule.LEFT_OUT: Effect.LOST,
 }
 
 
@@ -190,10 +198,16 @@ _WORDS: Final[dict[Rule, str]] = {
         "StageFinding",
         'The scan "{scan}" cannot be read, so its content boxes would move.',
     ),
+    Rule.BOXES_OF_UNKNOWN_VIEW: QT_TRANSLATE_NOOP(
+        "StageFinding",
+        "Scans whose content boxes would move: {count}. This version cannot read "
+        "the settings of {stage}, which the place of a box depends on.",
+    ),
     Rule.BETTER_BELOW: QT_TRANSLATE_NOOP(
         "StageFinding", "{stage} is above {other}. {detail}"
     ),
     Rule.RUNS_LATER: QT_TRANSLATE_NOOP("StageFinding", "{stage} runs after {other}."),
+    Rule.LEFT_OUT: QT_TRANSLATE_NOOP("StageFinding", "{stage} is left out. {detail}"),
 }
 
 
@@ -211,11 +225,13 @@ def in_words(
         name_of (Callable[[StageName], str]): Gives the name of a stage in it.
     """
     return " ".join(
-        translate(_WORDS[finding.rule]).format(
+        translate(_WORDS[finding.rule])
+        .format(
             **dict(zip(("stage", "other"), map(name_of, finding.stages), strict=False)),
             detail=translate(finding.detail) if finding.detail else "",
             count=len(finding.scans),
             scan=finding.scans[0].file_path.name if finding.scans else "",
         )
+        .rstrip()
         for finding in findings
     )

@@ -22,11 +22,13 @@ from scantailor.core.pipeline import (
 from scantailor.core.project import Project, StageListEntry, StageParamsEntry
 from scantailor.core.project_migrations import STAGE_PARAMS_KEYS
 from scantailor.core.propagation import (
+    boxes_without_view,
     forget_measured_sizes,
     propagate_content_boxes,
     record_box_views,
 )
 from scantailor.core.stage_findings import (
+    Effect,
     Finding,
     Rule,
     StageListError,
@@ -47,7 +49,7 @@ from scantailor.core.stage_sequence import (
 )
 from scantailor.core.stages import (
     PageRun,
-    Scope,
+    Plan,
     Stage,
     StageOutput,
     dependents,
@@ -123,7 +125,7 @@ class StageList:
             project (Project): The project.
             stages (StageSequence): The project's settings.
         """
-        rows = tuple(_listed_stages(project))
+        rows = tuple(_listed_stages(project.stages))
         runnable = tuple(row.stage for row in rows if row.stage and row.runs)
         if rows and not runnable:
             missing = [row.named for row in rows if row.stage is None]
@@ -185,6 +187,75 @@ class StageList:
         return next(kept, max(here.values(), default=0))
 
 
+def propose_stage_list(
+    project: Project, stages: StageSequence, entries: Sequence[StageListEntry]
+) -> Plan:
+    """Tell what a change to another stage list would bring, without making it.
+
+    Only what the change brings is in it: a refusal or a warning that the project's
+    list has already is not. Stages that this version cannot run are checked by what
+    the project says of them. :func:`change_stage_list` can still fail, as only the
+    change itself reads image files.
+
+    Args:
+        project (Project): The project.
+        stages (StageSequence): The project's settings.
+        entries (Sequence[StageListEntry]): The proposed list, first to last.
+    """
+    turned = _turned_scans(project, stages)
+    known = {_problem(each) for each in _findings(project.stages, turned)}
+    entries = entries_as_stored(project, entries)
+    ids = {entry.id for entry in entries}
+    leaving = [
+        _declared_stage(entry) for entry in project.stages if entry.id not in ids
+    ]
+    return Plan(
+        (
+            *(
+                each
+                for each in _findings(entries, turned)
+                if _problem(each) not in known
+            ),
+            *_boxes_of_unknown_view(project, stages, entries),
+            *(Finding(Rule.LEFT_OUT, (s.named,), detail=s.left_out) for s in leaving),
+        )
+    )
+
+
+def _problem(finding: Finding) -> tuple[object, ...]:
+    """Return what makes a finding the same one in two lists.
+
+    A refusal names the furthest stage that another has to pass, which can change
+    while the problem stays.
+    """
+    refused = finding.effect is Effect.REFUSED
+    about = finding.stages[:1] if refused else finding.stages
+    return finding.rule, about, finding.detail
+
+
+def _findings(
+    entries: Sequence[StageListEntry], turned: Sequence[ImageId]
+) -> tuple[Finding, ...]:
+    rows = _listed_stages(entries)
+    found = plan([_declared_stage(entry) for entry in entries], turned).findings
+    if any(row.runs for row in rows):
+        return found
+    return (*found, *_lacking(row.named for row in rows if row.stage is None))
+
+
+def entries_as_stored(
+    project: Project, entries: Iterable[StageListEntry]
+) -> list[StageListEntry]:
+    """Return a list with the project's own entry of each stage it has one of.
+
+    Args:
+        project (Project): The project.
+        entries (Iterable[StageListEntry]): The list, first to last.
+    """
+    known = {entry.id: entry for entry in project.known_stages}
+    return [known.get(entry.id, entry) for entry in entries]
+
+
 def change_stage_list(
     project: Project, stages: StageSequence, entries: Sequence[StageListEntry]
 ) -> StageList:
@@ -201,11 +272,18 @@ def change_stage_list(
             that the project has values of keeps the version stored for them.
 
     Raises:
-        StageListError: If a box would leave its content, because the project has no
-            size for its image and the file cannot be read. The list then stays.
+        StageListError: If a stage is in the list twice, or if a box would leave its
+            content. That is when the project has no size for its image and the file
+            cannot be read, or when a newer version saved a stage that placed the box.
+            The list then stays. Any other list is taken, also one that cannot run.
     """
-    stored = {entry.id: entry for entry in project.known_stages}
-    entries = [stored.get(entry.id, entry) for entry in entries]
+    known = project.known_stages
+    entries = entries_as_stored(project, entries)
+    refusals = plan(list(map(_declared_stage, entries))).refusals
+    twice = [each for each in refusals if each.rule is Rule.LISTED_TWICE]
+    refused = twice or _boxes_of_unknown_view(project, stages, entries)
+    if refused:
+        raise StageListError(*refused)
     unread = _record_box_views(project, stages, run_order(_built_in_stages(project)))
     if unread:
         raise StageListError(
@@ -214,7 +292,7 @@ def change_stage_list(
     stages.unread_images = {}
     left = project.get_pages()
     project.stages = entries
-    project.unlisted_stages = list(stored.values())
+    project.unlisted_stages = known
     _prune_unlisted_stages(project)
     listed = set(project.get_pages())
     forget_measured_sizes(stages, [page for page in left if page not in listed])
@@ -277,28 +355,64 @@ def _record_box_views(
         dict[ImageId, tuple[FilterStage, ...]]: As
             :func:`~scantailor.core.propagation.record_box_views`.
     """
-    unread = {FILTER_STAGES[entry.id] for entry in _newer_built_in(project)}
-    if unread.isdisjoint(stages_above(DEFAULT_ORDER, FilterStage.SELECT_CONTENT)):
-        return record_box_views(project, stages, order)
-    return {}
+    if _newer_placing(project):
+        return {}
+    return record_box_views(project, stages, order)
+
+
+def _newer_placing(project: Project) -> list[StageListEntry]:
+    """Return the entries a newer version saved of stages that can place a box."""
+    placing = stages_above(DEFAULT_ORDER, FilterStage.SELECT_CONTENT)
+    return [
+        entry
+        for entry in _newer_built_in(project)
+        if FILTER_STAGES[entry.id] in placing
+    ]
+
+
+def _boxes_of_unknown_view(
+    project: Project, stages: StageSequence, entries: Sequence[StageListEntry]
+) -> tuple[Finding, ...]:
+    """Refuse a list that would place boxes anew whose view cannot be worked out.
+
+    A box without a view is read in the view of the next run, so it stays on its
+    content only while the same stages run above Select Content.
+    """
+    newer = _newer_placing(project)
+    placed_by = _run_above_content(entries)
+    if not newer or placed_by in (None, _run_above_content(project.stages)):
+        return ()
+    scans = tuple(
+        info.id for info in project.images if boxes_without_view(info, stages)
+    )
+    if not scans:
+        return ()
+    stage = _declared_stage(newer[0]).named
+    return (Finding(Rule.BOXES_OF_UNKNOWN_VIEW, (stage,), scans=scans),)
+
+
+def _run_above_content(
+    entries: Iterable[StageListEntry],
+) -> tuple[FilterStage, ...] | None:
+    """Return the stages that run above Select Content, or None if it does not run."""
+    rows = _listed_stages(entries)
+    order = run_order([row.stage for row in rows if row.stage and row.runs])
+    if FilterStage.SELECT_CONTENT not in order:
+        return None
+    return stages_above(order, FilterStage.SELECT_CONTENT)
 
 
 def _has_default_order(project: Project) -> bool:
     return [entry.id for entry in project.stages] == list(_BUILT_IN)
 
 
-def _listed_stages(project: Project) -> list[ListedStage]:
-    """Describe each entry of the stage list, and tell which ones can run."""
-    listed, declared = [], []
-    for entry in project.stages:
-        name = missing_name(entry)
-        if name is None:
-            stage = _BUILT_IN[entry.id]
-            listed.append(ListedStage(entry.id, stage.name, stage))
-            declared.append(stage)
-        else:
-            listed.append(ListedStage(entry.id, name, None))
-            declared.append(_stand_in(entry, name))
+def _listed_stages(entries: Iterable[StageListEntry]) -> list[ListedStage]:
+    """Describe each entry of a stage list, and tell which ones can run."""
+    declared = list(map(_declared_stage, entries))
+    listed = [
+        ListedStage(each.id, each.name, each if each in DEFAULT_STAGES else None)
+        for each in declared
+    ]
     missing = {each.id for each in listed if each.stage is None}
     waiting = dependents(in_run_order(declared), missing)
     return [
@@ -307,19 +421,21 @@ def _listed_stages(project: Project) -> list[ListedStage]:
     ]
 
 
-def _stand_in(entry: StageListEntry, name: str) -> Stage:
-    """Declare a stage this version does not have, by what the project says of it.
+def _declared_stage(entry: StageListEntry) -> Stage:
+    """Return the stage of an entry, or one that stands in for it and cannot run.
 
-    A stage of which nothing is said may write any output.
+    A newer version of a stage is taken to read what the one here reads. An unknown
+    stage is declared by what the project says of it, and may write any output when
+    the project says nothing.
     """
-    writes: tuple[type[StageOutput], ...] = (StageOutput,)
-    if entry.writes is not None:
-        writes = outputs_named(entry.writes)
-    elif entry.id in _BUILT_IN:
-        writes = _BUILT_IN[entry.id].writes
-    return Stage(
-        id=entry.id, name=name, scope=Scope.PAGE, run=_refuse_to_run, writes=writes
+    name = missing_name(entry)
+    if name is None:
+        return _BUILT_IN[entry.id]
+    known = _BUILT_IN.get(entry.id) or Stage(
+        id=entry.id, name="", scope=None, run=_refuse_to_run, writes=(StageOutput,)
     )
+    writes = known.writes if entry.writes is None else outputs_named(entry.writes)
+    return replace(known, name=name, run=_refuse_to_run, writes=writes)
 
 
 def _refuse_to_run(run: PageRun) -> None:
@@ -390,7 +506,9 @@ def stages_of(project: Project) -> tuple[Stage, ...]:
     Raises:
         StageListError: If this version does not have a listed stage.
     """
-    missing = [each.named for each in _listed_stages(project) if each.stage is None]
+    missing = [
+        each.named for each in _listed_stages(project.stages) if each.stage is None
+    ]
     if missing:
         raise StageListError(*_lacking(missing))
     return _built_in_stages(project)

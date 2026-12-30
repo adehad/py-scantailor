@@ -365,8 +365,8 @@ class Stage:
     """Its name in a stage list. Built-in ids start with ``st-``."""
     name: str
     """What the user calls it."""
-    scope: Scope
-    """Whether it runs once per scanned image or once per page."""
+    scope: Scope | None
+    """Whether it runs once per scanned image or once per page; None when unknown."""
     version: int = 1
     """A number that goes up when the stage gives other results for the same
     settings, or stores settings an earlier one cannot read.
@@ -381,6 +381,8 @@ class Stage:
     """The outputs the function returns."""
     prefers: tuple[Prefers, ...] = ()
     """Stages it works better below."""
+    left_out: str = ""
+    """What the pages are like without it, as a sentence for the user."""
 
     @property
     def named(self) -> StageName:
@@ -416,6 +418,7 @@ def stage[**P, R: StageOutput | tuple[StageOutput, ...] | None](
     scope: Scope,
     version: int = 1,
     prefers: tuple[Prefers, ...] = (),
+    left_out: str = "",
 ) -> Callable[[Callable[P, R]], Stage]:
     """Declare a function as a stage.
 
@@ -434,6 +437,7 @@ def stage[**P, R: StageOutput | tuple[StageOutput, ...] | None](
         scope (Scope): How often it runs.
         version (int): As for :attr:`Stage.version`.
         prefers (tuple[Prefers, ...]): Stages it works better below.
+        left_out (str): As for :attr:`Stage.left_out`.
 
     Returns:
         Callable[[Callable[P, R]], Stage]: Turns the function into its stage.
@@ -468,6 +472,7 @@ def stage[**P, R: StageOutput | tuple[StageOutput, ...] | None](
             parameters=tuple(parameters),
             writes=_written(hints["return"], name),
             prefers=prefers,
+            left_out=left_out,
         )
 
     return declare
@@ -583,7 +588,7 @@ def arguments(
 
 @dataclass(frozen=True)
 class Plan:
-    """What :func:`plan` found out about one stage list."""
+    """What there is to say about one stage list, or about a change to it."""
 
     findings: tuple[Finding, ...] = ()
     """Everything there is to say; empty when the list runs as well as it can."""
@@ -602,6 +607,11 @@ class Plan:
     def notes(self) -> tuple[Finding, ...]:
         """What a user may not expect of this order, though the result is as good."""
         return self._with(Effect.NOTE)
+
+    @property
+    def losses(self) -> tuple[Finding, ...]:
+        """What the pages lose with the stages that a change takes out."""
+        return self._with(Effect.LOST)
 
     def _with(self, effect: Effect) -> tuple[Finding, ...]:
         return tuple(each for each in self.findings if each.effect is effect)
@@ -692,7 +702,9 @@ def _must_pass(
     found = [
         (Rule.PAGE_ABOVE_SCAN, other, "")
         for other in below
-        if scopes.index(other.scope) < scopes.index(stage.scope)
+        if stage.scope is not None
+        and other.scope is not None
+        and scopes.index(other.scope) < scopes.index(stage.scope)
     ]
     for read in stage.reads:
         makers = _offering(below, read)
