@@ -232,6 +232,23 @@ class TestPropagatePageOrientations:
         assert changed == []
         assert project.images[0].num_sub_pages == 1
 
+    @pytest.mark.parametrize("by_hand", [True, False], ids=["by hand", "detected"])
+    @pytest.mark.parametrize(("degrees", "kept"), [(0, True), (180, False)])
+    def test_a_split_stays_until_the_image_is_turned(self, by_hand, degrees, kept):
+        project = _project((2000, 1000))
+        stages = StageSequence()
+        split = stages.page_split_filter
+        page = project.get_pages()[0]
+        split.set_manual_layout(page, PageLayout.single_page_uncut(2000, 1000))
+        split.set_params(page, split.get_params(page).with_manual_mode(by_hand))
+        turn = OrthogonalRotation(degrees=degrees)
+        stages.fix_orientation_filter.set_rotation(page.image_id, turn)
+
+        propagate_page_orientations(project, stages)
+
+        assert split.settings.is_params_set(page) is kept
+        assert len(project.get_pages()) == (1 if kept else 2)
+
     def test_single_removed_half_keeps_a_single_page(self):
         project = _project((2000, 1000))
         project.images[0].left_half_removed = True

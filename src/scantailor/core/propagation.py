@@ -132,10 +132,10 @@ def propagate_page_orientations(
 ) -> list[ImageId]:
     """Update every image's page count from its chosen orientation.
 
-    Images whose layout type was set by hand keep their page count. When the
-    count changes, an automatically detected split is dropped so it is detected
-    again for the new orientation. Without Split Pages in the project's list,
-    nothing changes.
+    Images whose layout type was set by hand keep their page count, and so do those
+    with a split that fits their orientation. When the count changes, the stored
+    split is dropped so it is detected again for the new orientation. Without Split
+    Pages in the project's list, nothing changes.
 
     Args:
         project (Project): The open project; page counts are updated in place.
@@ -156,6 +156,8 @@ def propagate_page_orientations(
             and split.get_params(page).layout_type != LayoutType.AUTO_LAYOUT_TYPE
             for page in candidates
         ):
+            continue
+        if _stored_page_count(stages, info.id, info.metadata) is not None:
             continue
         count = advise_logical_page_count(
             info.metadata, rotations.get_rotation_for(info.id)
