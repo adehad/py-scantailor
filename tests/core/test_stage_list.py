@@ -1,6 +1,7 @@
 """A project keeps its stage list, and the settings no stage or page uses now."""
 
 import json
+from itertools import permutations
 from pathlib import Path
 
 import numpy as np
@@ -30,10 +31,17 @@ from scantailor.core.project import (
 )
 from scantailor.core.project_migrations import SPLIT_PAGES, STAGE_PARAMS_KEYS
 from scantailor.core.propagation import seed_new_pages, set_page_count
-from scantailor.core.stage_findings import Effect, StageListError, in_words
+from scantailor.core.stage_findings import (
+    Effect,
+    Finding,
+    Rule,
+    StageListError,
+    in_words,
+)
 from scantailor.core.stage_list import (
     StageList,
     change_stage_list,
+    move_stage,
     propose_stage_list,
     restore_settings,
     stages_of,
@@ -41,7 +49,7 @@ from scantailor.core.stage_list import (
 )
 from scantailor.core.stage_params import collect_stage_params
 from scantailor.core.stage_sequence import StageSequence
-from scantailor.core.stages import Stage, stored_names
+from scantailor.core.stages import Stage, plan, stored_names
 from scantailor.filters.page_layout.params import ContentSize
 from scantailor.filters.page_layout.params import Params as MarginsParams
 from scantailor.filters.select_content.content_box import ContentBox
@@ -422,6 +430,88 @@ def test_a_list_with_a_stage_twice_is_not_taken():
         change_stage_list(project, StageSequence(), _entries(_FIX, _DESKEW, _DESKEW))
 
     assert project == before
+
+
+def _pressed(order: list[Stage], stage: Stage, *, up: bool) -> list[Stage] | Finding:
+    """Move a stage with the arrow of its row.
+
+    Args:
+        order (list[Stage]): Built-in stages, first to last.
+        stage (Stage): The stage to move.
+        up (bool): Which arrow.
+    """
+    moved = move_stage(_entries(*order), order.index(stage), up=up)
+    if isinstance(moved, Finding):
+        return moved
+    return [next(s for s in order if s.id == entry.id) for entry in moved]
+
+
+def test_a_stage_takes_along_the_ones_that_have_to_stay_on_its_side():
+    default = list(pipeline.DEFAULT_STAGES)
+    both_above_deskew = [_FIX, _SPLIT, _CONTENT, _MARGINS, _DESKEW, _OUTPUT]
+
+    assert _pressed(default, _MARGINS, up=True) == both_above_deskew
+    assert _pressed(both_above_deskew, _CONTENT, up=False) == [
+        *(_FIX, _SPLIT, _DESKEW, _CONTENT, _MARGINS, _OUTPUT)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("stage", "up", "rule", "reason"),
+    [
+        (_FIX, True, Rule.FIRST_ALREADY, "Fix Orientation is the first stage already."),
+        (_OUTPUT, False, Rule.LAST_ALREADY, "Output is the last stage already."),
+        (_DESKEW, True, Rule.HELD_BELOW, "Deskew has to stay below Fix Orientation."),
+        (_MARGINS, False, Rule.HELD_ABOVE, "Margins has to stay above Output."),
+    ],
+)
+def test_a_stage_that_cannot_move_says_what_holds_it(stage, up, rule, reason):
+    found = _pressed(list(pipeline.DEFAULT_STAGES), stage, up=up)
+
+    assert isinstance(found, Finding)
+    assert (found.rule, found.effect) == (rule, Effect.STUCK)
+    assert in_words(found) == reason
+
+
+@pytest.mark.parametrize("row", [-1, 2])
+def test_a_row_outside_the_list_has_no_stage_to_move(row):
+    with pytest.raises(IndexError, match=f"No row {row} "):
+        move_stage(_entries(_FIX, _DESKEW), row, up=False)
+
+
+def test_a_move_keeps_every_list_running_and_the_other_arrow_takes_it_back():
+    """Every list of built-in stages that runs, with each arrow of each row.
+
+    The other arrow gives the first list back when the stage passed its neighbour
+    alone. A stage that took others along leaves them behind on its way back.
+    """
+    running = [
+        order
+        for count in range(1, len(pipeline.DEFAULT_STAGES) + 1)
+        for order in permutations(pipeline.DEFAULT_STAGES, count)
+        if not plan(order).refusals
+    ]
+    for order in running:
+        for row, stage in enumerate(order):
+            for up in (True, False):
+                moved = _pressed(list(order), stage, up=up)
+                if isinstance(moved, Finding):
+                    continue
+                assert not plan(moved).refusals
+                assert (moved.index(stage) < row) == up
+                alone = list(order)
+                alone.insert(row - 1 if up else row + 1, alone.pop(row))
+                if moved == alone:
+                    assert _pressed(moved, stage, up=not up) == list(order)
+
+
+def test_an_arrow_passes_a_stage_this_version_lacks_where_nothing_depends_on_it():
+    entries = [*_entries(_FIX, _DESKEW), _missing("dye", "pixels/scan"), _SILENT]
+
+    assert move_stage(entries, 3, up=True) == [*entries[:2], _SILENT, entries[2]]
+    held = move_stage(entries, 2, up=True)
+    assert isinstance(held, Finding)
+    assert in_words(held) == "dye has to stay below Fix Orientation."
 
 
 def test_the_file_says_what_each_stage_writes_and_keeps_what_a_later_version_said(

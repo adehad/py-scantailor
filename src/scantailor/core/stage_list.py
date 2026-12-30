@@ -222,6 +222,52 @@ def propose_stage_list(
     )
 
 
+def move_stage(
+    entries: Sequence[StageListEntry], row: int, *, up: bool
+) -> list[StageListEntry] | Finding:
+    """Move a stage one place, together with the stages that hold it back.
+
+    The stages between it and the first one that can be passed move along, as each
+    of them has to stay on its side. So Margins below Select Content takes it along
+    when it moves above Deskew. A list that runs still runs after the move.
+
+    Args:
+        entries (Sequence[StageListEntry]): The list, which stays as it is.
+        row (int): Zero-based row of the stage.
+        up (bool): Move it towards the first stage, else towards the last.
+
+    Returns:
+        list[StageListEntry] | Finding: The new list, or why there is none.
+
+    Raises:
+        IndexError: If the list has no such row.
+    """
+    if not 0 <= row < len(entries):
+        msg = f"No row {row} in a list of {len(entries)}"
+        raise IndexError(msg)
+
+    def refused(listed: Iterable[StageListEntry]) -> set[tuple[object, ...]]:
+        return {
+            _problem(each) for each in plan(list(map(_declared_stage, listed))).refusals
+        }
+
+    step = -1 if up else 1
+    known = refused(entries)
+    passed = row + step
+    while 0 <= passed < len(entries):
+        moved = list(entries)
+        moved.insert(row, moved.pop(passed))
+        if refused(moved) <= known:
+            return moved
+        passed += step
+    last_tried = passed - step
+    stage = _declared_stage(entries[row]).named
+    if last_tried == row:
+        return Finding(Rule.FIRST_ALREADY if up else Rule.LAST_ALREADY, (stage,))
+    holding = _declared_stage(entries[last_tried]).named
+    return Finding(Rule.HELD_BELOW if up else Rule.HELD_ABOVE, (stage, holding))
+
+
 def _problem(finding: Finding) -> tuple[object, ...]:
     """Return what makes a finding the same one in two lists.
 

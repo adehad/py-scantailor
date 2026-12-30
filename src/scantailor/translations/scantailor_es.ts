@@ -3350,118 +3350,142 @@ Debería elimnarlos del proyecto.</translation>
 <context>
     <name>StageFinding</name>
     <message>
-        <location filename="../core/stage_findings.py" line="144"/>
+        <location filename="../core/stage_findings.py" line="158"/>
         <source>The stage list is empty.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>La lista de etapas está vacía.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="145"/>
+        <location filename="../core/stage_findings.py" line="159"/>
         <source>{stage} is in the list twice.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>«{stage}» está dos veces en la lista.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="148"/>
+        <location filename="../core/stage_findings.py" line="162"/>
         <source>{stage} cannot take {detail} from itself.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>«{stage}» no puede leer de sí misma: {detail}.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="151"/>
+        <location filename="../core/stage_findings.py" line="165"/>
         <source>{stage} needs {detail} from {other}, which is not in the list.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>«{stage}» necesita un resultado de «{other}»: {detail}. Esa etapa no está en la lista.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="155"/>
+        <location filename="../core/stage_findings.py" line="169"/>
         <source>{stage} asks {other} for {detail}, which {other} does not offer.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>«{stage}» pide a «{other}» un resultado que esa etapa no ofrece: {detail}.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="159"/>
+        <location filename="../core/stage_findings.py" line="173"/>
         <source>{stage} needs {detail}, which no stage in the list provides.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>«{stage}» necesita un resultado que ninguna etapa de la lista ofrece: {detail}.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="163"/>
+        <location filename="../core/stage_findings.py" line="177"/>
         <source>{stage} works on a page, and {other} below it works on a scan. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>«{stage}» trabaja con una página, y «{other}», más abajo, con un escaneo. Mueva «{stage}» debajo de «{other}».</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="168"/>
+        <location filename="../core/stage_findings.py" line="182"/>
         <source>{stage} needs {detail} from {other}, which is further down. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>«{stage}» necesita un resultado de «{other}», que está más abajo: {detail}. Mueva «{stage}» debajo de «{other}».</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="173"/>
+        <location filename="../core/stage_findings.py" line="187"/>
         <source>{other} changes the page, and {stage} above it has already written the page. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>«{other}» cambia la página, pero «{stage}», más arriba, ya la ha escrito. Mueva «{stage}» debajo de «{other}».</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="178"/>
+        <location filename="../core/stage_findings.py" line="192"/>
         <source>{stage} changes the scan, and {other} below it still sets up the page. Move {stage} below {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>«{stage}» cambia el escaneo, pero «{other}», más abajo, todavía prepara la página. Mueva «{stage}» debajo de «{other}».</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="183"/>
+        <location filename="../core/stage_findings.py" line="197"/>
         <source>Rotated or trimmed scans: {count}. Reset the rotation and the trim of each before removing {stage}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Escaneos girados o recortados: {count}. Restablezca la rotación y el recorte de cada uno antes de quitar «{stage}».</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="188"/>
+        <location filename="../core/stage_findings.py" line="202"/>
         <source>This version does not have the stage &quot;{stage}&quot;.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Esta versión no tiene la etapa «{stage}».</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="191"/>
+        <location filename="../core/stage_findings.py" line="205"/>
         <source>The pipeline cannot run {stage}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>No se puede ejecutar «{stage}».</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="194"/>
+        <location filename="../core/stage_findings.py" line="208"/>
         <source>The project does not have the stage {stage}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>El proyecto no tiene la etapa «{stage}».</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="197"/>
+        <location filename="../core/stage_findings.py" line="211"/>
         <source>The scan &quot;{scan}&quot; cannot be read, so its content boxes would move.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>No se puede leer el escaneo «{scan}», así que sus marcos de contenido se moverían.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="201"/>
+        <location filename="../core/stage_findings.py" line="215"/>
         <source>Scans whose content boxes would move: {count}. This version cannot read the settings of {stage}, which the place of a box depends on.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Escaneos cuyos marcos de contenido se moverían: {count}. Esta versión no puede leer los ajustes de «{stage}», de los que depende la posición de un marco.</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="206"/>
+        <location filename="../core/stage_findings.py" line="220"/>
         <source>{stage} is above {other}. {detail}</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>«{stage}» está encima de «{other}». {detail}</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="209"/>
+        <location filename="../core/stage_findings.py" line="223"/>
         <source>{stage} runs after {other}.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>«{stage}» se ejecuta después de «{other}».</translation>
     </message>
     <message>
-        <location filename="../core/stage_findings.py" line="210"/>
+        <location filename="../core/stage_findings.py" line="224"/>
         <source>{stage} is left out. {detail}</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Se omite «{stage}». {detail}</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="225"/>
+        <source>{stage} is the first stage already.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>«{stage}» ya es la primera etapa.</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="228"/>
+        <source>{stage} is the last stage already.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>«{stage}» ya es la última etapa.</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="231"/>
+        <source>{stage} has to stay below {other}.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>«{stage}» debe quedar debajo de «{other}».</translation>
+    </message>
+    <message>
+        <location filename="../core/stage_findings.py" line="234"/>
+        <source>{stage} has to stay above {other}.</source>
+        <extracomment>Machine draft, pending native review.</extracomment>
+        <translation>«{stage}» debe quedar encima de «{other}».</translation>
     </message>
     <message>
         <location filename="../core/stages.py" line="136"/>
@@ -3542,7 +3566,7 @@ Debería elimnarlos del proyecto.</translation>
         <translation>Las páginas no reciben márgenes y conservan su propio tamaño.</translation>
     </message>
     <message>
-        <location filename="../core/pipeline.py" line="1704"/>
+        <location filename="../core/pipeline.py" line="1706"/>
         <source>No stage writes the page, so there is nothing to export.</source>
         <extracomment>Machine draft, pending native review.</extracomment>
         <translation>Ninguna etapa escribe la página, así que no hay nada que exportar.</translation>
