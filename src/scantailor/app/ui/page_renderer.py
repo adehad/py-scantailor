@@ -112,7 +112,7 @@ class _SourceReplacedError(Exception):
     """The source file is no longer the one its shrunk copy was made from."""
 
 
-THUMBNAIL_FILE_FORMAT = 1
+THUMBNAIL_FILE_FORMAT = 2
 """Version of the thumbnails kept on disk.
 
 Bump it when a change to thumbnail rendering makes them stale.

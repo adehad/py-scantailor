@@ -18,6 +18,7 @@ from scantailor.core.image_io import write_image
 from scantailor.core.models import Dpi, ImageId, Margins, PageId, SubPage
 from scantailor.core.page_geometry import build_transformation
 from scantailor.core.stage_sequence import FilterStage, StageSequence
+from scantailor.core.stages import Stage
 from scantailor.filters.page_layout.alignment import Alignment
 from scantailor.filters.select_content.content_box import ContentBox, PageBox
 from scantailor.filters.select_content.params import PageDetectionMode
@@ -188,9 +189,12 @@ class TestSelectContent:
         assert all(_is_white(pixel) for pixel in without_page[75, 9:12])
 
 
-def _laid_out(aligned: bool) -> tuple[StageSequence, QtGui.QImage]:
-    """Lay the page out with 10 mm margins; return the stages and a blank view."""
+def _laid_out(
+    aligned: bool, stage_list: tuple[Stage, ...] = pipeline.DEFAULT_STAGES
+) -> tuple[StageSequence, QtGui.QImage]:
+    """Lay a tilted page out with 10 mm margins; return the stages and a blank view."""
     stages = StageSequence()
+    stages.deskew_filter.set_manual_angle(PAGE, 20.0)
     stages.select_content_filter.set_manual_content(
         PAGE, ContentBox(x=100, y=80, width=200, height=140)
     )
@@ -203,11 +207,15 @@ def _laid_out(aligned: bool) -> tuple[StageSequence, QtGui.QImage]:
         PAGE,
         stages,
         pipeline.PipelineOptions(
-            end_stage=FilterStage.PAGE_LAYOUT, dpi=DPI, render_image=False
+            end_stage=FilterStage.PAGE_LAYOUT,
+            dpi=DPI,
+            render_image=False,
+            stages=stage_list,
         ),
     )
+    order = pipeline.run_order(stage_list)
     rect = build_transformation(
-        stages, PAGE, (WIDTH, HEIGHT), DPI, FilterStage.PAGE_LAYOUT
+        stages, PAGE, (WIDTH, HEIGHT), DPI, FilterStage.PAGE_LAYOUT, order
     ).resulting_rect
     return stages, _blank(round(rect.width), round(rect.height))
 
@@ -224,6 +232,29 @@ class TestMargins:
         assert _is_white(pixels[height // 2, width // 2])
         assert not _is_white(pixels[4, width // 2])
         assert not _is_white(pixels[height // 2, 4])
+
+    @pytest.mark.parametrize(
+        "stage_list",
+        [
+            pipeline.DEFAULT_STAGES,
+            tuple(s for s in pipeline.DEFAULT_STAGES if s != pipeline.deskew),
+        ],
+        ids=["default", "no deskew"],
+    )
+    def test_the_clear_area_is_as_far_from_each_edge_as_the_margins(self, stage_list):
+        stages, view = _laid_out(aligned=False, stage_list=stage_list)
+        order = pipeline.run_order(stage_list)
+
+        pixels = _pixels(
+            paint_stage_overlay(
+                view, FilterStage.PAGE_LAYOUT, PAGE, stages, SOURCE, order=order
+            )
+        )
+
+        clear = np.argwhere((pixels == 255).all(axis=2))
+        top_left, bottom_right = clear.min(axis=0), clear.max(axis=0)
+        gaps = [*top_left, *(np.array(pixels.shape[:2]) - 1 - bottom_right)]
+        assert max(gaps) - min(gaps) <= 2
 
     def test_a_page_not_matched_to_the_others_has_another_colour(self):
         aligned_stages, aligned_view = _laid_out(aligned=True)
