@@ -1674,6 +1674,13 @@ def run_batch(
         if page_lister is not None and FilterStage.PAGE_SPLIT in running[:-1]:
             given = pages
             pages, detected = _split_images(detection, pages, page_lister)
+            # A program with a page list of its own still has these pages, and can
+            # measure one at any time until the batch ends.
+            stack.enter_context(
+                stages.page_layout_filter.settings.leave_out(
+                    _pages_that_left(given, pages)
+                )
+            )
             if pages != given:
                 page_bytes = price(pages)
             if result.replaced:
@@ -1810,10 +1817,23 @@ def _split_images(
     listed = substitute_pages(kept, regrown)
     still_listed = set(listed)
     result.replaced = [page for page in kept if page not in still_listed]
-    for page in result.replaced:
-        # The sheets are sized before the project's page list follows.
-        stages.page_layout_filter.settings.invalidate_content_size(page)
     return listed, detected
+
+
+def _pages_that_left(given: Sequence[PageId], listed: Iterable[PageId]) -> set[PageId]:
+    """List what Page Split's new pages took the place of.
+
+    That includes a half that is not in the batch, when its image becomes one page.
+    An image that failed has no new pages, so none of its pages left.
+    """
+    pages_of = _by_image(given)
+    return {
+        page
+        for image_id, pages in _by_image(listed).items()
+        if pages != pages_of[image_id]
+        for page in (PageId(image_id=image_id, sub_page=half) for half in SubPage)
+        if page not in pages
+    }
 
 
 def _by_image(pages: Iterable[PageId]) -> dict[ImageId, list[PageId]]:
